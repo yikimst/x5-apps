@@ -1,0 +1,105 @@
+{
+  "id": "lane_change_alert",
+  "title": "Lane Change Alert",
+  "description": "Sounds the car's warning gong when the blind-spot warning is on (diagnostic stage: logs only until the payload is decoded)",
+  "version": "0.1.17",
+  "vendor": "custom",
+  "loggingId": "LCA1",
+  "iconGlyph": "LCA",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance": {
+      "_optional": "the blind-spot warning event (the one that lights the exterior mirror)",
+      "_instances": "1",
+      "_broadcasts": [
+        "requestWarningSteeringWheelExteriorMirror"
+      ]
+    },
+    "de.bmw.infotainment.gp.gongplayer.IGPCommand": {
+      "_optional": "the car's warning gong; only used when the Warning sound setting is CWA or WA",
+      "_instances": "1",
+      "_methods": [
+        "requestGong",
+        "stopGong"
+      ],
+      "_broadcasts": [
+        "gongStatusChangeAndConfirmation"
+      ]
+    },
+    "de.bmw.dass.driverassistanceapplications.AssistedDrivingViewLateralCollisionAvoidance": {
+      "_optional": "diagnostic only: logs the assisted-driving lane-change status",
+      "_instances": "1",
+      "_broadcasts": [
+        "assistedDrivingViewLcaInput"
+      ]
+    },
+    "de.bmw.dass.driverassistanceapplications.KeepDistanceObjectsLegacy": {
+      "_optional": "diagnostic only: logs the distance objects",
+      "_instances": "1",
+      "_broadcasts": [
+        "keepDistanceObjects1",
+        "keepDistanceObjects2"
+      ]
+    },
+    "de.bmw.sensors.objects.ParkingObjects": {
+      "_optional": "diagnostic only: side objects of the parking assistant",
+      "_instances": "1",
+      "objectDataSideDriver": "rs",
+      "objectDataSidePassenger": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Lane Change Alert",
+      "buttons": [
+        [
+          "BTN_ACTION",
+          "Test CWA"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "warnSound",
+      "label": "Warning sound",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "off"
+        ],
+        [
+          "CWA",
+          "CWA gong"
+        ],
+        [
+          "WA",
+          "WA gong"
+        ]
+      ]
+    },
+    {
+      "key": "resetStatus",
+      "label": "Reset status counters (then back to off)",
+      "type": "bool",
+      "default": false
+    }
+  ],
+  "config": {},
+  "autostart": true
+}

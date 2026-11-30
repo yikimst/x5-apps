@@ -1,0 +1,320 @@
+'use strict';
+/**
+ * traffic.js - keeps the TomTom route and its KML on the car's map (README 7-1, 8), with the status counters and
+ * the event log the STATUS and LOG pages show.
+ *
+ *   new TrafficController({ key(), callDumm, callKml, writeKml(text), kmlPath, now(), log })
+ *     setTarget(origin, dest)  the route to run: asked for when the destination changes
+ *     onGps(lat, lon)          each position fix: a fix off the route long enough asks for a new route (route.js Deviation)
+ *     tick()                   asks again after REFRESH_MS on the same route
+ *     forceRefresh()           asks now (not during a back-off)
+ *     reset()                  no destination: the route is released and its KML revoked; nothing is asked
+ *     eta()                    { travelS, delayS, lengthM } of the last good route, or null
+ *     note(text)               one line in the event log (and the app log)
+ *     stats, events, routedAt, dest, tripStart, route            read by the screen
+ *
+ * Failures keep the last good route on screen and back off 30 s. The key is read through key() on each request and
+ * is never written to the log. Every method returns a promise. Node 8 syntax only.
+ */
+const { projectPolyline, distanceToProjectedM, Deviation } = require('./route');
+const { buildRouteUrl, redact, requestRoute } = require('./tomtom');
+const { buildKml } = require('./kml');
+
+const REFRESH_MS = 5 * 60 * 1000;
+// near the arrival the real time is asked for twice: once when 5 min are left, once when 3 min are left
+const ARRIVAL_CALLS_S = [300, 180];
+const BACKOFF_MS = 30 * 1000;
+const EVENTS_MAX = 60;
+const STALE_MAX = 200;   // KML handles the car refused to revoke, kept for another try (oldest dropped)
+
+/** Line colour from the route's delay: green under 5 % extra time, yellow under 15 %, red above. */
+function delayColor(travelS, delayS) {
+    const r = delayS / Math.max(1, travelS);
+    return r < 0.05 ? '#2ecc71' : r < 0.15 ? '#f1c40f' : '#e74c3c';
+}
+
+/** Metres between two GPS points (flat approximation, fine for the few hundred metres used here). */
+function nearM(lat1, lon1, lat2, lon2) {
+    const dy = (lat2 - lat1) * 111320;
+    const dx = (lon2 - lon1) * 111320 * Math.cos(lat1 * Math.PI / 180);
+    return Math.sqrt(dx * dx + dy * dy);
+}
+
+class TrafficController {
+    constructor(deps) {
+        this.deps = deps;
+        this.route = null;
+        this.routedAt = 0;
+        this.origin = null;
+        this.dest = null;
+        this.handles = [];
+        this.busy = false;
+        this.failedAt = -Infinity;
+        this.arrivalDone = [false, false];   // the two arrival calls of the current trip
+        this.deviation = new Deviation();
+        this.tripStart = 0;
+        this.proj = null;
+        this.stale = [];
+        this.keyNoted = false;   // the 'no key' line is written once, until a key is found
+        this.lastLabel = '';
+        this.via = [];           // stopovers from BMW navigation, in driving order (without the destination)
+        this.viaKey = '';
+        this.events = [];
+        this.stats = { calls: 0, ok: 0, fail: 0, tripCalls: 0, lastCallAt: 0, lastOkAt: 0, lastOk: null,
+            lastHttp: null, lastError: '', lastWhy: '', kmlOk: 0, kmlFail: 0 };
+    }
+
+    now() { return this.deps.now(); }
+
+    note(s) {
+        this.events.push({ t: this.now(), s: s });
+        if (this.events.length > EVENTS_MAX) this.events.shift();
+        this.deps.log.info(s);
+    }
+
+    setTarget(origin, dest, via) {
+        if (!origin || !dest) return Promise.resolve(false);
+        const v = via || [];
+        const vKey = v.map((p) => p.lat.toFixed(5) + ',' + p.lon.toFixed(5)).join(';');
+        const destChanged = !this.dest || Math.abs(this.dest.lat - dest.lat) > 1e-5 || Math.abs(this.dest.lon - dest.lon) > 1e-5;
+        if (destChanged) this.arrivalDone = [false, false];
+        const viaChanged = vKey !== this.viaKey;
+        this.origin = origin;
+        if (!destChanged && !viaChanged) return Promise.resolve(false);
+        // a stopover was passed: the first leg is done, so it is dropped from the drawn route (no new request)
+        if (!destChanged && this.route && this.legDropped(v)) return this.dropLeg(v, vKey);
+        if (destChanged) {
+            this.dest = dest;
+            this.stats.tripCalls = 0;
+            this.tripStart = this.now();
+            this.note('destination ' + dest.lat.toFixed(4) + ', ' + dest.lon.toFixed(4) + (v.length ? ', ' + v.length + ' stopover(s)' : ''));
+        } else {
+            this.note('stopovers changed: ' + v.length + ' left');
+        }
+        this.via = v;
+        this.viaKey = vKey;
+        return this.fetch(destChanged ? 'new destination' : 'stopovers changed');
+    }
+
+    onGps(lat, lon) {
+        if (!this.route) return Promise.resolve(false);
+        const d = distanceToProjectedM(lat, lon, this.proj);
+        if (this.deviation.update(d, this.now())) {
+            this.origin = { lat: lat, lon: lon };
+            return this.fetch('off route, ' + Math.round(d) + ' m');
+        }
+        return Promise.resolve(false);
+    }
+
+    async tick() {
+        if (!this.dest || !this.origin) return false;
+        if (this.route) {
+            // the time left, from the route's total at the last answer (TomTom's own total, with traffic)
+            const leftS = this.route.travelS - (this.now() - this.routedAt) / 1000;
+            for (let i = 0; i < ARRIVAL_CALLS_S.length; i++) {
+                if (leftS <= ARRIVAL_CALLS_S[i] && !this.arrivalDone[i]) {
+                    const ok = await this.fetch(Math.round(ARRIVAL_CALLS_S[i] / 60) + ' min before arrival');
+                    if (ok) this.arrivalDone[i] = true;   // a failed call is tried again at the next tick
+                    return ok;
+                }
+            }
+            if (leftS <= ARRIVAL_CALLS_S[0]) return false;   // the last 5 min: only the calls above
+        }
+        if (!this.route || this.now() - this.routedAt >= REFRESH_MS) return this.fetch('refresh');
+        return false;
+    }
+
+    forceRefresh() {
+        if (!this.dest || !this.origin) return Promise.resolve(false);
+        return this.fetch('asked on the screen');
+    }
+
+    reset() {
+        this.arrivalDone = [false, false];
+        const old = this.handles.concat(this.stale);
+        const had = !!(this.route || this.dest);
+        this.route = null;
+        this.proj = null;
+        this.via = [];
+        this.viaKey = '';
+        this.routedAt = 0;
+        this.origin = null;
+        this.dest = null;
+        this.handles = [];
+        this.stale = [];
+        this.failedAt = -Infinity;
+        this.deviation = new Deviation();
+        this.tripStart = 0;
+        this.stats.tripCalls = 0;
+        if (had) this.note('no destination: route released');
+        return this.revoke(old).then(() => true);
+    }
+
+    /** Hands KML handles back to the car. Those it refuses are kept and tried again on the next draw. */
+    revoke(list) {
+        if (!list.length) return Promise.resolve(true);
+        return this.deps.callKml('revokeKMLContent', { kmlContentHandles: list }).then(() => true, (e) => {
+            this.stale = this.stale.concat(list).slice(-STALE_MAX);
+            this.note('KML revoke failed, ' + list.length + ' kept for retry: ' + (e && e.message ? e.message : e));
+            return false;
+        });
+    }
+
+    eta() {
+        if (!this.route) return null;
+        return { travelS: this.route.travelS, delayS: this.route.delayS, lengthM: this.route.lengthM };
+    }
+
+    async fetch(why) {
+        const d = this.deps;
+        const st = this.stats;
+        const key = d.key();
+        if (this.busy || !this.origin || !this.dest) return false;
+        if (!key) {
+            if (!this.keyNoted) {
+                this.keyNoted = true;
+                this.note('no TomTom key (tomtom.key missing or empty): no request');
+            }
+            return false;
+        }
+        this.keyNoted = false;
+        if (this.now() - this.failedAt < BACKOFF_MS) return false;
+        this.busy = true;
+        st.calls++;
+        st.tripCalls++;
+        st.lastCallAt = this.now();
+        st.lastWhy = why;
+        try {
+            const via = this.via.slice();
+            const url = buildRouteUrl(this.origin, this.dest, key, { via: via });
+            const route = await requestRoute(d.callDumm, url);
+            if (!this.dest) return false;   // released while the answer was on its way
+            route.via = via;                 // the stopovers this route was asked with
+            this.route = route;
+            this.proj = projectPolyline(route.refPoints);
+            this.routedAt = this.now();
+            st.ok++;
+            st.lastOk = true;
+            st.lastOkAt = this.routedAt;
+            st.lastHttp = 200;
+            st.lastError = '';
+            this.note('route ok (' + why + '): ' + this.route.lengthM + ' m, ' + Math.round(this.route.travelS / 60) +
+                ' min, delay ' + Math.round(this.route.delayS / 60) + ' min');
+            await this.draw();
+            return true;
+        } catch (e) {
+            this.failedAt = this.now();
+            st.fail++;
+            st.lastOk = false;
+            st.lastError = String(e && e.message ? e.message : e).slice(0, 80);
+            st.lastHttp = e && e.http !== undefined ? e.http : null;
+            this.note('route FAILED (' + why + '): ' + st.lastError + ', keeping the last route');
+            return false;
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    /** True when the stopovers now are the route's own stopovers without the first one. */
+    legDropped(v) {
+        const r = this.route;
+        const old = r.via || [];
+        if (!old.length || v.length !== old.length - 1 || r.legs.length !== old.length + 1) return false;
+        return v.every((p, i) => nearM(p.lat, p.lon, old[i + 1].lat, old[i + 1].lon) < 1);
+    }
+
+    dropLeg(v, vKey) {
+        const r = this.route;
+        r.legs = r.legs.slice(1);
+        r.via = r.via.slice(1);
+        this.joinLegs(r);
+        this.routedAt = this.now();          // the totals are now for the remaining legs, as of now
+        this.proj = projectPolyline(r.refPoints);
+        this.via = v;
+        this.viaKey = vKey;
+        this.lastLabel = '';
+        this.note('stopover passed, ' + v.length + ' left (no new request)');
+        return this.redraw();
+    }
+
+    /** The route's totals and drawn points from its legs. */
+    joinLegs(r) {
+        r.points = [];
+        r.refPoints = [];
+        r.travelS = 0;
+        r.delayS = 0;
+        r.lengthM = 0;
+        r.legs.forEach((l) => {
+            r.points = r.points.concat(l.points);
+            r.refPoints = r.refPoints.concat(l.refPoints);
+            r.travelS += l.travelS;
+            r.delayS += l.delayS;
+            r.lengthM += l.lengthM;
+        });
+    }
+
+    /** The points to draw: all remaining legs; the first leg starts at the car's position. */
+    shownPoints() {
+        const legs = this.route.legs;
+        const first = legs[0].points;
+        let from = 0;
+        if (this.origin && first.length > 1) {
+            let best = Infinity;
+            for (let i = 0; i < first.length; i++) {
+                const dd = nearM(this.origin.lat, this.origin.lon, first[i][0], first[i][1]);
+                if (dd < best) { best = dd; from = i; }
+            }
+        }
+        let out = first.slice(from);
+        for (let k = 1; k < legs.length; k++) out = out.concat(legs[k].points);
+        return out;
+    }
+
+    /** 'ETA N min' for the route on the map: the time received minus the time since, rounded. */
+    etaText(now) {
+        if (!this.route) return '';
+        const left = Math.max(0, this.route.travelS / 60 - Math.max(0, (now - this.routedAt) / 60000));
+        return 'ETA ' + Math.round(left) + ' min';
+    }
+
+    /** Redraws the map route only when the minute on the ETA label has changed (at most once a minute). */
+    refreshLabel() {
+        if (!this.route || this.etaText(this.now()) === this.lastLabel) return Promise.resolve(false);
+        return this.redraw();
+    }
+
+    redraw() {
+        if (!this.route || this.busy) return Promise.resolve(false);
+        this.busy = true;
+        return this.draw().then(() => true, () => false).then((ok) => { this.busy = false; return ok; });
+    }
+
+    async draw() {
+        const d = this.deps;
+        const r = this.route;
+        if (this.stale.length) {
+            const list = this.stale;
+            this.stale = [];
+            await this.revoke(list);
+        }
+        try {
+            const pts = this.shownPoints();
+            const end = pts[pts.length - 1];
+            const label = end ? { text: this.etaText(this.now()), lat: end[0], lon: end[1] } : null;
+            d.writeKml(buildKml([{ name: 'traffic route', hex: delayColor(r.travelS, r.delayS), points: pts }], label));
+            this.lastLabel = label ? label.text : '';
+            const reply = await d.callKml('shareKMLContent', { kmlContentFullFilePaths: [d.kmlPath] });
+            const fresh = (reply && reply.kmlContentHandles) || [];
+            this.stats.kmlOk++;
+            if (this.route !== r) { await this.revoke(fresh); return; }   // released while sharing
+            const old = this.handles;
+            this.handles = fresh;
+            await this.revoke(old);
+        } catch (e) {
+            this.stats.kmlFail++;
+            this.note('KML share FAILED: ' + (e && e.message ? e.message : e));
+        }
+    }
+}
+
+module.exports = { TrafficController, delayColor, REFRESH_MS };

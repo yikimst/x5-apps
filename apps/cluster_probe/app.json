@@ -1,0 +1,39 @@
+{
+  "id": "cluster_probe",
+  "title": "Cluster probe",
+  "description": "Test: draws a labelled grid on the instrument cluster (cluster-render) while parked, to find the free area",
+  "version": "0.1.2",
+  "vendor": "custom",
+  "loggingId": "CP01",
+  "iconGlyph": "CP",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.15"
+  },
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "the parked check: the grid is shown only while the car is not moving",
+      "_instances": "1",
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Cluster probe",
+      "buttons": [
+        [
+          "BTN_ACTION",
+          "Show grid"
+        ]
+      ]
+    }
+  ],
+  "settings": [],
+  "config": {},
+  "autostart": false
+}

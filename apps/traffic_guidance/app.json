@@ -1,0 +1,207 @@
+{
+  "id": "traffic_guidance",
+  "title": "Traffic ETA",
+  "description": "Live traffic and arrival time for the route set in the car's navigation",
+  "version": "0.6.43",
+  "vendor": "custom",
+  "loggingId": "TG01",
+  "internet": true,
+  "iconGlyph": "ETA",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.infotainment.navigation.guiding.Guidance": {
+      "_optional": "the route running in BMW navigation (destination, travel time, delay); without it the app shows demo routes",
+      "_instances": "Main_Instance",
+      "guidanceState": "rs",
+      "finalDestinationInfo": "rs",
+      "allDestinationsInfo": "rs"
+    },
+    "de.bmw.infotainment.navigation.positioning.Positioning": {
+      "_optional": "the car position (logged for the route check)",
+      "_instances": "Main_Instance",
+      "currentLocation": "rs"
+    },
+    "de.bmw.infotainment.telematic.dumm.DUMM": {
+      "_optional": "the traffic route from TomTom: the request goes out through the car",
+      "_instances": "1",
+      "_methods": [
+        "sendHTTPRequest"
+      ]
+    },
+    "de.bmw.infotainment.navigation.mapkmlcontent.MapKMLContent": {
+      "_optional": "the traffic route drawn on the car's map",
+      "_instances": "Main_Instance",
+      "_methods": [
+        "shareKMLContent",
+        "revokeKMLContent"
+      ]
+    },
+    "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
+      "_optional": "the local clock (time zone and daylight saving); without it the utcOffset setting is used",
+      "_instances": "Inst1",
+      "current": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Traffic ETA",
+      "buttons": [
+        [
+          "BTN_PAGE",
+          "Next page"
+        ],
+        [
+          "BTN_PREV",
+          "Previous page"
+        ],
+        [
+          "BTN_ACTION",
+          "Next demo"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "staleMin",
+      "label": "Mark data stale after",
+      "type": "number",
+      "unit": "min",
+      "default": 3,
+      "steps": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ]
+    },
+    {
+      "key": "distUnit",
+      "label": "Distance unit",
+      "type": "choice",
+      "default": "mi",
+      "options": [
+        [
+          "mi",
+          "miles"
+        ],
+        [
+          "km",
+          "km"
+        ]
+      ]
+    },
+    {
+      "key": "tomtomRoute",
+      "label": "TomTom route on map",
+      "type": "choice",
+      "default": "on",
+      "options": [
+        [
+          "on",
+          "on"
+        ],
+        [
+          "off",
+          "off"
+        ]
+      ]
+    },
+    {
+      "key": "utcOffset",
+      "label": "Time offset (used if the car clock is unavailable)",
+      "type": "number",
+      "unit": "h",
+      "default": -8,
+      "steps": [
+        -12,
+        -11,
+        -10,
+        -9,
+        -8,
+        -7,
+        -6,
+        -5,
+        -4,
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ]
+    },
+    {
+      "key": "httpsTest",
+      "label": "HTTPS test (app's own network, logs the result, then off)",
+      "type": "bool",
+      "default": false
+    }
+  ],
+  "config": {},
+  "autostart": true,
+  "startWidget": {
+    "comment": "Home-screen widget next to the navigation map: the route ETA and each stop with its time and traffic (drawn in main.js drawWidget). Same Drive Recorder layout as live_data.",
+    "name": "Traffic ETA",
+    "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
+    "image": "BackgroundImage1",
+    "scale": 2,
+    "size": [
+      384,
+      256
+    ],
+    "safe": [
+      0.09,
+      0.1
+    ],
+    "cells": {
+      "ErrorInfo": [
+        false,
+        "Bool"
+      ],
+      "background": [
+        true,
+        "Bool"
+      ],
+      "ProgressbarVisible": [
+        false,
+        "Bool"
+      ],
+      "TextRecordings": [
+        "",
+        "Text"
+      ]
+    }
+  }
+}
