@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Cluster ETA (cluster_eta) 0.1.38.
+ * Cluster ETA (cluster_eta) 0.1.39.
  *
  * Draws the traffic ETA on the instrument cluster (cluster-render, target 'panel') in the box agreed for it:
  * (see BX, BY, BW, BH below). The value comes from traffic_guidance, which publishes /tmp/traffic_guidance_eta.json.
@@ -17,12 +17,13 @@ const { ReadOnlyDiag } = require('./kit/readonly-diag');   // reads only (the en
 const ETA_PATH = '/tmp/traffic_guidance_eta.json';
 const W = 1600, H = 520;   // the head unit's page size; the page is drawn at this size
 const BW = 260, BH = 110;   // the ETA box size; its place (x, y) is the settings boxX / boxY
-const AW = 190, AH = 200;   // the trip average box (on the right, where the stock efficiency gauge was); its place is avgX / avgY
+const AW = 190, AH = 248;   // the trip average box (on the right, where the stock efficiency gauge was); its place is avgX / avgY
 const AVG_UNIT = { VERBRAUCH_IN_MPG_US: 'mpg', VERBRAUCH_IN_MPG_UK: 'mpg UK', VERBRAUCH_IN_L_S_100KM: 'l/100km', VERBRAUCH_IN_KM_S_L: 'km/l' };
 const STALE_S = 180;              // no update for this long: show ETA -- instead of the old value
 const ETA_MS = 2000;      // the ETA box: redrawn when its values change, checked this often
 const LEVEL_C = { free: '#2ecc71', slow: '#f1c40f', heavy: '#e67e22', queue: '#e74c3c' };
 // MPG colour: below 15 red, 15 to 20.9 orange, 21 to 25.9 white, 26 and more blue
+const REGEN_C = '#3498db';   // the regeneration (charging) battery under the live MPG
 const MPG_C = { red: '#e74c3c', orange: '#e67e22', white: '#ffffff', blue: '#3498db', none: '#9aa0a6' };
 function mpgColor(s) {
     const v = parseFloat(s);
@@ -144,6 +145,12 @@ mgu.run({
             statusEngineStatus: (v) => { const e = first(v).statusEngineRunDrive; car.eng = e === 'MOTOR_LAEUFT' || e === 'MOTOR_STARTET' || e === 2 || e === 1; },
         }, log, { pollMs: 1000 }).then(() => log.info('engine status subscribed'))
             .catch((e) => log.info('engine status NOT subscribed: ' + (e && e.message ? e.message : e)));
+        let regen = false;
+        ctx.signals.watch('de.bmw.infotainment.drivingexcitement.Efficiencytainment', '1', {
+            // 0 or 10 only: 10 while the car recovers energy (the cluster's charging bar)
+            statusPowerRelativRecuperation: (v) => { const e = first(v).displayECOActualValuePowerRelativeRecuperation; regen = typeof e === 'number' && e > 0; },
+        }, log, { pollMs: 1000 }).then(() => log.info('regen subscribed'))
+            .catch((e) => log.info('regen NOT subscribed: ' + (e && e.message ? e.message : e)));
         ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
             statusCarSpeed2: (v) => { const s = first(v).speedVehicleCentreOfGravity; car.speed = typeof s === 'number' && s !== 65535 ? s * 0.015625 : null; },
         }, log, { pollMs: 1000 }).then(() => log.info('speed subscribed'))
@@ -204,7 +211,8 @@ mgu.run({
             if (r === null) return { v: '--' };
             if (car.speed < 5) return { v: 'idle' };
             const lph = r * flow.k;
-            if (!(lph > 0)) return { v: '0.0' };
+            // no fuel injected (overrun / fuel cut-off while rolling): the consumption is nil, so the mpg is above the cap
+            if (!(lph > 0)) return { v: '90.0' };
             // the live figure is shown up to 90 mpg (a low speed would give huge numbers)
             return { v: Math.min(90, 235.215 / (lph / car.speed * 100)).toFixed(1) };
         }
@@ -238,7 +246,7 @@ mgu.run({
         function drawAvg(force) {
             if (!shown) return;
             const a = avgShown(), n = nowShown();
-            const key = JSON.stringify([a.v, a.u, a.trip, n.v]);
+            const key = JSON.stringify([a.v, a.u, a.trip, n.v, regen]);
             if (key === lastAvgKey && !force) return;
             lastAvgKey = key;
             // the trip average (as before), then the live figure underneath
@@ -247,6 +255,12 @@ mgu.run({
             av.text(a.v, 16, 92, 52, mpgColor(a.v), { font: 'bold' });
             av.text(a.u.toUpperCase() + ' Live', 16, 140, 22, '#9aa0a6');
             av.text(n.v, 16, 190, 44, mpgColor(n.v), { font: 'bold' });
+            if (regen) {
+                // the battery under the live figure, blue while the car charges (regeneration)
+                av.strokeRoundRect(16, 210, 50, 26, 4, 3, REGEN_C);
+                av.fillRect(66, 217, 4, 12, REGEN_C);
+                for (let i = 0; i < 3; i++) av.fillRect(22 + i * 14, 215, 10, 14, REGEN_C);
+            }
             if (!avgRef) {
                 avgRef = cr.image({ target: 'panel', klass: 'overlay', x: AX, y: AY, w: AW, h: AH, iw: AW, ih: AH });
                 if (!avgRef) { log.warn('average image not made'); return; }
