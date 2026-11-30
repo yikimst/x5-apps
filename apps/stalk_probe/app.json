@@ -1,0 +1,37 @@
+{
+  "id": "stalk_probe",
+  "title": "Stalk probe",
+  "description": "Test: logs every change of the left turn-signal lever (IndicatorSteeringColumn) so the BC button's value can be found. Log only; no cluster drawing.",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "SP01",
+  "iconGlyph": "SP",
+  "mguHmi": [
+    "ID7",
+    "ID8"
+  ],
+  "signals": {
+    "de.bmw.body.Light": {
+      "_optional": "the steering column levers: raw values logged on every change (test)",
+      "IndicatorSteeringColumn": "s",
+      "IndicatorSteeringColumnComplete": "s",
+      "StatusFunctionsIndicators": "s"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Stalk probe",
+      "buttons": [
+        [
+          "BTN_ACTION",
+          "Mark"
+        ]
+      ]
+    }
+  ],
+  "settings": [],
+  "config": {},
+  "autostart": true
+}
