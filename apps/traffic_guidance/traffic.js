@@ -46,10 +46,11 @@ const SEG_NAME = { '-1': 'free', 0: 'unknown', 1: 'minor', 2: 'moderate', 3: 'ma
 // the map's render layer for the route's KML (above the stock route line; to be tuned on the car) and its visibility:
 // the map types, modes and themes the route is shown in (MapKMLContent enums)
 const RENDER_LAYER = 100;
+// the car takes these enums as their names (strings), not their numbers ("Not a string" otherwise)
 const VIS_TUPLE = {
-    selectedMapTypes: [10, 20, 200, 210, 500, 600],   // MAIN, SPLITSCREEN, PAD_SMALL, PAD_LARGE, OVERVIEW_MAIN, EXPLORE_MAIN
-    selectedMapModes: [10, 20, 30],                    // NAVIGATION_MODE, INTERACTIVE_MODE, EDIT_MODE
-    selectedMapThemes: [1, 2, 3, 4],
+    selectedMapTypes: ['MAIN', 'SPLITSCREEN', 'PAD_SMALL', 'PAD_LARGE', 'OVERVIEW_MAIN', 'EXPLORE_MAIN'],
+    selectedMapModes: ['NAVIGATION_MODE', 'INTERACTIVE_MODE', 'EDIT_MODE'],
+    selectedMapThemes: ['MAP_THEME_CLASSIC_DAY', 'MAP_THEME_CLASSIC_NIGHT', 'MAP_THEME_ALTERNATIVE_DAY', 'MAP_THEME_ALTERNATIVE_NIGHT'],
     visible: true,
 };
 
@@ -311,20 +312,17 @@ class TrafficController {
         return sectionsOf(pts, ms);
     }
 
-    /** Makes the route's KML visible on the map: the render layer once, then the visibility of each new handle. */
+    /** Makes the route's KML visible on the map: for each new handle, its render layer (a Map: handle -> layer), then its visibility. */
     async show(handles) {
         const d = this.deps;
-        if (!this.layerSet) {
+        for (const h of handles) {
             try {
-                await d.callKml('setKMLContentRenderLayer', { kmlContentRenderLayer: RENDER_LAYER });
-                this.layerSet = true;
-                this.note('render layer ' + RENDER_LAYER + ' set');
+                await d.callKml('setKMLContentRenderLayer', { kmlContentRenderLayer: new Map([[h, RENDER_LAYER]]) });
+                this.stats.kmlVisOk++;
             } catch (e) {
                 this.stats.kmlVisFail++;
                 this.note('render layer FAILED: ' + (e && e.message ? e.message : e));
             }
-        }
-        for (const h of handles) {
             try {
                 await d.callKml('setKMLContentVisibility', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [VIS_TUPLE] } });
                 this.stats.kmlVisOk++;
