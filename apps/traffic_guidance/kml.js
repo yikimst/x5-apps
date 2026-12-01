@@ -44,6 +44,7 @@ function buildKml(sections, label) {
         marks.push(
             '<Placemark>' +
             '<name>' + xmlEscape(sec.name || ('section ' + id)) + '</name>' +
+            '<visibility>1</visibility>' +
             '<Style><LineStyle><color>' + kmlColor(sec.hex) + '</color><width>' + LINE_WIDTH + '</width></LineStyle></Style>' +
             '<LineString><tessellate>1</tessellate><coordinates>' + coordinates(pts) + '</coordinates></LineString>' +
             '</Placemark>'
@@ -55,6 +56,7 @@ function buildKml(sections, label) {
         marks.push(
             '<Placemark>' +
             '<name>' + xmlEscape(label.text) + '</name>' +
+            '<visibility>1</visibility>' +
             '<Style><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>' + kmlColor(label.hex || '#f1c40f') + '</color><scale>1.4</scale></LabelStyle></Style>' +
             '<Point><coordinates>' + label.lon + ',' + label.lat + ',0</coordinates></Point>' +
             '</Placemark>'

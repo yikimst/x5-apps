@@ -326,6 +326,11 @@ class TrafficController {
                 this.stats.kmlVisFail++;
                 this.note('render layer FAILED: ' + (e && e.message ? e.message : e));
             }
+            // the zoom range the route is drawn at: the widest one (KMLScaleLevel names, _10M to _3000KM)
+            try {
+                const sc = await d.callKml('setKMLContentVisibleScales', { kmlContentHandle: h, visibleScaleRanges: [{ minScale: '_10M', maxScale: '_3000KM' }] });
+                this.note('scales set: ' + JSON.stringify(sc || {}).slice(0, 160));
+            } catch (e) { this.note('scales FAILED: ' + (e && e.message ? e.message : e)); }
             try {
                 const vis = await d.callKml('setKMLContentVisibility', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [VIS_TUPLE] } });
                 this.note('visibility set: ' + JSON.stringify(vis || {}).slice(0, 160));
