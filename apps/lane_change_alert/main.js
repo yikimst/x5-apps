@@ -1,6 +1,10 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.19
+ * Lane Change Alert (lane_change_alert) 0.1.20 (diagnostic)
+ *
+ * 0.1.20 adds two diagnostic watches to find out why the blind-spot event never arrives: the LateralCollisionAvoidance
+ * field lateralCollisionAvoidanceQualifiers (change notifier), and the AssistedDrivingViewLateralCollisionAvoidance event
+ * assistedDrivingViewLcaInput. Each has its own counter and last payload on the main screen.
  *
  * When the blind-spot warning starts to flash on the exterior mirror (LateralCollisionAvoidance event, mirror level 2),
  * the car's warning gong is requested once (IGPCommand.requestGong, single), if the setting "Warning sound" is CWA or WA.
@@ -22,6 +26,9 @@ const SIG_LCA = 'de.bmw.dass.driverassistanceapplications.LateralCollisionAvoida
 const EV_LCA = 'requestWarningSteeringWheelExteriorMirror';
 const SIG_GONG = 'de.bmw.infotainment.gp.gongplayer.IGPCommand';
 const EV_GONG = 'gongStatusChangeAndConfirmation';
+const FIELD_QUAL = 'lateralCollisionAvoidanceQualifiers';
+const SIG_ADAS = 'de.bmw.dass.driverassistanceapplications.AssistedDrivingViewLateralCollisionAvoidance';
+const EV_ADAS = 'assistedDrivingViewLcaInput';
 const INST = '1';
 const LVL_FLASH = 2;                     // mirror warning level 2 = flashing (blind spot and turn signal)
 const GONG_HANDLE = 1;
@@ -74,6 +81,8 @@ mgu.run({
             blinks: 0, lastBlinkAt: 0,
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
             gongStatus: 0, lastGongStatus: '',
+            qualSubscribed: null, qualError: '', qualCount: 0, lastQualAt: 0, lastQualPayload: '',
+            adasSubscribed: null, adasError: '', adasCount: 0, lastAdasAt: 0, lastAdasPayload: '',
         };
         let warnOn = false;
 
@@ -84,7 +93,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.19, log file ' + LOG_FILE);
+        fileLog('app started 0.1.20, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -143,6 +152,28 @@ mgu.run({
             .then(() => { stats.lcaSubscribed = true; note('warning event subscribed'); })
             .catch((e) => { stats.lcaSubscribed = false; stats.lcaError = errText(e); note('warning event NOT subscribed: ' + stats.lcaError); });
 
+        // ----- diagnostics (0.1.20): does anything else from the blind-spot service arrive? -----
+        function onQual(v) {
+            stats.qualCount++;
+            stats.lastQualAt = Date.now();
+            stats.lastQualPayload = trim(JSON.stringify(v), 120);
+            fileLog('QUAL field #' + stats.qualCount + ' ' + trim(JSON.stringify(v), 600));
+        }
+        Promise.resolve(ctx.signals.watch(SIG_LCA, INST, { [FIELD_QUAL]: onQual }, log))
+            .then(() => { stats.qualSubscribed = true; note('qualifier field subscribed'); })
+            .catch((e) => { stats.qualSubscribed = false; stats.qualError = errText(e); note('qualifier field NOT subscribed: ' + stats.qualError); });
+
+        function onAdas(v) {
+            stats.adasCount++;
+            stats.lastAdasAt = Date.now();
+            stats.lastAdasPayload = trim(JSON.stringify(v), 120);
+            fileLog('ADAS event #' + stats.adasCount + ' ' + trim(JSON.stringify(v), 600));
+        }
+        ctx.signals.proxy(SIG_ADAS, INST)
+            .then((p) => ctx.signals.on(p, EV_ADAS, onAdas, log))
+            .then(() => { stats.adasSubscribed = true; note('assisted driving LCA event subscribed'); })
+            .catch((e) => { stats.adasSubscribed = false; stats.adasError = errText(e); note('assisted driving LCA NOT subscribed: ' + stats.adasError); });
+
         // ----- the car's own gong status events (any identifier): they come only when a gong plays -----
         ctx.signals.proxy(SIG_GONG, INST)
             .then((p) => { gongP = p; return ctx.signals.on(p, EV_GONG, (v) => {
@@ -171,7 +202,7 @@ mgu.run({
             const t = ctx.theme();
             const now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.19', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
+            cv.text('LANE CHANGE ALERT 0.1.20', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
@@ -183,6 +214,9 @@ mgu.run({
                 ['Warning event', stats.lcaSubscribed === null ? 'subscribing' : stats.lcaSubscribed ? 'subscribed' : 'NOT subscribed ' + stats.lcaError],
                 ['Events seen', stats.lcaEvents + ', last ' + ago(stats.lastLcaAt, now)],
                 ['Last payload', stats.lastPayload || '-'],
+                ['Qualifier field', (stats.qualSubscribed === false ? 'NOT subscribed ' + stats.qualError + '; ' : '') + stats.qualCount + ', last ' + ago(stats.lastQualAt, now)],
+                ['Qualifier payload', stats.lastQualPayload || '-'],
+                ['Assisted LCA event', (stats.adasSubscribed === false ? 'NOT subscribed ' + stats.adasError + '; ' : '') + stats.adasCount + ', last ' + ago(stats.lastAdasAt, now)],
                 ['Blinks (gong trigger)', stats.blinks + ', last ' + ago(stats.lastBlinkAt, now)],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -192,7 +226,7 @@ mgu.run({
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
             ];
             rows.forEach((row, i) => {
-                const y = 128 + i * 30;
+                const y = 128 + i * 25;
                 cv.text(row[0], 48, y, 20, t.dim);
                 cv.text(row[0] === 'Reason' || row[0] === '' ? row[1] : trim(row[1], 92), row[0] === '' ? 48 : 380, y, row[0] === '' ? 20 : 22, t.text);
             });
@@ -207,6 +241,8 @@ mgu.run({
             stats.gongSent = 0; stats.gongOk = 0; stats.gongFail = 0;
             stats.lastGong = ''; stats.lastGongAt = 0; stats.lastGongResult = ''; stats.lastGongError = '';
             stats.gongStatus = 0; stats.lastGongStatus = '';
+            stats.qualCount = 0; stats.lastQualAt = 0; stats.lastQualPayload = '';
+            stats.adasCount = 0; stats.lastAdasAt = 0; stats.lastAdasPayload = '';
             note('counters reset');
         }
 
