@@ -329,6 +329,8 @@ class TrafficController {
             try {
                 const vis = await d.callKml('setKMLContentVisibility', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [VIS_TUPLE] } });
                 this.note('visibility set: ' + JSON.stringify(vis || {}).slice(0, 160));
+                const vis2 = await d.callKml('setKMLContentVisibility2', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [Object.assign({}, VIS_TUPLE, { selectedMapFocusModes: [d.focus ? d.focus() : 'REDUCED'] })] } });
+                this.note('visibility2 set: ' + JSON.stringify(vis2 || {}).slice(0, 160));
                 this.stats.kmlVisOk++;
             } catch (e) {
                 this.stats.kmlVisFail++;

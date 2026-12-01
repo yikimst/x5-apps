@@ -2,7 +2,7 @@
   "id": "traffic_guidance",
   "title": "Traffic ETA",
   "description": "Live traffic and arrival time for the route set in the car's navigation",
-  "version": "0.6.55",
+  "version": "0.6.58",
   "vendor": "custom",
   "loggingId": "TG01",
   "internet": true,
@@ -42,7 +42,8 @@
         "shareKMLContent",
         "revokeKMLContent",
         "setKMLContentRenderLayer",
-        "setKMLContentVisibility"
+        "setKMLContentVisibility",
+        "setKMLContentVisibility2"
       ]
     },
     "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
@@ -149,6 +150,30 @@
         10000,
         20000,
         32767
+      ]
+    },
+    {
+      "key": "focusMode",
+      "label": "Map focus mode (route line)",
+      "type": "choice",
+      "default": "REDUCED",
+      "options": [
+        [
+          "FULL",
+          "FULL"
+        ],
+        [
+          "MEDIUM",
+          "MEDIUM"
+        ],
+        [
+          "REDUCED",
+          "REDUCED"
+        ],
+        [
+          "SMART",
+          "SMART"
+        ]
       ]
     },
     {

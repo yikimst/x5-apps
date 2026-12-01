@@ -217,6 +217,7 @@ mgu.run({
             writeKml: (txt) => { fs.writeFileSync(KML_PATH + '.tmp', txt); fs.renameSync(KML_PATH + '.tmp', KML_PATH); fs.chmodSync(KML_PATH, 0o644); },
             kmlPath: KML_PATH,
             layer: () => Number(settings.get('kmlLayer')) || 100,
+            focus: () => String(settings.get('focusMode') || 'REDUCED'),
             now: () => Date.now(),
             log: log,
         });
@@ -795,6 +796,7 @@ mgu.run({
                 httpsCheck();
             }
             if (key === 'tomtomRoute') syncMode();
+            if (key === 'focusMode') { note('map focus mode ' + settings.get('focusMode') + ': applied at the next route share'); controller.redraw(); }
             if (key === 'kmlLayer') { note('KML render layer ' + settings.get('kmlLayer') + ': applied at the next route share'); controller.redraw(); }
             render();
         });
