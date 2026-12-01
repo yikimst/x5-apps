@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.28 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.29 (diagnostic)
  *
  * When the blind-spot warning starts to flash on the exterior mirror (LateralCollisionAvoidance event, mirror level 2),
  * the car's warning gong is requested once (IGPCommand.requestGong, single), if the setting "Warning sound" is CWA or WA.
  *
- * 0.1.28 is diagnostic (the lateral display and the lane-change setting are left out; laneChange and the fused lane-change event are counted): besides the blind-spot event and its field, it reads the car's lane-change warning setting and
+ * 0.1.29 is diagnostic (the lateral display and the lane-change setting are left out; laneChange, the fused event and the lanes LaneChange event are counted): besides the blind-spot event and its field, it reads the car's lane-change warning setting and
  * watches the other lane-change and lateral display signals of the catalog, and counts what arrives. The main screen
  * shows the counts; every line also goes to lane_change_alert.log (the newest 512 KB; one old file kept).
  *
@@ -27,6 +27,7 @@ const SIG_LCI = 'de.bmw.environmentalmodel.LaneChangeInformation';
 const EV_LCI = 'laneChange';
 const SIG_ROAD = 'de.bmw.environmentalmodel.Road';
 const EV_FUSED = 'LaneChangeFused';
+const SIG_LANES = 'de.bmw.environmentalmodel.Lanes';
 const INST = '1';
 const LVL_FLASH = 2;                     // mirror warning level 2 = flashing (blind spot and turn signal)
 const GONG_HANDLE = 1;
@@ -93,7 +94,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.28, log file ' + LOG_FILE);
+        fileLog('app started 0.1.29, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -126,6 +127,7 @@ mgu.run({
         // ----- diagnostics: the lane-change information event (step 2 of adding signals back one at a time) -----
         dgEvent('info', SIG_LCI, EV_LCI);
         dgEvent('fused', SIG_ROAD, EV_FUSED);
+        dgEvent('lanes', SIG_LANES, 'LaneChange');
 
         // ----- the blind-spot warning event -----
         function onWarning(v) {
@@ -222,7 +224,7 @@ mgu.run({
             const t = ctx.theme();
             const now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.28', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
+            cv.text('LANE CHANGE ALERT 0.1.29', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
@@ -235,7 +237,7 @@ mgu.run({
                 ['Events seen', stats.lcaEvents + ', last ' + ago(stats.lastLcaAt, now)],
                 ['Qualifier field', (stats.qualSubscribed === false ? 'NOT subscribed ' + stats.qualError + '; ' : '') + stats.qualCount + ', last ' + ago(stats.lastQualAt, now)],
                 ['Assisted LCA event', (stats.adasSubscribed === false ? 'NOT subscribed ' + stats.adasError + '; ' : '') + stats.adasCount + ', last ' + ago(stats.lastAdasAt, now)],
-                ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + (dg.fused && dg.fused.ok === false ? ' (NOT subscribed ' + dg.fused.err + ')' : '')],
+                ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + (dg.lanes && dg.lanes.ok === false ? ' (NOT subscribed ' + dg.lanes.err + ')' : '')],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
                 ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
