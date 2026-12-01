@@ -47,6 +47,7 @@ const SEG_NAME = { '-1': 'free', 0: 'unknown', 1: 'minor', 2: 'moderate', 3: 'ma
 // the map types, modes and themes the route is shown in (MapKMLContent enums)
 const RENDER_LAYER = 100;
 const DIAG_RED = true;
+const DIAG_OFFSET = 0.002;
 // the car takes these enums as their names (strings), not their numbers ("Not a string" otherwise)
 const VIS_TUPLE = {
     // every map type, mode and theme: the route is shown whatever the map is doing (navigation, route preview, ...)
@@ -380,7 +381,9 @@ class TrafficController {
                 name: 'traffic ' + (SEG_NAME[s.m] || 'unknown'), hex: segColor(s.m), points: s.points }));
             if (!sections.length) sections.push({ name: 'traffic route', hex: hex, points: pts });
             // DIAGNOSTIC (0.6.55): true = draw the whole route as one thick red line, ignoring traffic colours
-            d.writeKml(buildKml(DIAG_RED ? [{ name: 'DIAG red', hex: '#ff0000', points: pts }] : sections, label));
+            // DIAGNOSTIC (0.6.62): the red line is moved DIAG_OFFSET degrees east, off the stock route line
+            const diagPts = pts.map((p) => [p[0], p[1] + DIAG_OFFSET]);
+            d.writeKml(buildKml(DIAG_RED ? [{ name: 'DIAG red', hex: '#ff0000', points: diagPts }] : sections, label));
             this.lastLabel = label ? label.text : '';
             const reply = await d.callKml('shareKMLContent', { kmlContentFullFilePaths: [d.kmlPath] });
             const fresh = (reply && reply.kmlContentHandles) || [];
