@@ -377,7 +377,9 @@ class TrafficController {
             const fresh = (reply && reply.kmlContentHandles) || [];
             this.stats.kmlOk++;
             if (this.route !== r) { await this.revoke(fresh); return; }   // released while sharing
-            const old = this.handles;
+            // a handle the car hands out again (same number) is still in use: only the handles no longer shown are revoked
+            const old = (this.handles || []).filter((h) => fresh.indexOf(h) < 0);
+            this.note('KML handles: new ' + JSON.stringify(fresh) + ', old ' + JSON.stringify(this.handles || []));
             this.handles = fresh;
             await this.show(fresh);
             await this.revoke(old);
