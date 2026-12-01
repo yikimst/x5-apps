@@ -17,6 +17,6 @@ for f in sorted(glob.glob('apps/*/app.json')):
             if k.startswith('_'): continue
             fd=i.get('fields',{}).get(k)
             if fd is None: print(a['id'],iface,'no field',k); bad+=1; continue
-            if 'r' in v and not (fd.get('getter') or {}).get('id'): print(a['id'],iface,k,'no getter'); bad+=1
+            if 'r' in v and (fd.get('getter') or {}).get('id') is None: print(a['id'],iface,k,'no getter'); bad+=1
             if 's' in v and not fd.get('notifier'): print(a['id'],iface,k,'no notifier'); bad+=1
 print("problems:",bad); sys.exit(1 if bad else 0)
