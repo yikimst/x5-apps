@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -82,6 +82,12 @@
       "_broadcasts": [
         "LaneChange"
       ]
+    },
+    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated": {
+      "_optional": "diagnostic: the lateral assistance display (arrows and lane markings)",
+      "_instances": "1",
+      "displayArrows": "s",
+      "displayLaneMarkings": "s"
     }
   },
   "screens": [
