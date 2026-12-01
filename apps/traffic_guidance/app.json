@@ -2,7 +2,7 @@
   "id": "traffic_guidance",
   "title": "Traffic ETA",
   "description": "Live traffic and arrival time for the route set in the car's navigation",
-  "version": "0.6.50",
+  "version": "0.6.51",
   "vendor": "custom",
   "loggingId": "TG01",
   "internet": true,
@@ -126,6 +126,29 @@
           "off",
           "off"
         ]
+      ]
+    },
+    {
+      "key": "kmlLayer",
+      "label": "KML render layer (route line on the map)",
+      "type": "number",
+      "unit": "",
+      "default": 100,
+      "steps": [
+        0,
+        10,
+        20,
+        50,
+        100,
+        200,
+        300,
+        500,
+        1000,
+        2000,
+        5000,
+        10000,
+        20000,
+        32767
       ]
     },
     {

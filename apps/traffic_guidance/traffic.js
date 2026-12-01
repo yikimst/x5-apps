@@ -317,7 +317,8 @@ class TrafficController {
         const d = this.deps;
         for (const h of handles) {
             try {
-                await d.callKml('setKMLContentRenderLayer', { kmlContentRenderLayer: new Map([[h, RENDER_LAYER]]) });
+                const layer = d.layer ? d.layer() : RENDER_LAYER;
+                await d.callKml('setKMLContentRenderLayer', { kmlContentRenderLayer: new Map([[h, layer]]) });
                 this.stats.kmlVisOk++;
             } catch (e) {
                 this.stats.kmlVisFail++;
