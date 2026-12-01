@@ -1,8 +1,8 @@
 {
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
-  "description": "Sounds the car's warning gong when the blind-spot warning is on (diagnostic stage: logs only until the payload is decoded)",
-  "version": "0.1.17",
+  "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); main screen counts events, blinks, gong requests and refusals",
+  "version": "0.1.18",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
