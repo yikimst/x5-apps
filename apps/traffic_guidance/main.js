@@ -552,7 +552,24 @@ mgu.run({
         function aheadIncidents() {
             const tt = controller.route;
             const carAlong = tt && tt.refPoints && live.pos ? INC.aheadM(tt.refPoints, live.pos.lat, live.pos.lon) : 0;
-            return { tt: tt, carAlong: carAlong, list: incList.filter((x) => x.alongM >= carAlong - 50) };
+            // the stops first (they come in driving order), then the incidents ahead
+            return { tt: tt, carAlong: carAlong, list: stopRows(Date.now()).concat(incList.filter((x) => x.alongM >= carAlong - 50)) };
+        }
+        // the stopovers of the TomTom route: one row each, the time to it (the leg before it, less the time since the route
+        // was asked) and the traffic delay up to it. The last leg ends at the destination, so it is not a stop.
+        function stopRows(now) {
+            const r = controller.route;
+            if (!r || !Array.isArray(r.legs) || r.legs.length < 2) return [];
+            const elapsed = Math.max(0, (now - controller.routedAt) / 1000);
+            const out = [];
+            let travel = 0, delay = 0;
+            for (let k = 0; k < r.legs.length - 1; k++) {
+                travel += r.legs[k].travelS || 0;
+                delay += r.legs[k].delayS || 0;
+                const etaS = Math.max(0, travel - elapsed);
+                out.push({ kind: 'stop', n: k + 1, etaS: etaS, delayS: delay, at: new Date(now + etaS * 1000) });
+            }
+            return out;
         }
         const EVENT_ROW_H = 84, EVENT_TOP = 130, EVENT_BOTTOM = 500;
         let eventsY = 0, eventsDrag = null;
@@ -573,6 +590,13 @@ mgu.run({
             a.list.forEach((x, i) => {
                 const y = EVENT_TOP + i * EVENT_ROW_H - eventsY;
                 if (y < EVENT_TOP - EVENT_ROW_H || y > EVENT_BOTTOM) return;
+                if (x.kind === 'stop') {
+                    cv.text('STOP ' + x.n, 48, y + 24, 30, t.text, { font: 'bold' });
+                    cv.text(clock(x.at), 1552, y + 24, 30, t.text, { align: 'right' });
+                    const late = x.delayS > 0 ? '   +' + Math.round(x.delayS / 60) + ' min traffic' : '';
+                    cv.text(Math.round(x.etaS / 60) + ' min' + late, 48, y + 56, 22, t.dim);
+                    return;
+                }
                 const dist = fmtDist(Math.max(0, x.alongM - a.carAlong) / 1000, imperial());
                 cv.text(x.category, 48, y + 24, 30, SEVERITY_C[x.severity] || t.text, { font: 'bold' });
                 cv.text(dist, 1552, y + 24, 30, t.text, { align: 'right' });
