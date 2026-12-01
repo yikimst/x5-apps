@@ -16,7 +16,7 @@
  * Failures keep the last good route on screen and back off 30 s. The key is read through key() on each request and
  * is never written to the log. Every method returns a promise. Node 8 syntax only.
  */
-const { projectPolyline, distanceToProjectedM, Deviation } = require('./route');
+const { projectPolyline, distanceToProjectedM, Deviation, sectionsOf } = require('./route');
 const { buildRouteUrl, redact, requestRoute } = require('./tomtom');
 const { buildKml } = require('./kml');
 
@@ -32,6 +32,26 @@ function delayColor(travelS, delayS) {
     const r = delayS / Math.max(1, travelS);
     return r < 0.05 ? '#2ecc71' : r < 0.15 ? '#f1c40f' : '#e74c3c';
 }
+
+/** Colour of one drawn section: TomTom's traffic magnitude (1 minor, 2 moderate, 3 major, 4 closed); none or 0 = free. */
+function segColor(m) {
+    if (m === 1) return '#f1c40f';
+    if (m === 2) return '#e67e22';
+    if (m === 3) return '#e74c3c';
+    if (m === 4) return '#8e1b2a';
+    return '#2ecc71';
+}
+const SEG_NAME = { '-1': 'free', 0: 'unknown', 1: 'minor', 2: 'moderate', 3: 'major', 4: 'closed' };
+
+// the map's render layer for the route's KML (above the stock route line; to be tuned on the car) and its visibility:
+// the map types, modes and themes the route is shown in (MapKMLContent enums)
+const RENDER_LAYER = 100;
+const VIS_TUPLE = {
+    selectedMapTypes: [10, 20, 200, 210, 500, 600],   // MAIN, SPLITSCREEN, PAD_SMALL, PAD_LARGE, OVERVIEW_MAIN, EXPLORE_MAIN
+    selectedMapModes: [10, 20, 30],                    // NAVIGATION_MODE, INTERACTIVE_MODE, EDIT_MODE
+    selectedMapThemes: [1, 2, 3, 4],
+    visible: true,
+};
 
 /** Metres between two GPS points (flat approximation, fine for the few hundred metres used here). */
 function nearM(lat1, lon1, lat2, lon2) {
@@ -61,7 +81,7 @@ class TrafficController {
         this.viaKey = '';
         this.events = [];
         this.stats = { calls: 0, ok: 0, fail: 0, tripCalls: 0, lastCallAt: 0, lastOkAt: 0, lastOk: null,
-            lastHttp: null, lastError: '', lastWhy: '', kmlOk: 0, kmlFail: 0 };
+            lastHttp: null, lastError: '', lastWhy: '', kmlOk: 0, kmlFail: 0, kmlVisOk: 0, kmlVisFail: 0 };
     }
 
     now() { return this.deps.now(); }
@@ -270,6 +290,51 @@ class TrafficController {
         return out;
     }
 
+    /** The sections to draw: the same points as shownPoints, cut where the traffic magnitude changes. */
+    shownSections() {
+        const legs = this.route.legs;
+        const first = legs[0].points;
+        let from = 0;
+        if (this.origin && first.length > 1) {
+            let best = Infinity;
+            for (let i = 0; i < first.length; i++) {
+                const dd = nearM(this.origin.lat, this.origin.lon, first[i][0], first[i][1]);
+                if (dd < best) { best = dd; from = i; }
+            }
+        }
+        let pts = first.slice(from);
+        let ms = (legs[0].mags || []).slice(from);
+        for (let k = 1; k < legs.length; k++) {
+            pts = pts.concat(legs[k].points);
+            ms = ms.concat(legs[k].mags || []);
+        }
+        return sectionsOf(pts, ms);
+    }
+
+    /** Makes the route's KML visible on the map: the render layer once, then the visibility of each new handle. */
+    async show(handles) {
+        const d = this.deps;
+        if (!this.layerSet) {
+            try {
+                await d.callKml('setKMLContentRenderLayer', { kmlContentRenderLayer: RENDER_LAYER });
+                this.layerSet = true;
+                this.note('render layer ' + RENDER_LAYER + ' set');
+            } catch (e) {
+                this.stats.kmlVisFail++;
+                this.note('render layer FAILED: ' + (e && e.message ? e.message : e));
+            }
+        }
+        for (const h of handles) {
+            try {
+                await d.callKml('setKMLContentVisibility', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [VIS_TUPLE] } });
+                this.stats.kmlVisOk++;
+            } catch (e) {
+                this.stats.kmlVisFail++;
+                this.note('visibility FAILED: ' + (e && e.message ? e.message : e));
+            }
+        }
+    }
+
     /** 'ETA N min' for the route on the map: the time received minus the time since, rounded. */
     etaText(now) {
         if (!this.route) return '';
@@ -302,7 +367,10 @@ class TrafficController {
             const end = pts[pts.length - 1];
             const hex = delayColor(r.travelS, r.delayS);
             const label = end ? { text: this.etaText(this.now()), lat: end[0], lon: end[1], hex: hex } : null;
-            d.writeKml(buildKml([{ name: 'traffic route', hex: hex, points: pts }], label));
+            const sections = this.shownSections().filter((s) => s.points.length > 1).map((s) => ({
+                name: 'traffic ' + (SEG_NAME[s.m] || 'unknown'), hex: segColor(s.m), points: s.points }));
+            if (!sections.length) sections.push({ name: 'traffic route', hex: hex, points: pts });
+            d.writeKml(buildKml(sections, label));
             this.lastLabel = label ? label.text : '';
             const reply = await d.callKml('shareKMLContent', { kmlContentFullFilePaths: [d.kmlPath] });
             const fresh = (reply && reply.kmlContentHandles) || [];
@@ -310,6 +378,7 @@ class TrafficController {
             if (this.route !== r) { await this.revoke(fresh); return; }   // released while sharing
             const old = this.handles;
             this.handles = fresh;
+            await this.show(fresh);
             await this.revoke(old);
         } catch (e) {
             this.stats.kmlFail++;

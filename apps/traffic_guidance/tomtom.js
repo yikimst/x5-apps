@@ -20,7 +20,7 @@ function buildRouteUrl(origin, dest, key, opts) {
     const o = opts || {};
     const via = (o.via || []).map((p) => fmt(p)).join(':');
     return ROUTE_BASE + fmt(origin) + ':' + (via ? via + ':' : '') + fmt(dest) + '/json?key=' + encodeURIComponent(key) +
-        '&traffic=true&routeType=' + (o.routeType || 'fastest') + '&instructionsType=text&language=en-GB';
+        '&traffic=true&sectionType=traffic&routeType=' + (o.routeType || 'fastest') + '&instructionsType=text&language=en-GB';
 }
 
 function redact(url) {

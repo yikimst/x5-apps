@@ -47,6 +47,14 @@ function parseRoute(json) {
     const refPoints = points.filter((p, i) => (hasCar ? carIndex[i] === true : true));
     if (!points.length) throw new Error('route: no points');
     // one leg per stretch between stopovers, with its own totals; without leg summaries the route is one leg
+    // the traffic magnitude of every point: null = no traffic section there, else TomTom's magnitudeOfDelay
+    // (0 unknown, 1 minor, 2 moderate, 3 major, 4 undefined / closed)
+    const mags = points.map(() => null);
+    (r.sections || []).forEach((sec) => {
+        if (String(sec.sectionType || '').toUpperCase() !== 'TRAFFIC') return;
+        const m = typeof sec.magnitudeOfDelay === 'number' ? sec.magnitudeOfDelay : 0;
+        for (let i = sec.startPointIndex; i <= sec.endPointIndex && i < points.length; i++) mags[i] = m;
+    });
     const legs = [];
     let off = 0;
     (r.legs || []).forEach((leg) => {
@@ -54,13 +62,13 @@ function parseRoute(json) {
         const lref = [];
         lp.forEach((p, i) => { if (!hasCar || carIndex[off + i] === true) lref.push(p); });
         const ls = leg.summary;
-        legs.push({ points: lp, refPoints: lref,
+        legs.push({ points: lp, refPoints: lref, mags: mags.slice(off, off + lp.length),
             travelS: ls ? ls.travelTimeInSeconds : null, delayS: ls ? (ls.trafficDelayInSeconds || 0) : null,
             lengthM: ls ? ls.lengthInMeters : null });
         off += lp.length;
     });
     const legsOk = legs.length > 0 && legs.every((l) => typeof l.travelS === 'number' && typeof l.lengthM === 'number');
-    const oneLeg = [{ points: points, refPoints: refPoints, travelS: s.travelTimeInSeconds,
+    const oneLeg = [{ points: points, refPoints: refPoints, mags: mags, travelS: s.travelTimeInSeconds,
         delayS: s.trafficDelayInSeconds || 0, lengthM: s.lengthInMeters }];
     return {
         legs: legsOk ? legs : oneLeg,
@@ -73,6 +81,25 @@ function parseRoute(json) {
         refPoints: refPoints,
         steps: ((r.guidance && r.guidance.instructions) || []).map(instructionStep).filter(Boolean),
     };
+}
+
+/**
+ * Points with their traffic magnitudes -> drawn sections, one per run of equal magnitude. Each new section starts
+ * with the previous point, so the lines join with no gap. Returns [{ m, points }]; m is -1 where TomTom has no
+ * traffic section.
+ */
+function sectionsOf(points, mags) {
+    const out = [];
+    let cur = null;
+    for (let i = 0; i < points.length; i++) {
+        const m = mags[i] === null || mags[i] === undefined ? -1 : mags[i];
+        if (!cur || cur.m !== m) {
+            cur = { m: m, points: i > 0 ? [points[i - 1]] : [] };
+            out.push(cur);
+        }
+        cur.points.push(points[i]);
+    }
+    return out;
 }
 
 /** Local flat coordinates (metres) around (lat0, lon0). */
@@ -174,4 +201,4 @@ class Deviation {
     }
 }
 
-module.exports = { parseRoute, distanceToPolylineM, projectPolyline, distanceToProjectedM, Deviation };
+module.exports = { sectionsOf, parseRoute, distanceToPolylineM, projectPolyline, distanceToProjectedM, Deviation };
