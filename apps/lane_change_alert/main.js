@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.18
+ * Lane Change Alert (lane_change_alert) 0.1.19
  *
  * When the blind-spot warning starts to flash on the exterior mirror (LateralCollisionAvoidance event, mirror level 2),
  * the car's warning gong is requested once (IGPCommand.requestGong, single), if the setting "Warning sound" is CWA or WA.
@@ -72,7 +72,7 @@ mgu.run({
             lcaSubscribed: null, lcaError: '',
             lcaEvents: 0, lastLcaAt: 0, lastPayload: '',
             blinks: 0, lastBlinkAt: 0,
-            gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongError: '',
+            gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
             gongStatus: 0, lastGongStatus: '',
         };
         let warnOn = false;
@@ -84,7 +84,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.18, log file ' + LOG_FILE);
+        fileLog('app started 0.1.19, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -95,10 +95,12 @@ mgu.run({
             stats.gongSent++;
             stats.lastGong = label;
             stats.lastGongAt = Date.now();
+            stats.lastGongResult = 'waiting for the car';
+            stats.lastGongError = '';
             return gongProxy()
                 .then((p) => ctx.signals.call(p, method, args, 5000))
-                .then(() => { stats.gongOk++; note(label + ': accepted by the car'); },
-                    (e) => { stats.gongFail++; stats.lastGongError = trim(errText(e), 90); note(label + ': REFUSED: ' + errText(e)); });
+                .then(() => { stats.gongOk++; stats.lastGongResult = 'accepted'; note(label + ': accepted by the car'); },
+                    (e) => { stats.gongFail++; stats.lastGongResult = 'REFUSED'; stats.lastGongError = errText(e); note(label + ': REFUSED: ' + errText(e)); });
         }
         let lastPulse = 0;
         function gongForBlink() {
@@ -169,10 +171,13 @@ mgu.run({
             const t = ctx.theme();
             const now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.18', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
+            cv.text('LANE CHANGE ALERT 0.1.19', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
+            // the last refusal's full text, in two lines of 110 characters
+            const reason = stats.lastGongError || '';
+            const reasonLines = [reason.slice(0, 110), reason.slice(110, 220)];
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
                 ['Warning event', stats.lcaSubscribed === null ? 'subscribing' : stats.lcaSubscribed ? 'subscribed' : 'NOT subscribed ' + stats.lcaError],
@@ -181,14 +186,15 @@ mgu.run({
                 ['Blinks (gong trigger)', stats.blinks + ', last ' + ago(stats.lastBlinkAt, now)],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
-                ['Last gong request', stats.lastGong ? stats.lastGong + ', ' + ago(stats.lastGongAt, now) : '-'],
-                ['Last refusal', stats.lastGongError || '-'],
+                ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
+                ['Reason', reasonLines[0] || '-'],
+                ['', reasonLines[1] || ''],
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
             ];
             rows.forEach((row, i) => {
-                const y = 132 + i * 34;
+                const y = 128 + i * 30;
                 cv.text(row[0], 48, y, 20, t.dim);
-                cv.text(trim(row[1], 92), 380, y, 22, t.text);
+                cv.text(row[0] === 'Reason' || row[0] === '' ? row[1] : trim(row[1], 92), row[0] === '' ? 48 : 380, y, row[0] === '' ? 20 : 22, t.text);
             });
             cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 470, 20, t.dim);
             cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 500, 20, t.dim);
@@ -199,7 +205,7 @@ mgu.run({
             stats.lcaEvents = 0; stats.lastLcaAt = 0; stats.lastPayload = '';
             stats.blinks = 0; stats.lastBlinkAt = 0;
             stats.gongSent = 0; stats.gongOk = 0; stats.gongFail = 0;
-            stats.lastGong = ''; stats.lastGongAt = 0; stats.lastGongError = '';
+            stats.lastGong = ''; stats.lastGongAt = 0; stats.lastGongResult = ''; stats.lastGongError = '';
             stats.gongStatus = 0; stats.lastGongStatus = '';
             note('counters reset');
         }
