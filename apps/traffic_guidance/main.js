@@ -595,8 +595,9 @@ mgu.run({
                 const y = EVENT_TOP + i * EVENT_ROW_H - eventsY;
                 if (y < EVENT_TOP - EVENT_ROW_H || y > EVENT_BOTTOM) return;
                 if (x.kind === 'stop') {
+                    // the address when there is one ('주소 ...'), else the stop number ('STOP n')
                     const addr = stopAddress(x);
-                    cv.text('STOP ' + x.n + '  ' + trim(addr, 58), 48, y + 24, 30, t.text, { font: 'bold' });
+                    cv.text(addr ? '주소 ' + trim(addr, 56) : 'STOP ' + x.n, 48, y + 24, 30, t.text, { font: 'bold' });
                     cv.text(clock(x.at), 1552, y + 24, 30, t.text, { align: 'right' });
                     const late = x.delayS > 0 ? '   +' + Math.round(x.delayS / 60) + ' min traffic' : '';
                     cv.text(Math.round(x.etaS / 60) + ' min' + late, 48, y + 56, 22, t.dim);
@@ -618,10 +619,7 @@ mgu.run({
         let addrBusy = false;
         function stopAddress(x) {
             const e = ADDR.get(GEO.cacheKey(x.lat, x.lon));
-            if (!e) return 'looking up the address';
-            if (e.pending) return 'looking up the address';
-            if (e.failed) return 'no address';
-            return e.text;
+            return e && e.text ? e.text : null;
         }
         function lookupAddresses() {
             if (addrBusy) return;
