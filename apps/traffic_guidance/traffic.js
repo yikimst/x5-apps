@@ -300,8 +300,9 @@ class TrafficController {
         try {
             const pts = this.shownPoints();
             const end = pts[pts.length - 1];
-            const label = end ? { text: this.etaText(this.now()), lat: end[0], lon: end[1] } : null;
-            d.writeKml(buildKml([{ name: 'traffic route', hex: delayColor(r.travelS, r.delayS), points: pts }], label));
+            const hex = delayColor(r.travelS, r.delayS);
+            const label = end ? { text: this.etaText(this.now()), lat: end[0], lon: end[1], hex: hex } : null;
+            d.writeKml(buildKml([{ name: 'traffic route', hex: hex, points: pts }], label));
             this.lastLabel = label ? label.text : '';
             const reply = await d.callKml('shareKMLContent', { kmlContentFullFilePaths: [d.kmlPath] });
             const fresh = (reply && reply.kmlContentHandles) || [];

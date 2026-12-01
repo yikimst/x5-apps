@@ -49,12 +49,13 @@ function buildKml(sections, label) {
             '</Placemark>'
         );
     });
-    // the ETA label: a Placemark at the end of the route, its name is the text; the pin icon is hidden
+    // the ETA label: a Placemark at the end of the route, its name is the text in the traffic colour (never white: the map
+    // showed white lines, 0.6.44); the pin icon is hidden
     if (label && label.text && validPoint([label.lat, label.lon])) {
         marks.push(
             '<Placemark>' +
             '<name>' + xmlEscape(label.text) + '</name>' +
-            '<Style><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>ffffffff</color><scale>1.4</scale></LabelStyle></Style>' +
+            '<Style><IconStyle><scale>0</scale></IconStyle><LabelStyle><color>' + kmlColor(label.hex || '#f1c40f') + '</color><scale>1.4</scale></LabelStyle></Style>' +
             '<Point><coordinates>' + label.lon + ',' + label.lat + ',0</coordinates></Point>' +
             '</Placemark>'
         );

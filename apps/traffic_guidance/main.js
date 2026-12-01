@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.14
+ * Traffic ETA (traffic_guidance) 0.6.44
  *
  * Starts with the car (autostart). With no destination in BMW navigation it stays idle: the Guidance signal is the only
  * one watched, Positioning is off, no route is kept and nothing asks the API.
