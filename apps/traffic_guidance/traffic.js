@@ -375,6 +375,7 @@ class TrafficController {
             this.lastLabel = label ? label.text : '';
             const reply = await d.callKml('shareKMLContent', { kmlContentFullFilePaths: [d.kmlPath] });
             const fresh = (reply && reply.kmlContentHandles) || [];
+            this.note('KML share reply: ' + JSON.stringify(reply || {}).slice(0, 200));
             this.stats.kmlOk++;
             if (this.route !== r) { await this.revoke(fresh); return; }   // released while sharing
             // a handle the car hands out again (same number) is still in use: only the handles no longer shown are revoked

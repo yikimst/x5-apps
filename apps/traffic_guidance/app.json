@@ -2,7 +2,7 @@
   "id": "traffic_guidance",
   "title": "Traffic ETA",
   "description": "Live traffic and arrival time for the route set in the car's navigation",
-  "version": "0.6.53",
+  "version": "0.6.54",
   "vendor": "custom",
   "loggingId": "TG01",
   "internet": true,
