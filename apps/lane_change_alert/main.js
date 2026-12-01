@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.22 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.23 (diagnostic)
  *
  * When the blind-spot warning starts to flash on the exterior mirror (LateralCollisionAvoidance event, mirror level 2),
  * the car's warning gong is requested once (IGPCommand.requestGong, single), if the setting "Warning sound" is CWA or WA.
  *
- * 0.1.22 is diagnostic: besides the blind-spot event and its field, it reads the car's lane-change warning setting and
+ * 0.1.23 is diagnostic (the lateral display signals are left out: the car has no Driver Assistance Plus): besides the blind-spot event and its field, it reads the car's lane-change warning setting and
  * watches the other lane-change and lateral display signals of the catalog, and counts what arrives. The main screen
  * shows the counts; every line also goes to lane_change_alert.log (the newest 512 KB; one old file kept).
  *
@@ -25,7 +25,6 @@ const SIG_GONG = 'de.bmw.infotainment.gp.gongplayer.IGPCommand';
 const EV_GONG = 'gongStatusChangeAndConfirmation';
 const SIG_SETTINGS = 'de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions';
 const FIELD_LCW = 'settingLaneChangeWarning';
-const SIG_DISPLAY = 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated';
 const SIG_ROAD = 'de.bmw.environmentalmodel.Road';
 const EV_FUSED = 'LaneChangeFused';
 const SIG_LB = 'de.bmw.environmentalmodel.LaneBoundaries';
@@ -98,7 +97,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.22, log file ' + LOG_FILE);
+        fileLog('app started 0.1.23, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -189,8 +188,6 @@ mgu.run({
         dgEvent('bound', SIG_LB, 'LaneChange');
         dgEvent('lanes', SIG_LANES, 'LaneChange');
         dgEvent('info', SIG_LCI, EV_LCI);
-        dgField('arrows', SIG_DISPLAY, 'displayArrows');
-        dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
 
         ctx.signals.proxy(SIG_LCA, INST)
             .then((p) => ctx.signals.watch(SIG_LCA, INST, { [FIELD_QUAL]: (v) => { stats.qualCount++; stats.lastQualAt = Date.now(); fileLog('QUAL field #' + stats.qualCount + ' ' + trim(JSON.stringify(v), 600)); } }, log))
@@ -230,7 +227,7 @@ mgu.run({
             const t = ctx.theme();
             const now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.22', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
+            cv.text('LANE CHANGE ALERT 0.1.23', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
@@ -238,7 +235,6 @@ mgu.run({
             const reason = stats.lastGongError || '';
             const reasonLines = [reason.slice(0, 110), reason.slice(110, 220)];
             const setting = dg.setting || {};
-            const lastDisplay = Math.max((dg.arrows || {}).at || 0, (dg.marks || {}).at || 0);
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
                 ['Warning event', stats.lcaSubscribed === null ? 'subscribing' : stats.lcaSubscribed ? 'subscribed' : 'NOT subscribed ' + stats.lcaError],
@@ -247,7 +243,6 @@ mgu.run({
                 ['Assisted LCA event', (stats.adasSubscribed === false ? 'NOT subscribed ' + stats.adasError + '; ' : '') + stats.adasCount + ', last ' + ago(stats.lastAdasAt, now)],
                 ['LC setting', setting.ok === false ? 'NOT subscribed ' + setting.err : (setting.last || 'waiting for the car')],
                 ['LC signals', 'fused ' + dgCount('fused') + ', bound ' + dgCount('bound') + ', lanes ' + dgCount('lanes') + ', info ' + dgCount('info')],
-                ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks') + ', last ' + ago(lastDisplay, now)],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
                 ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
