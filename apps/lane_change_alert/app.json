@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -59,34 +59,6 @@
       "_optional": "diagnostic: the car's lane-change warning setting (range)",
       "_instances": "1",
       "settingLaneChangeWarning": "rs"
-    },
-    "de.bmw.environmentalmodel.Road": {
-      "_optional": "diagnostic: fused lane-change information",
-      "_instances": "1",
-      "_broadcasts": [
-        "LaneChangeFused"
-      ]
-    },
-    "de.bmw.environmentalmodel.LaneBoundaries": {
-      "_optional": "diagnostic: lane-change event of the lane boundaries",
-      "_instances": "1",
-      "_broadcasts": [
-        "LaneChange"
-      ]
-    },
-    "de.bmw.environmentalmodel.Lanes": {
-      "_optional": "diagnostic: lane-change event of the lanes",
-      "_instances": "1",
-      "_broadcasts": [
-        "LaneChange"
-      ]
-    },
-    "de.bmw.environmentalmodel.LaneChangeInformation": {
-      "_optional": "diagnostic: lane-change information event",
-      "_instances": "1",
-      "_broadcasts": [
-        "laneChange"
-      ]
     }
   },
   "screens": [
