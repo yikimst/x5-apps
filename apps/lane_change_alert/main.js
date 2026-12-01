@@ -2,7 +2,8 @@
 /**
  * Lane Change Alert (lane_change_alert) 0.1.21 (diagnostic)
  *
- * 0.1.21 adds a GONG tab: while the car reports PLAYING, the page is red with a large blue PLAYING in the middle.
+ * 0.1.21 adds a GONG tab: while the car reports PLAYING, the page is red with a large blue PLAYING in the middle;
+ * NOT_PLAYING gives a yellow page with a large black NOT_PLAYING.
  *
  * 0.1.20 adds two diagnostic watches to find out why the blind-spot event never arrives: the LateralCollisionAvoidance
  * field lateralCollisionAvoidanceQualifiers (change notifier), and the AssistedDrivingViewLateralCollisionAvoidance event
@@ -203,12 +204,14 @@ mgu.run({
 
         // ----- screen: two tabs, LANE CHANGE (diagnostic rows) and GONG (the car's gong status) -----
         const PAGES = ['LANE CHANGE', 'GONG'];
-        const RED = '#c0392b', BLUE = '#1f4fff';
+        const RED = '#c0392b', BLUE = '#1f4fff', YELLOW = '#f1c40f';
         let page = 0;
         let gongNow = '', gongNowAt = 0;
         function gongView(cv, t, now) {
             if (gongNow === 'PLAYING') {
                 cv.text('PLAYING', 800, 320, 160, BLUE, { align: 'center', font: 'bold' });
+            } else if (gongNow === 'NOT_PLAYING') {
+                cv.text('NOT_PLAYING', 800, 320, 130, '#000000', { align: 'center', font: 'bold' });
             } else {
                 cv.text('GONG', 800, 200, 40, t.text, { align: 'center', font: 'bold', spacing: 2 });
                 cv.text(gongNow || 'no gong status yet', 800, 270, 32, t.dim, { align: 'center' });
@@ -220,7 +223,8 @@ mgu.run({
         function render() {
             const t = ctx.theme();
             const now = Date.now();
-            const cv = ctx.canvas(W, H).clear(page === 1 && gongNow === 'PLAYING' ? RED : t.bg);
+            const gongBg = gongNow === 'PLAYING' ? RED : gongNow === 'NOT_PLAYING' ? YELLOW : t.bg;
+            const cv = ctx.canvas(W, H).clear(page === 1 ? gongBg : t.bg);
             G.frame(cv, t, PAGES, page, []);
             if (page === 1) return ui.image('MAIN_GFX', gongView(cv, t, now));
             cv.text('LANE CHANGE ALERT 0.1.21', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
