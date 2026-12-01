@@ -2,7 +2,7 @@
   "id": "traffic_guidance",
   "title": "Traffic ETA",
   "description": "Live traffic and arrival time for the route set in the car's navigation",
-  "version": "0.6.48",
+  "version": "0.6.49",
   "vendor": "custom",
   "loggingId": "TG01",
   "internet": true,
@@ -40,7 +40,9 @@
       "_instances": "Main_Instance",
       "_methods": [
         "shareKMLContent",
-        "revokeKMLContent"
+        "revokeKMLContent",
+        "setKMLContentRenderLayer",
+        "setKMLContentVisibility"
       ]
     },
     "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
