@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.20 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.21 (diagnostic)
+ *
+ * 0.1.21 adds a GONG tab: while the car reports PLAYING, the page is red with a large blue PLAYING in the middle.
  *
  * 0.1.20 adds two diagnostic watches to find out why the blind-spot event never arrives: the LateralCollisionAvoidance
  * field lateralCollisionAvoidanceQualifiers (change notifier), and the AssistedDrivingViewLateralCollisionAvoidance event
@@ -21,6 +23,7 @@
 const mgu = require('./kit/mgu');
 const fs = require('fs');
 const path = require('path');
+const G = require('./kit/gauges');
 
 const SIG_LCA = 'de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance';
 const EV_LCA = 'requestWarningSteeringWheelExteriorMirror';
@@ -93,7 +96,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.20, log file ' + LOG_FILE);
+        fileLog('app started 0.1.21, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -178,6 +181,7 @@ mgu.run({
         ctx.signals.proxy(SIG_GONG, INST)
             .then((p) => { gongP = p; return ctx.signals.on(p, EV_GONG, (v) => {
                 stats.gongStatus++;
+                gongNow = (v && v.gongStatus) || ''; gongNowAt = Date.now(); render();
                 const raw = JSON.stringify(v);
                 stats.lastGongStatus = trim(raw, 100);
                 fileLog('gong status #' + stats.gongStatus + ' ' + trim(raw, 400));
@@ -197,12 +201,29 @@ mgu.run({
                 }, 3000));
         }
 
-        // ----- screen -----
+        // ----- screen: two tabs, LANE CHANGE (diagnostic rows) and GONG (the car's gong status) -----
+        const PAGES = ['LANE CHANGE', 'GONG'];
+        const RED = '#c0392b', BLUE = '#1f4fff';
+        let page = 0;
+        let gongNow = '', gongNowAt = 0;
+        function gongView(cv, t, now) {
+            if (gongNow === 'PLAYING') {
+                cv.text('PLAYING', 800, 320, 160, BLUE, { align: 'center', font: 'bold' });
+            } else {
+                cv.text('GONG', 800, 200, 40, t.text, { align: 'center', font: 'bold', spacing: 2 });
+                cv.text(gongNow || 'no gong status yet', 800, 270, 32, t.dim, { align: 'center' });
+                cv.text('last change ' + ago(gongNowAt, now), 800, 320, 22, t.dim, { align: 'center' });
+            }
+            return cv;
+        }
+
         function render() {
             const t = ctx.theme();
             const now = Date.now();
-            const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.20', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
+            const cv = ctx.canvas(W, H).clear(page === 1 && gongNow === 'PLAYING' ? RED : t.bg);
+            G.frame(cv, t, PAGES, page, []);
+            if (page === 1) return ui.image('MAIN_GFX', gongView(cv, t, now));
+            cv.text('LANE CHANGE ALERT 0.1.21', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
@@ -248,6 +269,7 @@ mgu.run({
 
         ui.onClick('BTN_ACTION', testGong);
         ui.onClick('BTN_SETTINGS', () => render());
+        ctx.onTab((i) => { page = i; render(); });
         settings.onChange((key) => {
             if (key === 'resetStatus' && settings.get('resetStatus')) {
                 resetCounters();
