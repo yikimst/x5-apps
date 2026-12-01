@@ -48,8 +48,9 @@ const SEG_NAME = { '-1': 'free', 0: 'unknown', 1: 'minor', 2: 'moderate', 3: 'ma
 const RENDER_LAYER = 100;
 // the car takes these enums as their names (strings), not their numbers ("Not a string" otherwise)
 const VIS_TUPLE = {
-    selectedMapTypes: ['MAIN', 'SPLITSCREEN', 'PAD_SMALL', 'PAD_LARGE', 'OVERVIEW_MAIN', 'EXPLORE_MAIN'],
-    selectedMapModes: ['NAVIGATION_MODE', 'INTERACTIVE_MODE', 'EDIT_MODE'],
+    // every map type, mode and theme: the route is shown whatever the map is doing (navigation, route preview, ...)
+    selectedMapTypes: ['MAIN', 'SPLITSCREEN', 'PREVIEW_SMALL', 'PREVIEW_FULL', 'PAD_SMALL', 'PAD_LARGE', 'WEATHER_MAIN', 'WEATHER_PAD', 'PARKING_MAIN', 'PARKING_PAD', 'PARKING_INDOOR_MAIN', 'PARKING_INDOOR_PAD', 'OVERVIEW_MAIN', 'OVERVIEW_PAD', 'EXPLORE_MAIN', 'EXPLORE_PAD'],
+    selectedMapModes: ['NAVIGATION_MODE', 'INTERACTIVE_MODE', 'EDIT_MODE', 'PREVIEW_DESTINATION', 'PREVIEW_DI_COUNTRY', 'PREVIEW_DI_CITY', 'PREVIEW_DI_STREET', 'PREVIEW_LAST_DESTINATIONS', 'PREVIEW_LAST_CHARGING_STATIONS', 'PREVIEW_ROUTES', 'PREVIEW_TRAFFIC', 'PREVIEW_SEARCH', 'PREVIEW_LEARNED_DESTINATIONS', 'PREVIEW_POI', 'PREVIEW_IPARK_SERVICE_AVAILABILITY', 'PREVIEW_AVOID_AREA', 'PREVIEW_APP', 'VIDEO_AR', 'SEARCH_AT_LOCATION'],
     selectedMapThemes: ['MAP_THEME_CLASSIC_DAY', 'MAP_THEME_CLASSIC_NIGHT', 'MAP_THEME_ALTERNATIVE_DAY', 'MAP_THEME_ALTERNATIVE_NIGHT'],
     visible: true,
 };
@@ -325,7 +326,8 @@ class TrafficController {
                 this.note('render layer FAILED: ' + (e && e.message ? e.message : e));
             }
             try {
-                await d.callKml('setKMLContentVisibility', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [VIS_TUPLE] } });
+                const vis = await d.callKml('setKMLContentVisibility', { kmlContentHandle: h, kmlContentVisibility: { contentVisibilityTuples: [VIS_TUPLE] } });
+                this.note('visibility set: ' + JSON.stringify(vis || {}).slice(0, 160));
                 this.stats.kmlVisOk++;
             } catch (e) {
                 this.stats.kmlVisFail++;
