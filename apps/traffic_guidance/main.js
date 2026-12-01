@@ -22,6 +22,7 @@ const path = require('path');
 const TG = require('./traffic');
 const G = require('./kit/gauges');
 const INC = require('./incidents');
+const GEO = require('./geocode');
 const { ScaledCanvas } = require('./kit/canvas');
 const { Recorder, play } = require('./kit/record');
 
@@ -567,7 +568,10 @@ mgu.run({
                 travel += r.legs[k].travelS || 0;
                 delay += r.legs[k].delayS || 0;
                 const etaS = Math.max(0, travel - elapsed);
-                out.push({ kind: 'stop', n: k + 1, etaS: etaS, delayS: delay, at: new Date(now + etaS * 1000) });
+                const pts = r.legs[k].points || [];
+                const end = pts[pts.length - 1];
+                if (!end) continue;
+                out.push({ kind: 'stop', n: k + 1, etaS: etaS, delayS: delay, at: new Date(now + etaS * 1000), lat: end[0], lon: end[1] });
             }
             return out;
         }
@@ -591,7 +595,8 @@ mgu.run({
                 const y = EVENT_TOP + i * EVENT_ROW_H - eventsY;
                 if (y < EVENT_TOP - EVENT_ROW_H || y > EVENT_BOTTOM) return;
                 if (x.kind === 'stop') {
-                    cv.text('STOP ' + x.n, 48, y + 24, 30, t.text, { font: 'bold' });
+                    const addr = stopAddress(x);
+                    cv.text('STOP ' + x.n + '  ' + trim(addr, 58), 48, y + 24, 30, t.text, { font: 'bold' });
                     cv.text(clock(x.at), 1552, y + 24, 30, t.text, { align: 'right' });
                     const late = x.delayS > 0 ? '   +' + Math.round(x.delayS / 60) + ' min traffic' : '';
                     cv.text(Math.round(x.etaS / 60) + ' min' + late, 48, y + 56, 22, t.dim);
@@ -607,6 +612,44 @@ mgu.run({
             cv.text('Incidents: ' + incState, 48, 512, 18, t.dim);
             await ui.image('MAIN_GFX', cv);
         }
+        // the stop addresses: TomTom reverse geocoding, one request at a time, each place once (kept by place; a failed one
+        // is asked again after 5 min). The row shows 'looking up' until the answer comes.
+        const ADDR = new Map();   // cacheKey -> { text } or { pending: true } or { failed: t }
+        let addrBusy = false;
+        function stopAddress(x) {
+            const e = ADDR.get(GEO.cacheKey(x.lat, x.lon));
+            if (!e) return 'looking up the address';
+            if (e.pending) return 'looking up the address';
+            if (e.failed) return 'no address';
+            return e.text;
+        }
+        function lookupAddresses() {
+            if (addrBusy) return;
+            const r = controller.route;
+            if (!r) return;
+            const todo = stopRows(Date.now()).filter((x) => {
+                const e = ADDR.get(GEO.cacheKey(x.lat, x.lon));
+                return !e || (e.failed && Date.now() - e.failed > 300000);
+            })[0];
+            if (!todo) return;
+            let key = '';
+            try { key = fs.readFileSync(keyFile, 'utf8').trim(); } catch (e) { /* no key */ }
+            if (!key) return;
+            const ck = GEO.cacheKey(todo.lat, todo.lon);
+            if (ADDR.size > 300) ADDR.clear();
+            ADDR.set(ck, { pending: true });
+            addrBusy = true;
+            httpsGet(GEO.reverseUrl(key, todo.lat, todo.lon), 15000).then((res) => {
+                if (res.status !== 200) throw new Error('http ' + res.status);
+                const text = GEO.parseAddress(res.body);
+                ADDR.set(ck, text ? { text: text } : { failed: Date.now() });
+            }).catch((e) => {
+                ADDR.set(ck, { failed: Date.now() });
+                controller.note('stop address failed: ' + (e && e.message ? e.message : e));
+            }).then(() => { addrBusy = false; });
+        }
+        setInterval(lookupAddresses, 5000);
+
         // touch: a drag on the EVENTS page scrolls the list (the kit gives the whole gesture when true is returned)
         if (ctx.onTouch) ctx.onTouch((phase, x, y) => {
             if (page !== 3) return false;
