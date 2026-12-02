@@ -321,20 +321,18 @@ mgu.run({
 
         function renderInner() {
             const cv = ctx.canvas(W, H).clear('#000000');
-            cv.text('CLUSTER ETA', 48, 60, 28, '#ffb000', { font: 'bold', spacing: 2 });
-            cv.roundRect(48, 84, 1504, 300, 14, '#16161b');
+            cv.roundRect(48, 60, 1504, 436, 14, '#16161b');
             const rows = [
                 ['Cluster renderer', ready ? 'connected' : 'not connected (cluster-render installed?)'],
                 ['Data', readErr && !(last && last.active) ? 'cannot read: ' + readErr : (last ? (last.active ? 'from traffic_guidance, ' + last.ageS + ' s old' : 'no destination') : 'no file yet')],
                 ['Shown', lastErr ? 'error: ' + lastErr : (!clusterOn() ? 'off (Settings)' : shown ? lastText : 'hidden')],
             ];
             rows.forEach((row, i) => {
-                const y = 140 + i * 72;
+                const y = 130 + i * 120;
                 cv.text(row[0], 84, y, 22, '#9d9da6');
                 cv.text(row[1], 360, y, 24, '#ffffff');
-                if (i < rows.length - 1) cv.fillRect(84, y + 26, 1432, 1, '#2b2b33');
+                if (i < rows.length - 1) cv.fillRect(84, y + 50, 1432, 1, '#2b2b33');
             });
-            cv.text('Box x ' + BX + ', y ' + BY + ' (' + BW + ' x ' + BH + ')    Average x ' + AX + ', y ' + AY + ' (' + AW + ' x ' + AH + ')', 48, 514, 18, '#9d9da6');
             return ui.image('MAIN_GFX', cv);
         }
 
