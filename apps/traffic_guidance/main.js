@@ -93,7 +93,7 @@ const pad = (n) => (n < 10 ? '0' : '') + n;
 // The app's clock is UTC; the time shown is the local time = UTC + the 'utcOffset' setting (hours).
 let tzOffsetMs = 0;
 const localDate = (ms) => new Date(ms + tzOffsetMs);
-const clock = (d) => { const x = localDate(d.getTime()); return pad(x.getUTCHours()) + ':' + pad(x.getUTCMinutes()); };
+const clock = (d) => { const x = localDate(d.getTime()); const h = x.getUTCHours(); return pad(h % 12 || 12) + ':' + pad(x.getUTCMinutes()) + (h < 12 ? ' am' : ' pm'); };
 const hms = (t) => { const d = localDate(t); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()); };
 const up = (ms) => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
     return (h ? h + 'h ' : '') + m + 'm ' + x + 's'; };
@@ -386,13 +386,13 @@ mgu.run({
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
 
-            pill(cv.raw, 48, 38, tt ? 'LIVE · TOMTOM' : 'LIVE · BMW', LEVEL.free.c);
             if (stale) cv.raw.text('STALE: last data ' + ageS + ' s old', 1552, 56, 22, LEVEL.heavy.c, { align: 'right' });
 
             // arrival
             panel(cv, 48, 116, 420);
             const arrive = new Date(now + m.eta * 60000);
             label(cv, 76, 152, 'Arrival');
+            pill(cv, 210, 134, tt ? 'LIVE · TOMTOM' : 'LIVE · BMW', LEVEL.free.c);
             cv.text(clock(arrive), 76, 262, 92, t.text, { font: 'bold' });
             cv.text('in ' + m.eta + ' min', 76, 324, 40, t.accent, { font: 'bold' });
             cv.text('Route ' + fmtDist(m.km, imperial()), 76, 372, 26, t.dim);
@@ -587,29 +587,33 @@ mgu.run({
             const n = aheadIncidents().list.length, max = eventsMax(n);
             eventsY = eventsY + px > max ? (wrap ? 0 : max) : Math.max(0, eventsY + px);
         }
-        // the stopovers of the TomTom route (경유지), in driving order: the stop number, its name or address, the time to it,
-        // the traffic delay up to it and the clock time
+        // Routes: the turn-by-turn instructions and the stopovers of the TomTom route, in driving order, from the car on.
+        // A turn is its text from the route's guidance; a stop has its address (or STOP n) and its arrival time.
         async function renderWaypoints() {
             const t = drTheme(ctx.theme());
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
-            const a = aheadIncidents();
-            const stops = a.tt ? stopRows(Date.now()) : [];
-            header(cv, t, 'Routes', '', Date.now());
+            const now = Date.now();
+            const tt = controller.route;
+            header(cv, t, 'Routes', '', now);
             panel(cv, 48, 116, 1504);
-            if (!a.tt) {
-                cv.text('Stops need the TomTom route', 84, 170, 26, t.dim);
-            } else if (!stops.length) {
-                cv.text('No stops on this route', 84, 170, 26, t.dim);
+            if (!tt) {
+                cv.text('Routes need the TomTom route', 84, 170, 26, t.dim);
+                return ui.image('MAIN_GFX', cv.raw);
             }
-            stops.slice(0, 6).forEach((x, i) => {
+            const pts = tt.points || tt.refPoints;
+            const along = live.pos && pts ? INC.aheadM(pts, live.pos.lat, live.pos.lon) : 0;
+            const items = (tt.steps || []).map((x) => ({ at: x.at, text: INC.plain(x.text), time: null, stop: false }));
+            stopRows(now).forEach((x) => items.push({ at: pts ? INC.aheadM(pts, x.lat, x.lon) : 0,
+                text: stopAddress(x) || 'STOP ' + x.n, time: clock(x.at), stop: true }));
+            items.sort((p, q) => p.at - q.at);
+            const ahead = items.filter((x) => x.at >= along - 30).slice(0, 6);
+            if (!ahead.length) cv.text('No turns or stops ahead', 84, 170, 26, t.dim);
+            ahead.forEach((x, i) => {
                 const y = 150 + i * 60;
-                const addr = stopAddress(x);
-                cv.text(String(x.n), 84, y + 26, 28, t.accent, { font: 'bold' });
-                cv.text(addr ? trim(addr, 60) : 'STOP ' + x.n, 136, y + 26, 26, t.text);
-                const late = x.delayS > 0 ? '   +' + Math.round(x.delayS / 60) + ' min traffic' : '';
-                cv.text(Math.round(x.etaS / 60) + ' min' + late, 136, y + 52, 20, t.dim);
-                cv.text(clock(x.at), 1528, y + 26, 28, t.text, { align: 'right' });
-                if (i < Math.min(stops.length, 6) - 1) cv.fillRect(84, y + 66, 1448, 1, t.track);
+                cv.text(fmtDist(Math.max(0, x.at - along) / 1000, imperial()), 84, y + 26, 26, t.accent, { font: 'bold' });
+                cv.text(trim(x.text, 58), 300, y + 26, 26, x.stop ? t.accent : t.text);
+                if (x.time) cv.text(x.time, 1528, y + 26, 26, t.text, { align: 'right' });
+                if (i < ahead.length - 1) cv.fillRect(84, y + 66, 1448, 1, t.track);
             });
             await ui.image('MAIN_GFX', cv.raw);
         }
