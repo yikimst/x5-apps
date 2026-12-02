@@ -16,8 +16,9 @@ const { ReadOnlyDiag } = require('./kit/readonly-diag');   // reads only (the en
 
 const ETA_PATH = '/tmp/traffic_guidance_eta.json';
 const W = 1600, H = 520;   // the head unit's page size; the page is drawn at this size
-const BW = 260, BH = 110;   // the ETA box size; its place (x, y) is the settings boxX / boxY
-const AW = 190, AH = 248;   // the trip average box (on the right, where the stock efficiency gauge was); its place is avgX / avgY
+const BW = 260, BH = 150;   // the ETA box size; its place (x, y) is the settings boxX / boxY
+const AW = 127, AH = 248;   // (was 190 wide: the box keeps its right edge, so its x moves right by the difference)
+const AW_WAS = 190;   // the trip average box (on the right, where the stock efficiency gauge was); its place is avgX / avgY
 const AVG_UNIT = { VERBRAUCH_IN_MPG_US: 'mpg', VERBRAUCH_IN_MPG_UK: 'mpg UK', VERBRAUCH_IN_L_S_100KM: 'l/100km', VERBRAUCH_IN_KM_S_L: 'km/l' };
 const STALE_S = 180;              // no update for this long: show ETA -- instead of the old value
 const ETA_MS = 2000;      // the ETA box: redrawn when its values change, checked this often
@@ -102,7 +103,7 @@ mgu.run({
         let BX = Number(settings.get('boxX')), BY = Number(settings.get('boxY'));
         const cr = new ClusterRender('cluster_eta');
         let ready = false, ref = null, avgRef = null, shown = false, lastKey = '', lastText = '-';
-        let AX = Number(settings.get('avgX')), AY = Number(settings.get('avgY'));
+        let AX = Number(settings.get('avgX')) + (AW_WAS - AW), AY = Number(settings.get('avgY'));
         let last = null;   // { key, eta, delay, worst, ageS, active }
         let lastErr = '';  // the last error in tick or render (shown on the screen)
 
@@ -219,13 +220,28 @@ mgu.run({
 
         function draw(st) {
             // the ETA box (boxX / boxY)
-            const cv = new Canvas(BW, BH).clear([12, 12, 14, 190]);
+            const cv = new Canvas(BW, BH).clear([12, 12, 14, 90]);
             const big = st.eta === null ? 'ETA: --' : 'ETA: ' + st.eta + ' mins';
             // the colour is the worst traffic level on the route (green, yellow, orange, red): the edge and the value
             const col = st.eta === null ? '#9aa0a6' : (LEVEL_C[st.worst] || '#ffffff');
             cv.fillRect(0, 0, 5, BH, col);
             cv.text(big, 16, 42, 40, col, { font: 'bold' });
             cv.text(st.eta !== null && st.arrive ? 'Arrive at ' + st.arrive : (st.stale ? 'data old' : ''), 16, 88, 32, st.stale ? '#ffb000' : '#ffffff');
+            // the next turn: its name in grey, the time to it in the traffic colour of the road there (same size as the arrival)
+            if (st.next && st.next.text) {
+                const nx = st.next;
+                const timeTxt = nx.secs === null ? '' : nx.secs < 60 ? '< 1 min' : Math.round(nx.secs / 60) + ' min';
+                const tw = timeTxt ? cv.textWidth(timeTxt, 32, { font: 'bold' }) : 0;
+                // the road name, cut with ... when it is too long for the room beside the time
+                const room = BW - 16 - 12 - tw - 12;
+                let name = nx.text;
+                if (cv.textWidth(name, 32) > room) {
+                    while (name.length > 1 && cv.textWidth(name + '...', 32) > room) name = name.slice(0, -1);
+                    name = name + '...';
+                }
+                cv.text(name, 16, 134, 32, '#9aa0a6');
+                if (timeTxt) cv.text(timeTxt, BW - 12 - tw, 134, 32, LEVEL_C[nx.lv] || '#ffffff', { font: 'bold' });
+            }
             if (!ref) {
                 ref = cr.image({ target: 'panel', klass: 'overlay', x: BX, y: BY, w: BW, h: BH, iw: BW, ih: BH });
                 if (!ref) { log.warn('image not made'); return; }
@@ -251,7 +267,7 @@ mgu.run({
             if (key === lastAvgKey && !force) return;
             lastAvgKey = key;
             // the trip average (as before), then the live figure underneath
-            const av = new Canvas(AW, AH).clear([12, 12, 14, 190]);
+            const av = new Canvas(AW, AH).clear([12, 12, 14, 90]);
             av.fillRect(0, 0, AW, 3, '#ffb000');
             av.text(a.u.toUpperCase() + ' Trip', 16, 40, 22, '#ffb000');
             av.text(a.v, 16, 92, 52, mpgColor(a.v), { font: 'bold' });
@@ -308,6 +324,7 @@ mgu.run({
             const st = {
                 eta: stale ? null : v.eta, delay: v.delay, worst: v.worst,
                 arrive: stale ? null : clock(now + v.eta * 60000), stale: stale,
+                next: stale ? null : (v.next || null),
             };
             // redraw only when what is shown changes (the arrival time changes once a minute)
             const key = JSON.stringify([st.eta, st.delay, st.worst, st.arrive, st.stale]);
@@ -349,7 +366,7 @@ mgu.run({
                 // the same picture layer moves (cluster-render's set takes x and y), so no layer is left behind
         function moveBox() {
             BX = Number(settings.get('boxX')); BY = Number(settings.get('boxY'));
-            AX = Number(settings.get('avgX')); AY = Number(settings.get('avgY'));
+            AX = Number(settings.get('avgX')) + (AW_WAS - AW); AY = Number(settings.get('avgY'));
             if (ref) cr.set(ref, { x: BX, y: BY });
             if (avgRef) cr.set(avgRef, { x: AX, y: AY });
             lastKey = '';
