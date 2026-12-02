@@ -6,11 +6,11 @@
  * one watched, Positioning is off, no route is kept and nothing asks the API.
  *
  * Pages (BTN_PAGE / BTN_PREV):
- *   ROUTE   the route: TomTom's (LIVE: TomTom route) or BMW navigation's own (LIVE: BMW navigation); demo routes when none runs
+ *   ROUTE   the route: TomTom's (LIVE: TomTom route) or BMW navigation's own (LIVE: BMW navigation)
  *   STATUS  running time, guidance and position, the destination, the route, API calls and results, KML, last error
  *   EVENTS  the route's traffic events, scrollable
  *   LOG     the last events (guidance, destination, route requests, failures, KML)
- * BTN_ACTION: on the ROUTE page the demo cycle (Demo, Next demo, Next demo, Live route); ask TomTom now on the other pages.
+ * BTN_ACTION: on the EVENTS page scroll; on the other pages ask TomTom now.
  * The page tabs sit in the car's header (ROUTE, STATUS, EVENTS, LOG).
  * Redraw: every 1 s with a destination, every 5 s without one, and only while this screen is shown.
  *
@@ -36,8 +36,8 @@ const INST = 'Main_Instance';
 const W = 1600, H = 520;
 const SYNC_MS = 10000;
 const VIA_MAX = 150;  // TomTom Calculate Route: at most 150 intermediate waypoints per request
-const PAGES = ['ROUTE', 'STATUS', 'EVENTS', 'LOG'];
-const PAGE_EVENTS = 2, PAGE_LOG = 3;
+const PAGES = ['Summary', 'Routes', 'Events', 'Status', 'Log'];
+const PAGE_WAYPOINTS = 1, PAGE_EVENTS = 2, PAGE_STATUS = 3, PAGE_LOG = 4;
 // the last KML text sent to the car (the KML page shows it)
 let lastKml = '', lastKmlAt = 0;
 const STATE_NAME = { 0: 'INACTIVE', 1: 'CALCULATING', 2: 'ACTIVE' };
@@ -54,24 +54,37 @@ const LEVEL = {
     stop: { c: '#8e1b2a', name: 'STATIONARY', rank: 4 },
 };
 
-// Demo routes (used while no route runs in BMW navigation): free-flow minutes and sections
-const DEMO = [
-    { label: 'light traffic', freeMin: 30, segs: [
-        { km: 4.2, lv: 'free', min: 0, road: 'Olympic-daero' },
-        { km: 3.8, lv: 'free', min: 0, road: 'Teheran-ro' },
-        { km: 2.1, lv: 'free', min: 0, road: 'Gangnam-daero' },
-    ] },
-    { label: 'heavy traffic', freeMin: 30, segs: [
-        { km: 4.2, lv: 'free', min: 0, road: 'Olympic-daero' },
-        { km: 3.8, lv: 'heavy', min: 6, road: 'Teheran-ro' },
-        { km: 2.1, lv: 'slow', min: 3, road: 'Gangnam-daero' },
-    ] },
-    { label: 'queue', freeMin: 30, segs: [
-        { km: 4.2, lv: 'slow', min: 2, road: 'Olympic-daero' },
-        { km: 3.8, lv: 'queue', min: 14, road: 'Teheran-ro' },
-        { km: 2.1, lv: 'stop', min: 6, road: 'Gangnam-daero' },
-    ] },
-];
+// Look of the Drive Recorder app (black, amber accent, underline tabs, rounded cards, coloured pills). Only the drawing
+// changes: the data and the rules are the same as before.
+const DR_STYLE = { bg: '#000000', card: '#16161b', track: '#2b2b33', text: '#ffffff', dim: '#9d9da6', accent: '#ffb000', sel: '#ffb000' };
+function drTheme(base) { return Object.assign({}, base, DR_STYLE); }
+// The page is drawn SHIFT_UP px higher: the title row is gone, so the cards start right under the tab bar.
+// Only text, fills, rounded boxes and clips move; the tab bar is drawn at its own place (cv.raw).
+const SHIFT_UP = 40;
+function shifted(cv) {
+    return new Proxy(cv, {
+        get(t, k) {
+            if (k === 'raw') return t;
+            const v = t[k];
+            if (typeof v !== 'function') return v;
+            if (k === 'text') return (str, x, y, ...r) => t.text(str, x, y - SHIFT_UP, ...r);
+            if (k === 'fillRect') return (x, y, w, h, c) => t.fillRect(x, y - SHIFT_UP, w, h, c);
+            if (k === 'roundRect') return (x, y, w, h, r, c) => t.roundRect(x, y - SHIFT_UP, w, h, r, c);
+            if (k === 'clip') return (x, y, w, h) => t.clip(x, y - SHIFT_UP, w, h);
+            return v.bind(t);
+        },
+    });
+}
+function card(cv, x, y, w, h) { cv.roundRect(x, y, w, h, 14, DR_STYLE.card); }
+function label(cv, x, y, s) { cv.text(s.toUpperCase(), x, y, 20, DR_STYLE.dim, { spacing: 2 }); }
+// a filled pill with dark text; returns its width
+function pill(cv, x, y, s, color) {
+    const w = cv.textWidth(s, 20, { font: 'bold', spacing: 1 }) + 32;
+    cv.roundRect(x, y, w, 34, 17, color);
+    cv.text(s, x + w / 2, y + 24, 20, '#000000', { align: 'center', font: 'bold', spacing: 1 });
+    return w;
+}
+
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
 // The app's clock is UTC; the time shown is the local time = UTC + the 'utcOffset' setting (hours).
@@ -202,8 +215,7 @@ mgu.run({
             }
             return { file: keyFile, dir: dir, dirExists: dirExists, files: files, present: keyPresent() };
         }
-        // demoIdx: -1 = the real route (default); 0..2 = demo routes 1..3. Demo button: real -> 1 -> 2 -> 3 -> real.
-        let demoIdx = -1, demoAt = Date.now(), page = 0;
+        let page = 0;
         let lastState = null;
 
         // proxies are made on first use (the car's services); the key is a file in the app's data folder
@@ -335,111 +347,106 @@ mgu.run({
         // page tabs in the car's header (G.frame; only the HMI header takes them, so the emulator shows none)
         function tabs(cv, t) {
             if (!cv.chrome) return;
-            G.frame(cv, t, PAGES, page, [demoIdx >= 0 ? { text: 'DEMO' } : null]);
+            G.frame(cv.raw || cv, t, PAGES, page, []);
         }
 
         function header(cv, t, title, right, now) {
             tabs(cv, t);
-            cv.text(title, 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
-            cv.text(right, 1552, 72, 22, t.dim, { align: 'right' });
-            cv.fillRect(48, 98, 1504, 2, t.track);
+            cv.raw.text(right, 1552, 56, 22, t.dim, { align: 'right' });
             return now;
         }
 
-        // real mode with no destination: say so, and how to see the demo routes
+        // no destination in BMW navigation: say so
         async function renderNoRoute(now) {
-            const t = ctx.theme();
-            const cv = ctx.canvas(W, H).clear(t.bg);
-            tabs(cv, t);
-            cv.text('TRAFFIC ETA', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
-            cv.fillRect(48, 98, 1504, 2, t.track);
-            cv.text('No destination in BMW navigation', 48, 200, 40, t.text);
-            cv.text('Set a destination there and the traffic ETA appears here.', 48, 260, 28, t.dim);
-            cv.text('Press "Demo" to look at the demo routes.', 48, 310, 28, t.dim);
-            await ui.image('MAIN_GFX', cv);
+            const t = drTheme(ctx.theme());
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
+            header(cv, t, 'TRAFFIC ETA', '', now);
+            card(cv, 48, 116, 1504, 384);
+            cv.text('No destination in BMW navigation', 84, 230, 40, t.text, { font: 'bold' });
+            cv.text('Set a destination there and the traffic ETA appears here.', 84, 290, 28, t.dim);
+            await ui.image('MAIN_GFX', cv.raw);
         }
 
         async function renderRoute() {
-            const t = ctx.theme();
+            const t = drTheme(ctx.theme());
             const now = Date.now();
             const nav = liveRoute();
             const tt = nav ? ttRoute(now) : null;
-            const showDemo = demoIdx >= 0;
-            const route = showDemo ? DEMO[demoIdx] : (tt || nav);
+            const route = tt || nav;
             if (!route) return renderNoRoute(now);
             const m = summarise(route);
-            const dataAt = showDemo ? demoAt : tt ? controller.routedAt : Math.max(live.destAt, live.stateAt);
+            const dataAt = tt ? controller.routedAt : Math.max(live.destAt, live.stateAt);
             // STALE: the data is older than the setting AND, for the TomTom route, the last request failed.
             // (A route that is only older than the setting, with the refresh still working, is not stale.)
             const overdue = Math.round((now - dataAt) / 1000) > Number(settings.get('staleMin') || 3) * 60;
             const stale = overdue && (tt ? controller.stats.lastOk === false : true);
             const ageS = Math.round((now - dataAt) / 1000);
-            const cv = ctx.canvas(W, H).clear(t.bg);
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
 
-            cv.text('TRAFFIC ETA', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
-            if (showDemo) {
-                cv.text('DEMO ' + (demoIdx + 1) + '/' + DEMO.length + ': ' + route.label, 420, 72, 22, t.dim);
-            } else {
-                cv.text(tt ? 'LIVE: TomTom route' : 'LIVE: BMW navigation', 420, 72, 22, LEVEL.free.c);
-            }
-            cv.text(stale ? 'STALE: last data ' + ageS + ' s old' : 'updated ' + ageS + ' s ago',
-                1552, 52, 22, stale ? LEVEL.heavy.c : t.dim, { align: 'right' });
-            cv.fillRect(48, 98, 1504, 2, t.track);
+            pill(cv.raw, 48, 38, tt ? 'LIVE · TOMTOM' : 'LIVE · BMW', LEVEL.free.c);
+            cv.raw.text(stale ? 'STALE: last data ' + ageS + ' s old' : 'updated ' + ageS + ' s ago',
+                1552, 56, 22, stale ? LEVEL.heavy.c : t.dim, { align: 'right' });
 
+            // arrival
+            card(cv, 48, 116, 420, 384);
             const arrive = new Date(now + m.eta * 60000);
-            cv.text('ARRIVAL', 48, 130, 22, t.dim, { spacing: 2 });
-            cv.text(clock(arrive), 48, 290, 150, t.text, { font: 'bold' });
-            cv.text('in ' + m.eta + ' min', 48, 350, 40, t.text);
-            cv.text('Route ' + fmtDist(m.km, imperial()), 48, 402, 26, t.dim);
-            cv.text('Free flow ' + route.freeMin + ' min', 48, 440, 26, t.dim);
-            if (tt && !showDemo) {
-                if (!live.pos) cv.text('Next turn: waiting for position', 48, 484, 22, t.dim);
+            label(cv, 76, 152, 'Arrival');
+            cv.text(clock(arrive), 76, 262, 92, t.text, { font: 'bold' });
+            cv.text('in ' + m.eta + ' min', 76, 324, 40, t.accent, { font: 'bold' });
+            cv.text('Route ' + fmtDist(m.km, imperial()), 76, 372, 26, t.dim);
+            cv.text('Free flow ' + route.freeMin + ' min', 76, 406, 26, t.dim);
+            if (tt) {
+                if (!live.pos) cv.text('Next turn: waiting for position', 76, 456, 22, t.dim);
                 nextSteps(tt).forEach((s, i) => cv.text((i === 0 ? 'Next: ' : 'Then: ') + fmtDist(s.km, imperial()) + '  ' +
-                    trim(s.text, 60), 48, 484 + i * 26, 22, i === 0 ? t.text : t.dim));
+                    trim(s.text, 30), 76, 456 + i * 28, 22, i === 0 ? t.text : t.dim));
             }
 
+            // delay and worst level
+            card(cv, 488, 116, 560, 384);
             const delayColor = m.delay === 0 ? LEVEL.free.c : m.delay < 8 ? LEVEL.slow.c : m.delay < 15 ? LEVEL.heavy.c : LEVEL.queue.c;
-            cv.text('DELAY', 600, 130, 22, t.dim, { spacing: 2 });
-            cv.text((m.delay > 0 ? '+' : '') + m.delay + ' min', 600, 260, 110, delayColor, { font: 'bold' });
-            cv.text(LEVEL[m.worst].name, 600, 330, 34, LEVEL[m.worst].c, { font: 'bold', spacing: 1 });
-            cv.text(m.congested.length + ' section(s) with traffic', 600, 380, 26, t.dim);
+            label(cv, 516, 152, 'Delay');
+            cv.text((m.delay > 0 ? '+' : '') + m.delay + ' min', 516, 268, 116, delayColor, { font: 'bold' });
+            pill(cv, 516, 302, LEVEL[m.worst].name, LEVEL[m.worst].c);
+            cv.text(m.congested.length + ' section(s) with traffic', 516, 392, 26, t.dim);
 
-            cv.text('ROUTE', 1060, 130, 22, t.dim, { spacing: 2 });
-            let sx = 1060;
+            // the route, coloured by level, and the congested sections
+            card(cv, 1072, 116, 480, 384);
+            label(cv, 1100, 152, 'Route');
+            let sx = 1100;
+            const BAR_W = 424;
             route.segs.forEach((g) => {
-                const w = Math.max(4, Math.round(492 * g.km / m.km) - 4);
-                cv.fillRect(sx, 150, w, 30, LEVEL[g.lv].c);
+                const w = Math.max(4, Math.round(BAR_W * g.km / m.km) - 4);
+                cv.roundRect(sx, 170, w, 22, 6, LEVEL[g.lv].c);
                 sx += w + 4;
             });
             if (!m.congested.length) {
-                cv.text('No congestion on this route', 1060, 236, 26, t.dim);
+                cv.text('No congestion on this route', 1100, 236, 26, t.dim);
             } else {
                 m.congested.slice(0, 4).forEach((g, i) => {
-                    const y = 236 + i * 44;
-                    const name = LEVEL[g.lv].name;
-                    cv.text(name, 1060, y, 24, LEVEL[g.lv].c, { font: 'bold' });
-                    const px = 1060 + cv.textWidth(name, 24, { font: 'bold' }) + 16;
-                    cv.text(g.road + '  ' + fmtDist(g.km, imperial()) + '  +' + g.min + ' min', px, y, 24, t.text);
+                    const y = 236 + i * 62;
+                    cv.roundRect(1100, y - 16, 6, 44, 3, LEVEL[g.lv].c);
+                    cv.text(LEVEL[g.lv].name, 1120, y, 22, LEVEL[g.lv].c, { font: 'bold', spacing: 1 });
+                    cv.text(trim(g.road, 26) + '  ' + fmtDist(g.km, imperial()) + '  +' + g.min + ' min', 1120, y + 26, 22, t.text);
                 });
             }
 
             if (nav) {
                 const pos = live.pos ? 'position ' + live.pos.lat.toFixed(5) + ', ' + live.pos.lon.toFixed(5) : 'position not received yet';
                 const bmwEta = clock(new Date(now + summarise(nav).eta * 60000));
-                cv.text((tt ? 'TomTom route. ' : 'BMW route only (no TomTom key or answer yet). ') + 'BMW ETA ' + bmwEta + '. ' + pos, 48, 500, 20, t.dim);
+                cv.text((tt ? 'TomTom route. ' : 'BMW route only (no TomTom key or answer yet). ') + 'BMW ETA ' + bmwEta + '. ' + pos, 48, 514, 18, t.dim);
             } else {
-                cv.text('No route running in BMW navigation: showing demo routes', 48, 500, 20, t.dim);
+                cv.text('No route running in BMW navigation', 48, 514, 18, t.dim);
             }
-            await ui.image('MAIN_GFX', cv);
+            await ui.image('MAIN_GFX', cv.raw);
         }
 
         async function renderStatus() {
-            const t = ctx.theme();
+            const t = drTheme(ctx.theme());
             const now = Date.now();
-            const cv = ctx.canvas(W, H).clear(t.bg);
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             const st = controller.stats, r = controller.route;
-            header(cv, t, 'STATUS', 'page 2 of 4', now);
+            header(cv, t, 'Status', 'page 4 of 5', now);
             const left = [
                 ['App', 'running, up ' + up(now - startedAt)],
                 ['Guidance', (live.state || 'unknown') + (liveRoute() ? ', route running' : '')],
@@ -461,34 +468,39 @@ mgu.run({
                 ['KML', 'shared ' + st.kmlOk + ', failed ' + st.kmlFail],
                 ['Trip started', controller.tripStart ? hms(controller.tripStart) : '-'],
             ];
+            card(cv, 48, 116, 740, 384);
+            card(cv, 812, 116, 740, 384);
             left.forEach((row, i) => {
-                const y = 132 + i * 40;
-                cv.text(row[0], 48, y, 22, t.dim);
-                cv.text(trim(row[1], 40), 300, y, 24, t.text);
+                const y = 156 + i * 40;
+                cv.text(row[0], 76, y, 22, t.dim);
+                cv.text(trim(row[1], 34), 300, y, 24, t.text);
+                if (i < left.length - 1) cv.fillRect(76, y + 14, 688, 1, t.track);
             });
             right.forEach((row, i) => {
-                const y = 132 + i * 40;
-                cv.text(row[0], 820, y, 22, t.dim);
-                cv.text(trim(row[1], 36), 1060, y, 24, t.text);
+                const y = 156 + i * 40;
+                cv.text(row[0], 840, y, 22, t.dim);
+                cv.text(trim(row[1], 34), 1060, y, 24, t.text);
+                if (i < right.length - 1) cv.fillRect(840, y + 14, 676, 1, t.track);
             });
             const k = keyInfo();
             const where = 'Key file goes here: ' + trim(k.file, 110) + '  (folder ' + (k.dirExists ? 'found' : 'NOT found') + ')';
-            cv.text(where, 48, 490, 20, k.dirExists ? t.dim : '#e74c3c');
-            await ui.image('MAIN_GFX', cv);
+            cv.text(where, 48, 514, 18, k.dirExists ? t.dim : '#e74c3c');
+            await ui.image('MAIN_GFX', cv.raw);
         }
 
         async function renderLog() {
-            const t = ctx.theme();
-            const cv = ctx.canvas(W, H).clear(t.bg);
-            header(cv, t, 'LOG', 'page 4 of 4', Date.now());
+            const t = drTheme(ctx.theme());
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
+            header(cv, t, 'Log', 'page 5 of 5', Date.now());
+            card(cv, 48, 116, 1504, 384);
             const ev = controller.events.slice(-14).reverse();
-            if (!ev.length) cv.text('no events yet', 48, 132, 24, t.dim);
+            if (!ev.length) cv.text('no events yet', 76, 160, 24, t.dim);
             ev.forEach((e, i) => {
-                const y = 124 + i * 27;
-                cv.text(hms(e.t), 48, y, 20, t.dim);
-                cv.text(trim(e.s, 120), 170, y, 20, t.text);
+                const y = 152 + i * 26;
+                cv.text(hms(e.t), 76, y, 20, t.dim);
+                cv.text(trim(e.s, 120), 200, y, 20, t.text);
             });
-            await ui.image('MAIN_GFX', cv);
+            await ui.image('MAIN_GFX', cv.raw);
         }
 
         let lastDrawAt = 0;
@@ -498,13 +510,14 @@ mgu.run({
         }
         function render() {
             lastDrawAt = Date.now();
-            if (page === 1) return renderStatus();
+            if (page === PAGE_WAYPOINTS) return renderWaypoints();
             if (page === PAGE_EVENTS) return renderEvents();
+            if (page === PAGE_STATUS) return renderStatus();
             if (page === PAGE_LOG) return renderLog();
             return renderRoute();
         }
         function setActionLabel() {
-            const label = page === PAGE_EVENTS ? 'Scroll down' : page !== 0 ? 'Refresh route' : demoIdx < 0 ? 'Demo' : demoIdx < DEMO.length - 1 ? 'Next demo' : 'Live route';
+            const label = page === PAGE_EVENTS ? 'Scroll down' : 'Refresh route';
             ui.text('BTN_ACTION', label);
         }
 
@@ -512,12 +525,6 @@ mgu.run({
         ui.onClick('BTN_PREV', () => { page = (page + PAGES.length - 1) % PAGES.length; setActionLabel(); return render(); });
         ui.onClick('BTN_ACTION', () => {
             if (page === PAGE_EVENTS) { eventsScrollBy(EVENT_ROW_H * 2, true); return render(); }
-            if (page === 0) {
-                demoIdx = demoIdx + 1 < DEMO.length ? demoIdx + 1 : -1;
-                demoAt = Date.now();
-                setActionLabel();
-                return render();
-            }
             if (tomtomOn()) controller.forceRefresh();
             return render();
         });
@@ -561,7 +568,7 @@ mgu.run({
             const tt = controller.route;
             const carAlong = tt && tt.refPoints && live.pos ? INC.aheadM(tt.refPoints, live.pos.lat, live.pos.lon) : 0;
             // the stops first (they come in driving order), then the incidents ahead
-            return { tt: tt, carAlong: carAlong, list: stopRows(Date.now()).concat(incList.filter((x) => x.alongM >= carAlong - 50)) };
+            return { tt: tt, carAlong: carAlong, list: incList.filter((x) => x.alongM >= carAlong - 50) };
         }
         // the stopovers of the TomTom route: one row each, the time to it (the leg before it, less the time since the route
         // was asked) and the traffic delay up to it. The last leg ends at the destination, so it is not a stop.
@@ -589,36 +596,69 @@ mgu.run({
             const n = aheadIncidents().list.length, max = eventsMax(n);
             eventsY = eventsY + px > max ? (wrap ? 0 : max) : Math.max(0, eventsY + px);
         }
-        async function renderEvents() {
-            const t = ctx.theme();
-            const cv = ctx.canvas(W, H).clear(t.bg);
+        // the stopovers of the TomTom route (경유지), in driving order: the stop number, its name or address, the time to it,
+        // the traffic delay up to it and the clock time
+        async function renderWaypoints() {
+            const t = drTheme(ctx.theme());
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             const a = aheadIncidents();
-            header(cv, t, 'EVENTS', a.list.length + ' on the route', Date.now());
+            const stops = a.tt ? stopRows(Date.now()) : [];
+            header(cv, t, 'Routes', stops.length + ' stops', Date.now());
+            card(cv, 48, 116, 1504, 384);
+            if (!a.tt) {
+                cv.text('Stops need the TomTom route', 84, 170, 26, t.dim);
+            } else if (!stops.length) {
+                cv.text('No stops on this route', 84, 170, 26, t.dim);
+            }
+            stops.slice(0, 6).forEach((x, i) => {
+                const y = 150 + i * 60;
+                const addr = stopAddress(x);
+                cv.text(String(x.n), 84, y + 26, 28, t.accent, { font: 'bold' });
+                cv.text(addr ? trim(addr, 60) : 'STOP ' + x.n, 136, y + 26, 26, t.text);
+                const late = x.delayS > 0 ? '   +' + Math.round(x.delayS / 60) + ' min traffic' : '';
+                cv.text(Math.round(x.etaS / 60) + ' min' + late, 136, y + 52, 20, t.dim);
+                cv.text(clock(x.at), 1528, y + 26, 28, t.text, { align: 'right' });
+                if (i < Math.min(stops.length, 6) - 1) cv.fillRect(84, y + 66, 1448, 1, t.track);
+            });
+            const more = stops.length > 6 ? '   (+' + (stops.length - 6) + ' more not shown)' : '';
+            cv.text('Stops on the TomTom route, in driving order' + more, 48, 514, 18, t.dim);
+            await ui.image('MAIN_GFX', cv.raw);
+        }
+
+        async function renderEvents() {
+            const t = drTheme(ctx.theme());
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
+            const a = aheadIncidents();
+            header(cv, t, 'Events', a.list.length + ' on the route', Date.now());
             if (a.list.length === 0) {
-                cv.text(a.tt ? 'No incidents on the route' : 'Incidents need the TomTom route', 48, 150, 26, t.dim);
+                card(cv, 48, 116, 1504, 384);
+                cv.text(a.tt ? 'No incidents on the route' : 'Incidents need the TomTom route', 84, 170, 26, t.dim);
             }
             cv.clip(0, EVENT_TOP - 20, W, EVENT_BOTTOM - EVENT_TOP + 20);
             a.list.forEach((x, i) => {
                 const y = EVENT_TOP + i * EVENT_ROW_H - eventsY;
                 if (y < EVENT_TOP - EVENT_ROW_H || y > EVENT_BOTTOM) return;
+                const c = x.kind === 'stop' ? t.text : (SEVERITY_C[x.severity] || t.text);
+                card(cv, 48, y, 1504, 72);
+                cv.roundRect(48, y + 14, 6, 44, 3, c);
                 if (x.kind === 'stop') {
                     // the address when there is one ('주소 ...'), else the stop number ('STOP n')
                     const addr = stopAddress(x);
-                    cv.text(addr ? '주소 ' + trim(addr, 56) : 'STOP ' + x.n, 48, y + 24, 30, t.text, { font: 'bold' });
-                    cv.text(clock(x.at), 1552, y + 24, 30, t.text, { align: 'right' });
+                    cv.text(addr ? '주소 ' + trim(addr, 56) : 'STOP ' + x.n, 76, y + 30, 28, t.text, { font: 'bold' });
+                    cv.text(clock(x.at), 1528, y + 30, 28, t.text, { align: 'right' });
                     const late = x.delayS > 0 ? '   +' + Math.round(x.delayS / 60) + ' min traffic' : '';
-                    cv.text(Math.round(x.etaS / 60) + ' min' + late, 48, y + 56, 22, t.dim);
+                    cv.text(Math.round(x.etaS / 60) + ' min' + late, 76, y + 58, 22, t.dim);
                     return;
                 }
                 const dist = fmtDist(Math.max(0, x.alongM - a.carAlong) / 1000, imperial());
-                cv.text(x.category, 48, y + 24, 30, SEVERITY_C[x.severity] || t.text, { font: 'bold' });
-                cv.text(dist, 1552, y + 24, 30, t.text, { align: 'right' });
+                cv.text(x.category, 76, y + 30, 28, c, { font: 'bold' });
+                cv.text(dist, 1528, y + 30, 28, t.text, { align: 'right' });
                 const detail = (x.delayS > 0 ? '+' + Math.round(x.delayS / 60) + ' min' : '') + (x.text ? (x.delayS > 0 ? '   ' : '') + x.text : '');
-                if (detail) cv.text(trim(detail, 90), 48, y + 56, 22, t.dim);
+                if (detail) cv.text(trim(detail, 90), 76, y + 58, 22, t.dim);
             });
             cv.noclip();
-            cv.text('Incidents: ' + incState, 48, 512, 18, t.dim);
-            await ui.image('MAIN_GFX', cv);
+            cv.text('Incidents: ' + incState, 48, 514, 18, t.dim);
+            await ui.image('MAIN_GFX', cv.raw);
         }
         // the stop addresses: TomTom reverse geocoding, one request at a time, each place once (kept by place; a failed one
         // is asked again after 5 min). The row shows 'looking up' until the answer comes.
