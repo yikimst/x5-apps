@@ -60,7 +60,8 @@ const DR_STYLE = { bg: '#000000', card: '#16161b', track: '#2b2b33', text: '#fff
 function drTheme(base) { return Object.assign({}, base, DR_STYLE); }
 // The page is drawn SHIFT_UP px higher: the title row is gone, so the cards start right under the tab bar.
 // Only text, fills, rounded boxes and clips move; the tab bar is drawn at its own place (cv.raw).
-const SHIFT_UP = 40;
+const SHIFT_UP = 56;
+const CARD_BOTTOM = 496;   // the bottom margin matches the top one: the page ends 24 px above the edge
 function shifted(cv) {
     return new Proxy(cv, {
         get(t, k) {
@@ -76,6 +77,8 @@ function shifted(cv) {
     });
 }
 function card(cv, x, y, w, h) { cv.roundRect(x, y, w, h, 14, DR_STYLE.card); }
+// a page card: from y down to CARD_BOTTOM (the page is drawn SHIFT_UP higher, so its height is taken from that)
+function panel(cv, x, y, w) { cv.roundRect(x, y, w, CARD_BOTTOM + SHIFT_UP - y, 14, DR_STYLE.card); }
 function label(cv, x, y, s) { cv.text(s.toUpperCase(), x, y, 20, DR_STYLE.dim, { spacing: 2 }); }
 // a filled pill with dark text; returns its width
 function pill(cv, x, y, s, color) {
@@ -352,7 +355,6 @@ mgu.run({
 
         function header(cv, t, title, right, now) {
             tabs(cv, t);
-            cv.raw.text(right, 1552, 56, 22, t.dim, { align: 'right' });
             return now;
         }
 
@@ -361,7 +363,7 @@ mgu.run({
             const t = drTheme(ctx.theme());
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             header(cv, t, 'TRAFFIC ETA', '', now);
-            card(cv, 48, 116, 1504, 384);
+            panel(cv, 48, 116, 1504);
             cv.text('No destination in BMW navigation', 84, 230, 40, t.text, { font: 'bold' });
             cv.text('Set a destination there and the traffic ETA appears here.', 84, 290, 28, t.dim);
             await ui.image('MAIN_GFX', cv.raw);
@@ -385,11 +387,10 @@ mgu.run({
             tabs(cv, t);
 
             pill(cv.raw, 48, 38, tt ? 'LIVE · TOMTOM' : 'LIVE · BMW', LEVEL.free.c);
-            cv.raw.text(stale ? 'STALE: last data ' + ageS + ' s old' : 'updated ' + ageS + ' s ago',
-                1552, 56, 22, stale ? LEVEL.heavy.c : t.dim, { align: 'right' });
+            if (stale) cv.raw.text('STALE: last data ' + ageS + ' s old', 1552, 56, 22, LEVEL.heavy.c, { align: 'right' });
 
             // arrival
-            card(cv, 48, 116, 420, 384);
+            panel(cv, 48, 116, 420);
             const arrive = new Date(now + m.eta * 60000);
             label(cv, 76, 152, 'Arrival');
             cv.text(clock(arrive), 76, 262, 92, t.text, { font: 'bold' });
@@ -403,7 +404,7 @@ mgu.run({
             }
 
             // delay and worst level
-            card(cv, 488, 116, 560, 384);
+            panel(cv, 488, 116, 560);
             const delayColor = m.delay === 0 ? LEVEL.free.c : m.delay < 8 ? LEVEL.slow.c : m.delay < 15 ? LEVEL.heavy.c : LEVEL.queue.c;
             label(cv, 516, 152, 'Delay');
             cv.text((m.delay > 0 ? '+' : '') + m.delay + ' min', 516, 268, 116, delayColor, { font: 'bold' });
@@ -411,7 +412,7 @@ mgu.run({
             cv.text(m.congested.length + ' section(s) with traffic', 516, 392, 26, t.dim);
 
             // the route, coloured by level, and the congested sections
-            card(cv, 1072, 116, 480, 384);
+            panel(cv, 1072, 116, 480);
             label(cv, 1100, 152, 'Route');
             let sx = 1100;
             const BAR_W = 424;
@@ -431,13 +432,6 @@ mgu.run({
                 });
             }
 
-            if (nav) {
-                const pos = live.pos ? 'position ' + live.pos.lat.toFixed(5) + ', ' + live.pos.lon.toFixed(5) : 'position not received yet';
-                const bmwEta = clock(new Date(now + summarise(nav).eta * 60000));
-                cv.text((tt ? 'TomTom route. ' : 'BMW route only (no TomTom key or answer yet). ') + 'BMW ETA ' + bmwEta + '. ' + pos, 48, 514, 18, t.dim);
-            } else {
-                cv.text('No route running in BMW navigation', 48, 514, 18, t.dim);
-            }
             await ui.image('MAIN_GFX', cv.raw);
         }
 
@@ -446,7 +440,7 @@ mgu.run({
             const now = Date.now();
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             const st = controller.stats, r = controller.route;
-            header(cv, t, 'Status', 'page 4 of 5', now);
+            header(cv, t, 'Status', '', now);
             const left = [
                 ['App', 'running, up ' + up(now - startedAt)],
                 ['Guidance', (live.state || 'unknown') + (liveRoute() ? ', route running' : '')],
@@ -468,8 +462,8 @@ mgu.run({
                 ['KML', 'shared ' + st.kmlOk + ', failed ' + st.kmlFail],
                 ['Trip started', controller.tripStart ? hms(controller.tripStart) : '-'],
             ];
-            card(cv, 48, 116, 740, 384);
-            card(cv, 812, 116, 740, 384);
+            panel(cv, 48, 116, 740);
+            panel(cv, 812, 116, 740);
             left.forEach((row, i) => {
                 const y = 156 + i * 40;
                 cv.text(row[0], 76, y, 22, t.dim);
@@ -482,17 +476,14 @@ mgu.run({
                 cv.text(trim(row[1], 34), 1060, y, 24, t.text);
                 if (i < right.length - 1) cv.fillRect(840, y + 14, 676, 1, t.track);
             });
-            const k = keyInfo();
-            const where = 'Key file goes here: ' + trim(k.file, 110) + '  (folder ' + (k.dirExists ? 'found' : 'NOT found') + ')';
-            cv.text(where, 48, 514, 18, k.dirExists ? t.dim : '#e74c3c');
             await ui.image('MAIN_GFX', cv.raw);
         }
 
         async function renderLog() {
             const t = drTheme(ctx.theme());
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
-            header(cv, t, 'Log', 'page 5 of 5', Date.now());
-            card(cv, 48, 116, 1504, 384);
+            header(cv, t, 'Log', '', Date.now());
+            panel(cv, 48, 116, 1504);
             const ev = controller.events.slice(-14).reverse();
             if (!ev.length) cv.text('no events yet', 76, 160, 24, t.dim);
             ev.forEach((e, i) => {
@@ -603,8 +594,8 @@ mgu.run({
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             const a = aheadIncidents();
             const stops = a.tt ? stopRows(Date.now()) : [];
-            header(cv, t, 'Routes', stops.length + ' stops', Date.now());
-            card(cv, 48, 116, 1504, 384);
+            header(cv, t, 'Routes', '', Date.now());
+            panel(cv, 48, 116, 1504);
             if (!a.tt) {
                 cv.text('Stops need the TomTom route', 84, 170, 26, t.dim);
             } else if (!stops.length) {
@@ -620,8 +611,6 @@ mgu.run({
                 cv.text(clock(x.at), 1528, y + 26, 28, t.text, { align: 'right' });
                 if (i < Math.min(stops.length, 6) - 1) cv.fillRect(84, y + 66, 1448, 1, t.track);
             });
-            const more = stops.length > 6 ? '   (+' + (stops.length - 6) + ' more not shown)' : '';
-            cv.text('Stops on the TomTom route, in driving order' + more, 48, 514, 18, t.dim);
             await ui.image('MAIN_GFX', cv.raw);
         }
 
@@ -629,9 +618,9 @@ mgu.run({
             const t = drTheme(ctx.theme());
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             const a = aheadIncidents();
-            header(cv, t, 'Events', a.list.length + ' on the route', Date.now());
+            header(cv, t, 'Events', '', Date.now());
             if (a.list.length === 0) {
-                card(cv, 48, 116, 1504, 384);
+                panel(cv, 48, 116, 1504);
                 cv.text(a.tt ? 'No incidents on the route' : 'Incidents need the TomTom route', 84, 170, 26, t.dim);
             }
             cv.clip(0, EVENT_TOP - 20, W, EVENT_BOTTOM - EVENT_TOP + 20);
@@ -657,7 +646,6 @@ mgu.run({
                 if (detail) cv.text(trim(detail, 90), 76, y + 58, 22, t.dim);
             });
             cv.noclip();
-            cv.text('Incidents: ' + incState, 48, 514, 18, t.dim);
             await ui.image('MAIN_GFX', cv.raw);
         }
         // the stop addresses: TomTom reverse geocoding, one request at a time, each place once (kept by place; a failed one
