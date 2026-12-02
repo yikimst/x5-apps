@@ -367,6 +367,14 @@ class TrafficController {
     async draw() {
         const d = this.deps;
         const r = this.route;
+        if (d.sendKml === false) {   // off (set in main.js): nothing is sent to the car's navigation
+            // off: remove any KML still on the car's map, send nothing new
+            const shown = this.handles || [];
+            this.handles = [];
+            if (shown.length) await this.revoke(shown);
+            if (!this.kmlOffNoted) { this.kmlOffNoted = true; this.note('KML to the navigation: off'); }
+            return;
+        }
         if (this.stale.length) {
             const list = this.stale;
             this.stale = [];

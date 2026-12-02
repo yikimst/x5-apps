@@ -221,6 +221,7 @@ mgu.run({
             callKml: callKml,
             writeKml: (txt) => { lastKml = String(txt); lastKmlAt = Date.now(); fs.writeFileSync(KML_PATH + '.tmp', txt); fs.renameSync(KML_PATH + '.tmp', KML_PATH); fs.chmodSync(KML_PATH, 0o644); },
             kmlPath: KML_PATH,
+            sendKml: false,   // OFF: no KML to the car's navigation (the route is still fetched and shown in the app)
             layer: () => Number(settings.get('kmlLayer')) || 100,
             focus: () => String(settings.get('focusMode') || 'REDUCED'),
             now: () => Date.now(),
