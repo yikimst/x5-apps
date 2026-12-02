@@ -508,7 +508,7 @@ mgu.run({
             return renderRoute();
         }
         function setActionLabel() {
-            const label = page === PAGE_EVENTS ? 'Scroll down' : 'Refresh route';
+            const label = page === PAGE_EVENTS || page === PAGE_WAYPOINTS ? 'Scroll down' : 'Refresh route';
             ui.text('BTN_ACTION', label);
         }
 
@@ -516,6 +516,7 @@ mgu.run({
         ui.onClick('BTN_PREV', () => { page = (page + PAGES.length - 1) % PAGES.length; setActionLabel(); return render(); });
         ui.onClick('BTN_ACTION', () => {
             if (page === PAGE_EVENTS) { eventsScrollBy(EVENT_ROW_H * 2, true); return render(); }
+            if (page === PAGE_WAYPOINTS) { routesScrollBy(ROUTE_ROW_H * 3, true); return render(); }
             if (tomtomOn()) controller.forceRefresh();
             return render();
         });
@@ -589,32 +590,78 @@ mgu.run({
         }
         // Routes: the turn-by-turn instructions and the stopovers of the TomTom route, in driving order, from the car on.
         // A turn is its text from the route's guidance; a stop has its address (or STOP n) and its arrival time.
+        // The list scrolls (the button, or a drag) like the EVENTS list: ROUTE_ROW_H px a row.
+        const ROUTE_ROW_H = 60, ROUTE_TOP = 150, ROUTE_BOTTOM = 490;
+        let routesY = 0, routesDrag = null;
+        function routeItems(now) {
+            const tt = controller.route;
+            if (!tt) return { tt: null, along: 0, items: [] };
+            const pts = tt.points || tt.refPoints;
+            const along = live.pos && pts ? INC.aheadM(pts, live.pos.lat, live.pos.lon) : 0;
+            // each turn's arrival time: its travel time from the route's start (instructions carry it), less the time since
+            // the route was asked, as the stops' times are
+            const elapsed = Math.max(0, (now - controller.routedAt) / 1000);
+            const items = (tt.steps || []).map((x) => ({ at: x.at, text: INC.plain(x.text), stop: false,
+                time: typeof x.travelS === 'number' ? clock(new Date(now + Math.max(0, x.travelS - elapsed) * 1000)) : null }));
+            stopRows(now).forEach((x) => items.push({ at: pts ? INC.aheadM(pts, x.lat, x.lon) : 0,
+                text: stopAddress(x) || 'STOP ' + x.n, time: clock(x.at), stop: true }));
+            items.sort((p, q) => p.at - q.at);
+            return { tt: tt, along: along, items: items };
+        }
+        // the traffic colour at a distance along the route: the same colours as the route line on the map (segColor in traffic.js)
+        function magColor(m) {
+            if (m === 1) return '#f1c40f';
+            if (m === 2) return '#e67e22';
+            if (m === 3 || m === 4) return '#e74c3c';
+            return '#2ecc71';
+        }
+        // TomTom's magnitude of the route at distance at (m): the points' running length, found by binary search
+        function magAt(tt, at) {
+            if (!tt.cumM) {
+                const pts = tt.points || [];
+                const cum = new Float64Array(pts.length);
+                for (let i = 1; i < pts.length; i++) {
+                    const a = pts[i - 1], b = pts[i];
+                    const dy = (b[0] - a[0]) * 111320, dx = (b[1] - a[1]) * 111320 * Math.cos(a[0] * Math.PI / 180);
+                    cum[i] = cum[i - 1] + Math.sqrt(dx * dx + dy * dy);
+                }
+                tt.cumM = cum;
+                tt.magsFlat = [].concat.apply([], (tt.legs || []).map((l) => l.mags || []));
+            }
+            const cum = tt.cumM;
+            if (!cum.length) return null;
+            let lo = 0, hi = cum.length - 1;
+            while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < at) lo = mid + 1; else hi = mid; }
+            return tt.magsFlat[lo];
+        }
+        function routesMax(n) { return Math.max(0, n * ROUTE_ROW_H - (ROUTE_BOTTOM - ROUTE_TOP)); }
+        function routesScrollBy(px, wrap) {
+            const max = routesMax(routeItems(Date.now()).items.length);
+            routesY = routesY + px > max ? (wrap ? 0 : max) : Math.max(0, routesY + px);
+        }
         async function renderWaypoints() {
             const t = drTheme(ctx.theme());
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             const now = Date.now();
-            const tt = controller.route;
             header(cv, t, 'Routes', '', now);
             panel(cv, 48, 116, 1504);
-            if (!tt) {
+            const r = routeItems(now);
+            if (!r.tt) {
                 cv.text('Routes need the TomTom route', 84, 170, 26, t.dim);
                 return ui.image('MAIN_GFX', cv.raw);
             }
-            const pts = tt.points || tt.refPoints;
-            const along = live.pos && pts ? INC.aheadM(pts, live.pos.lat, live.pos.lon) : 0;
-            const items = (tt.steps || []).map((x) => ({ at: x.at, text: INC.plain(x.text), time: null, stop: false }));
-            stopRows(now).forEach((x) => items.push({ at: pts ? INC.aheadM(pts, x.lat, x.lon) : 0,
-                text: stopAddress(x) || 'STOP ' + x.n, time: clock(x.at), stop: true }));
-            items.sort((p, q) => p.at - q.at);
-            const ahead = items.filter((x) => x.at >= along - 30).slice(0, 6);
-            if (!ahead.length) cv.text('No turns or stops ahead', 84, 170, 26, t.dim);
-            ahead.forEach((x, i) => {
-                const y = 150 + i * 60;
-                cv.text(fmtDist(Math.max(0, x.at - along) / 1000, imperial()), 84, y + 26, 26, t.accent, { font: 'bold' });
-                cv.text(trim(x.text, 58), 300, y + 26, 26, x.stop ? t.accent : t.text);
-                if (x.time) cv.text(x.time, 1528, y + 26, 26, t.text, { align: 'right' });
-                if (i < ahead.length - 1) cv.fillRect(84, y + 66, 1448, 1, t.track);
+            if (!r.items.length) cv.text('No turns or stops ahead', 84, 170, 26, t.dim);
+            cv.clip(0, ROUTE_TOP - 20, W, ROUTE_BOTTOM - ROUTE_TOP + 20);
+            r.items.forEach((x, i) => {
+                const y = ROUTE_TOP + i * ROUTE_ROW_H - routesY;
+                if (y < ROUTE_TOP - ROUTE_ROW_H || y > ROUTE_BOTTOM) return;
+                const passed = x.at < r.along - 30;
+                const dist = passed ? 'passed' : fmtDist(Math.max(0, x.at - r.along) / 1000, imperial());
+                cv.text(dist, 84, y + 26, 26, passed ? t.dim : magColor(magAt(r.tt, x.at)), { font: 'bold' });
+                cv.text(trim(x.text, 58), 300, y + 26, 26, passed ? t.dim : (x.stop ? t.accent : t.text));
+                if (x.time) cv.text(x.time, 1528, y + 26, 26, passed ? t.dim : t.text, { align: 'right' });
             });
+            cv.noclip();
             await ui.image('MAIN_GFX', cv.raw);
         }
 
@@ -689,6 +736,16 @@ mgu.run({
 
         // touch: a drag on the EVENTS page scrolls the list (the kit gives the whole gesture when true is returned)
         if (ctx.onTouch) ctx.onTouch((phase, x, y) => {
+            if (page === PAGE_WAYPOINTS) {
+                if (phase === 1) { routesDrag = { y: y, start: routesY }; return true; }
+                if (phase === 2 && routesDrag) {
+                    routesY = Math.max(0, Math.min(routesMax(routeItems(Date.now()).items.length), routesDrag.start + (routesDrag.y - y)));
+                    render();
+                    return true;
+                }
+                if (phase === 3) routesDrag = null;
+                return true;
+            }
             if (page !== PAGE_EVENTS) return false;
             if (phase === 1) { eventsDrag = { y: y, start: eventsY }; return true; }
             if (phase === 2 && eventsDrag) {
