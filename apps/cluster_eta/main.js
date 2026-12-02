@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Cluster ETA (cluster_eta) 0.1.39.
+ * Cluster ETA (cluster_eta) 0.1.48.
  *
  * Draws the traffic ETA on the instrument cluster (cluster-render, target 'panel') in the box agreed for it:
  * (see BX, BY, BW, BH below). The value comes from traffic_guidance, which publishes /tmp/traffic_guidance_eta.json.
@@ -16,7 +16,7 @@ const { ReadOnlyDiag } = require('./kit/readonly-diag');   // reads only (the en
 
 const ETA_PATH = '/tmp/traffic_guidance_eta.json';
 const W = 1600, H = 520;   // the head unit's page size; the page is drawn at this size
-const BW = 260, BH = 150;   // the ETA box size; its place (x, y) is the settings boxX / boxY
+const BW = 260, BH = 112;   // the ETA box size; its place (x, y) is the settings boxX / boxY
 const AW = 127, AH = 248;   // (was 190 wide: the box keeps its right edge, so its x moves right by the difference)
 const AW_WAS = 190;   // the trip average box (on the right, where the stock efficiency gauge was); its place is avgX / avgY
 const AVG_UNIT = { VERBRAUCH_IN_MPG_US: 'mpg', VERBRAUCH_IN_MPG_UK: 'mpg UK', VERBRAUCH_IN_L_S_100KM: 'l/100km', VERBRAUCH_IN_KM_S_L: 'km/l' };
@@ -227,21 +227,6 @@ mgu.run({
             cv.fillRect(0, 0, 5, BH, col);
             cv.text(big, 16, 42, 40, col, { font: 'bold' });
             cv.text(st.eta !== null && st.arrive ? 'Arrive at ' + st.arrive : (st.stale ? 'data old' : ''), 16, 88, 32, st.stale ? '#ffb000' : '#ffffff');
-            // the next turn: its name in grey, the time to it in the traffic colour of the road there (same size as the arrival)
-            if (st.next && st.next.text) {
-                const nx = st.next;
-                const timeTxt = nx.secs === null ? '' : nx.secs < 60 ? '< 1 min' : Math.round(nx.secs / 60) + ' min';
-                const tw = timeTxt ? cv.textWidth(timeTxt, 32, { font: 'bold' }) : 0;
-                // the road name, cut with ... when it is too long for the room beside the time
-                const room = BW - 16 - 12 - tw - 12;
-                let name = nx.text;
-                if (cv.textWidth(name, 32) > room) {
-                    while (name.length > 1 && cv.textWidth(name + '...', 32) > room) name = name.slice(0, -1);
-                    name = name + '...';
-                }
-                cv.text(name, 16, 134, 32, '#9aa0a6');
-                if (timeTxt) cv.text(timeTxt, BW - 12 - tw, 134, 32, LEVEL_C[nx.lv] || '#ffffff', { font: 'bold' });
-            }
             if (!ref) {
                 ref = cr.image({ target: 'panel', klass: 'overlay', x: BX, y: BY, w: BW, h: BH, iw: BW, ih: BH });
                 if (!ref) { log.warn('image not made'); return; }
@@ -324,7 +309,6 @@ mgu.run({
             const st = {
                 eta: stale ? null : v.eta, delay: v.delay, worst: v.worst,
                 arrive: stale ? null : clock(now + v.eta * 60000), stale: stale,
-                next: stale ? null : (v.next || null),
             };
             // redraw only when what is shown changes (the arrival time changes once a minute)
             const key = JSON.stringify([st.eta, st.delay, st.worst, st.arrive, st.stale]);
