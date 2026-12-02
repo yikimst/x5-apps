@@ -21,6 +21,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 const TG = require('./traffic');
+const TN = require('./turns');
 const G = require('./kit/gauges');
 const INC = require('./incidents');
 const GEO = require('./geocode');
@@ -31,6 +32,7 @@ const SIG_GUIDANCE = 'de.bmw.infotainment.navigation.guiding.Guidance';
 const SIG_POSITION = 'de.bmw.infotainment.navigation.positioning.Positioning';
 const DUMM_IFACE = 'de.bmw.infotainment.telematic.dumm.DUMM';
 const KML_IFACE = 'de.bmw.infotainment.navigation.mapkmlcontent.MapKMLContent';
+const EVENT_IFACE = 'de.bmw.infotainment.navigation.guiding.GuidanceEventList';
 const KML_PATH = '/tmp/traffic_guidance_route.kml';
 const INST = 'Main_Instance';
 const W = 1600, H = 520;
@@ -142,7 +144,7 @@ const ETA_PATH = '/tmp/traffic_guidance_eta.json';
 // the LOG line writer; set in start() once the controller exists (publishEta runs outside start())
 let note = () => {};
 let etaKey = '', etaWrittenAt = 0, etaPub = 'not yet';   // etaPub: the last write to the cluster's file, for STATUS
-function publishEta(ttFn, nextFn) {
+function publishEta(ttFn) {
     try {
         const now = Date.now();
         // only the TomTom route's numbers go to the cluster: without them (no TomTom route, or the request
@@ -151,7 +153,7 @@ function publishEta(ttFn, nextFn) {
         let v = { active: false };
         if (tt) {
             const m = summarise(tt);
-            v = { active: true, eta: m.eta, delay: m.delay, worst: m.worst, source: 'tomtom', next: nextFn ? nextFn(now) : null };
+            v = { active: true, eta: m.eta, delay: m.delay, worst: m.worst, source: 'tomtom' };
         }
         const key = JSON.stringify(v);
         if (key === etaKey && now - etaWrittenAt < 60000) return;
@@ -242,6 +244,8 @@ mgu.run({
             log: log,
         });
         note = (m) => controller.note(m);
+        // the car's turn list (turns.js): the next turn's uid changing = a turn passed (see askTurns)
+        const turnWatch = new TN.TurnWatch();
         controller.note('app started');
         (function logKeyInfo() {
             const k = keyInfo();
@@ -317,6 +321,7 @@ mgu.run({
                 controller.refreshLabel();
             } else {
                 stopPosition();
+                turnWatch.reset();
                 if (controller.dest || controller.route) controller.reset();
             }
         }
@@ -614,27 +619,6 @@ mgu.run({
             if (m === 2) return '#e67e22';
             if (m === 3 || m === 4) return '#e74c3c';
             return '#2ecc71';
-        }
-        // the road of a turn message: "Turn right onto Hughes Dr" -> "Hughes Dr" ("Continue on X", "Take exit 3 toward X" too);
-        // a message without a road (e.g. "Turn left") stays as it is
-        function streetOf(msg) {
-            const m = String(msg || '').match(/^(?:turn|keep|continue|take|merge|bear|head|exit|enter|go|make|stay|leave|arrive|depart|start|follow|cross|roundabout)\b[\s\S]*?\b(?:onto|on|to|toward|towards|into|at|via|from|for)\s+(.+)$/i);
-            return m ? m[1].replace(/\.$/, '').trim() : msg;
-        }
-        // the next turn ahead on the TomTom route, for the cluster: its name, the seconds to it (the travel time to it, less the
-        // time since the route was asked) and its traffic level (free, slow, heavy, queue) from the route's magnitude there
-        function nextTurnOf(now) {
-            const tt = controller.route;
-            if (!tt || !tt.steps || !tt.steps.length) return null;
-            const pts = tt.points || tt.refPoints;
-            const along = live.pos && pts ? INC.aheadM(pts, live.pos.lat, live.pos.lon) : 0;
-            const elapsed = Math.max(0, (now - controller.routedAt) / 1000);
-            const st = tt.steps.find((x) => x.at >= along - 30);
-            if (!st) return null;
-            const secs = typeof st.travelS === 'number' ? Math.max(0, st.travelS - elapsed) : null;
-            const m = magAt(tt, st.at);
-            const lv = m === 1 ? 'slow' : m === 2 ? 'heavy' : (m === 3 || m === 4) ? 'queue' : 'free';
-            return { text: streetOf(INC.plain(st.text)), secs: secs === null ? null : Math.round(secs / 10) * 10, lv: lv };
         }
         // TomTom's magnitude of the route at distance at (m): the points' running length, found by binary search
         function magAt(tt, at) {
@@ -939,7 +923,31 @@ mgu.run({
         }, log).then((s) => controller.note('guidance signal ' + (s.error ? 'error ' + s.error : 'subscribed')));
 
         setInterval(syncMode, SYNC_MS);
-        setInterval(() => publishEta(now => (tomtomOn() ? ttRoute(now) : null), nextTurnOf), 2000);   // (ttRoute, tomtomOn are defined in start())
+        setInterval(() => publishEta(now => (tomtomOn() ? ttRoute(now) : null)), 2000);
+        // the turn list, asked once a second while a route runs. A turn passed: a new TomTom route from where the car is now
+        let evProxy = null, evAsking = false, evFailedAt = -Infinity, evErr = '';
+        function askTurns() {
+            if (evAsking || !liveRoute() || !tomtomOn() || !live.dest || !ctx.signals.proxy || !ctx.signals.call) return;
+            if (Date.now() - evFailedAt < 5000) return;   // after a failure, a short wait
+            evAsking = true;
+            Promise.resolve().then(() => evProxy || ctx.signals.proxy(EVENT_IFACE, INST).then((p) => { evProxy = p; return p; }))
+                .then((p) => ctx.signals.call(p, 'queryContent', TN.eventQuery(), 900))
+                .then((reply) => {
+                    evErr = '';
+                    const ch = turnWatch.feed(reply);
+                    if (ch) {
+                        controller.note('turn passed: next turn ' + ch.from + ' -> ' + ch.to);
+                        controller.turnPassed('turn passed');
+                    }
+                })
+                .catch((e) => {
+                    evFailedAt = Date.now(); evProxy = null;
+                    const m = String((e && e.message) || e).slice(0, 160);
+                    if (m !== evErr) { evErr = m; controller.note('turn list failed: ' + m); }
+                })
+                .then(() => { evAsking = false; });
+        }
+        setInterval(askTurns, 1000);   // (ttRoute, tomtomOn are defined in start())
         syncMode();
         // 4 ticks a second; a frame is drawn only when due: 1 s with a destination, 5 s without one
         ctx.loop('MAIN', 4, async () => {

@@ -21,6 +21,7 @@ const { buildRouteUrl, redact, requestRoute } = require('./tomtom');
 const { buildKml } = require('./kml');
 
 const REFRESH_MS = 5 * 60 * 1000;
+const TURN_MIN_MS = 20 * 1000;   // a turn passed asks TomTom again at most this often
 // near the arrival the real time is asked for twice: once when 5 min are left, once when 3 min are left
 const ARRIVAL_CALLS_S = [300, 180];
 const BACKOFF_MS = 30 * 1000;
@@ -69,7 +70,9 @@ class TrafficController {
         this.deps = deps;
         this.route = null;
         this.routedAt = 0;
+        this.turnAt = -Infinity;
         this.origin = null;
+        this.lastFix = null;
         this.dest = null;
         this.handles = [];
         this.busy = false;
@@ -120,7 +123,15 @@ class TrafficController {
         return this.fetch(destChanged ? 'new destination' : 'stopovers changed');
     }
 
+    /** Where a new route starts: the car's last position fix, or the origin when there is no recent fix. */
+    fromPoint() {
+        const f = this.lastFix;
+        if (f && this.now() - f.at < 120000) return { lat: f.lat, lon: f.lon };
+        return this.origin;
+    }
+
     onGps(lat, lon) {
+        this.lastFix = { lat: lat, lon: lon, at: this.now() };
         if (!this.route) return Promise.resolve(false);
         const d = distanceToProjectedM(lat, lon, this.proj);
         if (this.deviation.update(d, this.now())) {
@@ -148,6 +159,14 @@ class TrafficController {
         return false;
     }
 
+    /** The car passed a turn (turns.js): a new TomTom route from where the car is now, to the same destination and stopovers. */
+    turnPassed(why) {
+        if (!this.dest || !this.origin) return Promise.resolve(false);
+        if (this.now() - this.turnAt < TURN_MIN_MS) return Promise.resolve(false);
+        this.turnAt = this.now();
+        return this.fetch(why);
+    }
+
     forceRefresh() {
         if (!this.dest || !this.origin) return Promise.resolve(false);
         return this.fetch('asked on the screen');
@@ -163,6 +182,7 @@ class TrafficController {
         this.viaKey = '';
         this.routedAt = 0;
         this.origin = null;
+        this.lastFix = null;
         this.dest = null;
         this.handles = [];
         this.stale = [];
@@ -210,7 +230,7 @@ class TrafficController {
         st.lastWhy = why;
         try {
             const via = this.via.slice();
-            const url = buildRouteUrl(this.origin, this.dest, key, { via: via });
+            const url = buildRouteUrl(this.fromPoint(), this.dest, key, { via: via });
             const route = await requestRoute(d.callDumm, url);
             if (!this.dest) return false;   // released while the answer was on its way
             route.via = via;                 // the stopovers this route was asked with
@@ -282,10 +302,10 @@ class TrafficController {
         const legs = this.route.legs;
         const first = legs[0].points;
         let from = 0;
-        if (this.origin && first.length > 1) {
+        if (this.fromPoint() && first.length > 1) {
             let best = Infinity;
             for (let i = 0; i < first.length; i++) {
-                const dd = nearM(this.origin.lat, this.origin.lon, first[i][0], first[i][1]);
+                const dd = nearM(this.fromPoint().lat, this.fromPoint().lon, first[i][0], first[i][1]);
                 if (dd < best) { best = dd; from = i; }
             }
         }
@@ -299,10 +319,10 @@ class TrafficController {
         const legs = this.route.legs;
         const first = legs[0].points;
         let from = 0;
-        if (this.origin && first.length > 1) {
+        if (this.fromPoint() && first.length > 1) {
             let best = Infinity;
             for (let i = 0; i < first.length; i++) {
-                const dd = nearM(this.origin.lat, this.origin.lon, first[i][0], first[i][1]);
+                const dd = nearM(this.fromPoint().lat, this.fromPoint().lon, first[i][0], first[i][1]);
                 if (dd < best) { best = dd; from = i; }
             }
         }
