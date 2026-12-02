@@ -2,7 +2,7 @@
   "id": "cluster_eta",
   "title": "Cluster ETA",
   "description": "Shows the traffic ETA on the instrument cluster (cluster-render), in the box agreed for the cluster (x 460, y 120, 400 x 200). Reads the ETA that traffic_guidance publishes; blank when there is no destination.",
-  "version": "0.1.41",
+  "version": "0.1.43",
   "vendor": "custom",
   "loggingId": "CETA",
   "iconGlyph": "CE",
