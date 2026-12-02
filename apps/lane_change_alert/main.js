@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.32 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.33 (diagnostic)
  *
  * When the blind-spot warning starts to flash on the exterior mirror (LateralCollisionAvoidance event, mirror level 2),
  * the car's warning gong is requested once (IGPCommand.requestGong, single), if the setting "Warning sound" is CWA or WA.
@@ -86,6 +86,7 @@ mgu.run({
             gongStatus: 0, lastGongStatus: '',
             qualSubscribed: null, qualError: '', qualCount: 0, lastQualAt: 0,
             adasSubscribed: null, adasError: '', adasCount: 0, lastAdasAt: 0,
+            laneL: '-', laneR: '-', laneChanges: 0, lastLaneAt: 0, laneSeen: {},
         };
         // the diagnostic signals: name -> { ok, err, n, last, at }
         const dg = {};
@@ -98,7 +99,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.32, log file ' + LOG_FILE);
+        fileLog('app started 0.1.33, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -170,6 +171,19 @@ mgu.run({
             .then(() => { stats.lcaSubscribed = true; note('warning event subscribed'); })
             .catch((e) => { stats.lcaSubscribed = false; stats.lcaError = errText(e); note('warning event NOT subscribed: ' + stats.lcaError); });
 
+        // ----- the lane-change warning in the qualifier field: left and right values, every value seen -----
+        function onQual(v) {
+            stats.qualCount++; stats.lastQualAt = Date.now();
+            fileLog('QUAL field #' + stats.qualCount + ' ' + trim(JSON.stringify(v), 600));
+            const s = v && typeof v === 'object' ? v.statusLaneChangeWarning : null;
+            if (!s || typeof s !== 'object') return;
+            const L = String(s.statusLaneChangeWarningLeft), R = String(s.statusLaneChangeWarningRight);
+            const key = 'L ' + L + ' / R ' + R;
+            stats.laneSeen[key] = (stats.laneSeen[key] || 0) + 1;
+            if (L !== stats.laneL || R !== stats.laneR) { stats.laneChanges++; fileLog('LANE WARNING left ' + L + ', right ' + R); }
+            stats.laneL = L; stats.laneR = R; stats.lastLaneAt = Date.now();
+        }
+
         // ----- diagnostics: the blind-spot field and the other lane-change signals; each arrival is counted and logged -----
         function dgInit(name) { dg[name] = { ok: null, err: '', n: 0, last: '', at: 0 }; }
         function dgHit(name, v) {
@@ -199,7 +213,7 @@ mgu.run({
 
 
         ctx.signals.proxy(SIG_LCA, INST)
-            .then((p) => ctx.signals.watch(SIG_LCA, INST, { [FIELD_QUAL]: (v) => { stats.qualCount++; stats.lastQualAt = Date.now(); fileLog('QUAL field #' + stats.qualCount + ' ' + trim(JSON.stringify(v), 600)); } }, log))
+            .then((p) => ctx.signals.watch(SIG_LCA, INST, { [FIELD_QUAL]: onQual }, log))
             .then(() => { stats.qualSubscribed = true; note('qualifier field subscribed'); })
             .catch((e) => { stats.qualSubscribed = false; stats.qualError = errText(e); note('qualifier field NOT subscribed: ' + stats.qualError); });
 
@@ -236,7 +250,7 @@ mgu.run({
             const t = ctx.theme();
             const now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.32', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
+            cv.text('LANE CHANGE ALERT 0.1.33', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
@@ -248,7 +262,8 @@ mgu.run({
                 ['Warning event', stats.lcaSubscribed === null ? 'subscribing' : stats.lcaSubscribed ? 'subscribed' : 'NOT subscribed ' + stats.lcaError],
                 ['Events seen', stats.lcaEvents + ', last ' + ago(stats.lastLcaAt, now)],
                 ['Qualifier field', (stats.qualSubscribed === false ? 'NOT subscribed ' + stats.qualError + '; ' : '') + stats.qualCount + ', last ' + ago(stats.lastQualAt, now)],
-                ['Assisted LCA event', (stats.adasSubscribed === false ? 'NOT subscribed ' + stats.adasError + '; ' : '') + stats.adasCount + ', last ' + ago(stats.lastAdasAt, now)],
+                ['Lane warning', 'left ' + stats.laneL + ', right ' + stats.laneR + ', changes ' + stats.laneChanges + ', last ' + ago(stats.lastLaneAt, now)],
+                ['Seen values', Object.keys(stats.laneSeen).map((k) => k + ' x' + stats.laneSeen[k]).join('; ') || '-'],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
                 ['FASuS side', 'obj drv ' + dgCount('objD') + ', obj pas ' + dgCount('objP') + ', prot L ' + dgCount('protL') + ', prot R ' + dgCount('protR')],
@@ -261,12 +276,12 @@ mgu.run({
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
             ];
             rows.forEach((row, i) => {
-                const y = 128 + i * 25;
+                const y = 124 + i * 22;
                 cv.text(row[0], 48, y, 20, t.dim);
                 cv.text(row[0] === 'Reason' || row[0] === '' ? row[1] : trim(row[1], 92), row[0] === '' ? 48 : 380, y, row[0] === '' ? 20 : 22, t.text);
             });
-            cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 470, 20, t.dim);
-            cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 500, 20, t.dim);
+            cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
+            cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
             return ui.image('MAIN_GFX', cv);
         }
 
@@ -278,6 +293,7 @@ mgu.run({
             stats.gongStatus = 0; stats.lastGongStatus = '';
             stats.qualCount = 0; stats.lastQualAt = 0;
             stats.adasCount = 0; stats.lastAdasAt = 0;
+            stats.laneChanges = 0; stats.lastLaneAt = 0; stats.laneSeen = {};
             Object.keys(dg).forEach((k) => { dg[k].n = 0; dg[k].at = 0; });
             note('counters reset');
         }
