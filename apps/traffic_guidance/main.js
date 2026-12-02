@@ -618,7 +618,7 @@ mgu.run({
         // the road of a turn message: "Turn right onto Hughes Dr" -> "Hughes Dr" ("Continue on X", "Take exit 3 toward X" too);
         // a message without a road (e.g. "Turn left") stays as it is
         function streetOf(msg) {
-            const m = String(msg || '').match(/^(?:turn|keep|continue|take|merge|bear|head|exit|enter|go|make|stay)\b[\s\S]*?\b(?:onto|on|to|toward|towards|into|at|via)\s+(.+)$/i);
+            const m = String(msg || '').match(/^(?:turn|keep|continue|take|merge|bear|head|exit|enter|go|make|stay|leave|arrive|depart|start|follow|cross|roundabout)\b[\s\S]*?\b(?:onto|on|to|toward|towards|into|at|via|from|for)\s+(.+)$/i);
             return m ? m[1].replace(/\.$/, '').trim() : msg;
         }
         // the next turn ahead on the TomTom route, for the cluster: its name, the seconds to it (the travel time to it, less the
