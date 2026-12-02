@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -15,6 +15,19 @@
     "mgu-inputgate": "1.1.0"
   },
   "signals": {
+    "de.bmw.infotainment.fasus.FASuS": {
+      "_optional": "diagnostic: the flank side-object and side-protection fields of the front assistant (FASuS); not in the OAP allow-list as far as known",
+      "_instances": "1",
+      "objectDataSideDriver": "s",
+      "objectDataSidePassenger": "s",
+      "statusDistanceSideProtectionLeft": "s",
+      "statusDistanceSideProtectionRight": "s"
+    },
+    "de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions": {
+      "_optional": "diagnostic: the side collision warning setting of the car",
+      "_instances": "1",
+      "settingSideCollisionWarning": "s"
+    },
     "de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance": {
       "_optional": "the blind-spot warning event (the one that lights the exterior mirror); the qualifier field is a diagnostic",
       "_instances": "1",
