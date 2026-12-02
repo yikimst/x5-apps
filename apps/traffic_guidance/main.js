@@ -8,9 +8,10 @@
  * Pages (BTN_PAGE / BTN_PREV):
  *   ROUTE   the route: TomTom's (LIVE: TomTom route) or BMW navigation's own (LIVE: BMW navigation); demo routes when none runs
  *   STATUS  running time, guidance and position, the destination, the route, API calls and results, KML, last error
+ *   EVENTS  the route's traffic events, scrollable
  *   LOG     the last events (guidance, destination, route requests, failures, KML)
  * BTN_ACTION: on the ROUTE page the demo cycle (Demo, Next demo, Next demo, Live route); ask TomTom now on the other pages.
- * The page tabs sit in the car's header (ROUTE, STATUS, LOG).
+ * The page tabs sit in the car's header (ROUTE, STATUS, EVENTS, LOG).
  * Redraw: every 1 s with a destination, every 5 s without one, and only while this screen is shown.
  *
  * Text is ASCII only (the car's font has no Korean glyphs). Node 8 syntax only.
@@ -20,7 +21,6 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 const TG = require('./traffic');
-const KMLPRETTY = require('./kml-pretty');
 const G = require('./kit/gauges');
 const INC = require('./incidents');
 const GEO = require('./geocode');
@@ -36,11 +36,10 @@ const INST = 'Main_Instance';
 const W = 1600, H = 520;
 const SYNC_MS = 10000;
 const VIA_MAX = 150;  // TomTom Calculate Route: at most 150 intermediate waypoints per request
-const PAGES = ['ROUTE', 'STATUS', 'LOG', 'KML', 'EVENTS'];
-const PAGE_EVENTS = 4, PAGE_KML = 3;
-const KML_ROWS = 17;
+const PAGES = ['ROUTE', 'STATUS', 'EVENTS', 'LOG'];
+const PAGE_EVENTS = 2, PAGE_LOG = 3;
 // the last KML text sent to the car (the KML page shows it)
-let lastKml = '', lastKmlAt = 0, kmlTop = 0, kmlRowsCache = null, kmlRowsFor = '';
+let lastKml = '', lastKmlAt = 0;
 const STATE_NAME = { 0: 'INACTIVE', 1: 'CALCULATING', 2: 'ACTIVE' };
 const DELAY_NAME = { 1: 'GREEN', 2: 'YELLOW', 3: 'RED' };
 // DistanceUnit (CommonTypes): NONE 0, KM 1, MILE_UK 2, MILE_US 3, METER 4, YARD 5, FEET 6
@@ -440,7 +439,7 @@ mgu.run({
             const now = Date.now();
             const cv = ctx.canvas(W, H).clear(t.bg);
             const st = controller.stats, r = controller.route;
-            header(cv, t, 'STATUS', 'page 2 of 3', now);
+            header(cv, t, 'STATUS', 'page 2 of 4', now);
             const left = [
                 ['App', 'running, up ' + up(now - startedAt)],
                 ['Guidance', (live.state || 'unknown') + (liveRoute() ? ', route running' : '')],
@@ -481,39 +480,13 @@ mgu.run({
         async function renderLog() {
             const t = ctx.theme();
             const cv = ctx.canvas(W, H).clear(t.bg);
-            header(cv, t, 'LOG', 'page 3 of 3', Date.now());
+            header(cv, t, 'LOG', 'page 4 of 4', Date.now());
             const ev = controller.events.slice(-14).reverse();
             if (!ev.length) cv.text('no events yet', 48, 132, 24, t.dim);
             ev.forEach((e, i) => {
                 const y = 124 + i * 27;
                 cv.text(hms(e.t), 48, y, 20, t.dim);
                 cv.text(trim(e.s, 120), 170, y, 20, t.text);
-            });
-            await ui.image('MAIN_GFX', cv);
-        }
-
-        // KML page: the last KML sent, indented, with BTN_ACTION scrolling it
-        function kmlRows() {
-            if (!lastKml) return [];
-            if (kmlRowsFor !== lastKml) {
-                kmlRowsCache = KMLPRETTY.wrapRows(KMLPRETTY.prettyXml(lastKml), 118);
-                kmlRowsFor = lastKml;
-            }
-            return kmlRowsCache;
-        }
-        function kmlScroll() {
-            const rows = kmlRows();
-            kmlTop = kmlTop + KML_ROWS < rows.length ? kmlTop + KML_ROWS : 0;
-        }
-        async function renderKml() {
-            const t = ctx.theme();
-            const cv = ctx.canvas(W, H).clear(t.bg);
-            const rows = kmlRows();
-            const right = rows.length ? hms(lastKmlAt) + '  ' + lastKml.length + ' bytes  ' + rows.length + ' lines' : 'none sent yet';
-            header(cv, t, 'KML', right, Date.now());
-            if (!rows.length) cv.text('No KML sent yet. Refresh the route to send one.', 48, 132, 24, t.dim);
-            rows.slice(kmlTop, kmlTop + KML_ROWS).forEach((r, i) => {
-                cv.text(r, 48, 124 + i * 22, 18, t.text);
             });
             await ui.image('MAIN_GFX', cv);
         }
@@ -526,13 +499,12 @@ mgu.run({
         function render() {
             lastDrawAt = Date.now();
             if (page === 1) return renderStatus();
-            if (page === 2) return renderLog();
-            if (page === PAGE_KML) return renderKml();
             if (page === PAGE_EVENTS) return renderEvents();
+            if (page === PAGE_LOG) return renderLog();
             return renderRoute();
         }
         function setActionLabel() {
-            const label = page === PAGE_KML || page === PAGE_EVENTS ? 'Scroll down' : page !== 0 ? 'Refresh route' : demoIdx < 0 ? 'Demo' : demoIdx < DEMO.length - 1 ? 'Next demo' : 'Live route';
+            const label = page === PAGE_EVENTS ? 'Scroll down' : page !== 0 ? 'Refresh route' : demoIdx < 0 ? 'Demo' : demoIdx < DEMO.length - 1 ? 'Next demo' : 'Live route';
             ui.text('BTN_ACTION', label);
         }
 
@@ -540,7 +512,6 @@ mgu.run({
         ui.onClick('BTN_PREV', () => { page = (page + PAGES.length - 1) % PAGES.length; setActionLabel(); return render(); });
         ui.onClick('BTN_ACTION', () => {
             if (page === PAGE_EVENTS) { eventsScrollBy(EVENT_ROW_H * 2, true); return render(); }
-            if (page === PAGE_KML) { kmlScroll(); return render(); }
             if (page === 0) {
                 demoIdx = demoIdx + 1 < DEMO.length ? demoIdx + 1 : -1;
                 demoAt = Date.now();
