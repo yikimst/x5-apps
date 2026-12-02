@@ -219,12 +219,14 @@ mgu.run({
 
         function draw(st) {
             // the ETA box (boxX / boxY)
-            const cv = new Canvas(BW, BH).clear([0, 0, 0, 150]);
+            const cv = new Canvas(BW, BH).clear([12, 12, 14, 190]);
             const big = st.eta === null ? 'ETA: --' : 'ETA: ' + st.eta + ' mins';
-            // the colour is the worst traffic level on the route (green, yellow, orange, red)
+            // the colour is the worst traffic level on the route (green, yellow, orange, red): the edge and the value
             const col = st.eta === null ? '#9aa0a6' : (LEVEL_C[st.worst] || '#ffffff');
-            cv.text(big, 16, 42, 40, col, { font: 'bold' });
-            cv.text(st.eta !== null && st.arrive ? 'arrive ' + st.arrive : (st.stale ? 'data old' : ''), 16, 84, 32, '#ffffff');
+            cv.fillRect(0, 0, 5, BH, col);
+            cv.text('ETA', 20, 30, 20, '#ffb000', { font: 'bold', spacing: 2 });
+            cv.text(st.eta === null ? '--' : st.eta + ' min', 20, 80, 46, col, { font: 'bold' });
+            cv.text(st.eta !== null && st.arrive ? 'arrive ' + st.arrive : (st.stale ? 'data old' : ''), 20, 102, 22, st.stale ? '#ffb000' : '#c9c9d0');
             if (!ref) {
                 ref = cr.image({ target: 'panel', klass: 'overlay', x: BX, y: BY, w: BW, h: BH, iw: BW, ih: BH });
                 if (!ref) { log.warn('image not made'); return; }
@@ -250,11 +252,13 @@ mgu.run({
             if (key === lastAvgKey && !force) return;
             lastAvgKey = key;
             // the trip average (as before), then the live figure underneath
-            const av = new Canvas(AW, AH).clear([0, 0, 0, 150]);
-            av.text(a.u.toUpperCase() + ' Trip', 16, 40, 22, '#9aa0a6');
-            av.text(a.v, 16, 92, 52, mpgColor(a.v), { font: 'bold' });
-            av.text(a.u.toUpperCase() + ' Live', 16, 140, 22, '#9aa0a6');
-            av.text(n.v, 16, 190, 44, mpgColor(n.v), { font: 'bold' });
+            const av = new Canvas(AW, AH).clear([12, 12, 14, 190]);
+            av.fillRect(0, 0, AW, 3, '#ffb000');
+            av.text(a.u.toUpperCase() + ' TRIP', 16, 36, 20, '#ffb000', { font: 'bold', spacing: 1 });
+            av.text(a.v, 16, 88, 50, mpgColor(a.v), { font: 'bold' });
+            av.fillRect(16, 106, AW - 32, 1, '#2b2b33');
+            av.text(a.u.toUpperCase() + ' LIVE', 16, 138, 20, '#ffb000', { font: 'bold', spacing: 1 });
+            av.text(n.v, 16, 188, 44, mpgColor(n.v), { font: 'bold' });
             if (regen) {
                 // the battery under the live figure, blue while the car charges (regeneration)
                 av.strokeRoundRect(16, 210, 50, 26, 4, 3, REGEN_C);
@@ -316,23 +320,21 @@ mgu.run({
         }
 
         function renderInner() {
-            const t = ctx.theme();
-            const cv = ctx.canvas(W, H).clear(t.bg);   // the head unit's page size (as the other apps)
-            cv.text('CLUSTER ETA', 32, 50, 28, t.text, { font: 'bold', spacing: 2 });
-            cv.fillRect(32, 70, 496, 2, t.track);
+            const cv = ctx.canvas(W, H).clear('#000000');
+            cv.text('CLUSTER ETA', 48, 60, 28, '#ffb000', { font: 'bold', spacing: 2 });
+            cv.roundRect(48, 84, 1504, 300, 14, '#16161b');
             const rows = [
                 ['Cluster renderer', ready ? 'connected' : 'not connected (cluster-render installed?)'],
                 ['Data', readErr && !(last && last.active) ? 'cannot read: ' + readErr : (last ? (last.active ? 'from traffic_guidance, ' + last.ageS + ' s old' : 'no destination') : 'no file yet')],
-                ['Box', 'x ' + BX + ', y ' + BY + ', ' + BW + ' x ' + BH],
-                ['Average', 'x ' + AX + ', y ' + AY + ', ' + AW + ' x ' + AH],
-                ['Fuel', (flow.k ? 'k ' + flow.k.toPrecision(4) + ', ' : 'not learned yet, ') + dme.msg],
                 ['Shown', lastErr ? 'error: ' + lastErr : (!clusterOn() ? 'off (Settings)' : shown ? lastText : 'hidden')],
             ];
             rows.forEach((row, i) => {
-                const y = 120 + i * 45;
-                cv.text(row[0], 32, y, 20, t.dim);
-                cv.text(row[1], 260, y, 20, t.text);
+                const y = 140 + i * 72;
+                cv.text(row[0], 84, y, 22, '#9d9da6');
+                cv.text(row[1], 360, y, 24, '#ffffff');
+                if (i < rows.length - 1) cv.fillRect(84, y + 26, 1432, 1, '#2b2b33');
             });
+            cv.text('Box x ' + BX + ', y ' + BY + ' (' + BW + ' x ' + BH + ')    Average x ' + AX + ', y ' + AY + ' (' + AW + ' x ' + AH + ')', 48, 514, 18, '#9d9da6');
             return ui.image('MAIN_GFX', cv);
         }
 
