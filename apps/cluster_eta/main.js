@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Cluster ETA (cluster_eta) 0.1.48.
+ * Cluster ETA (cluster_eta) 0.1.49.
  *
  * Draws the traffic ETA on the instrument cluster (cluster-render, target 'panel') in the box agreed for it:
  * (see BX, BY, BW, BH below). The value comes from traffic_guidance, which publishes /tmp/traffic_guidance_eta.json.
@@ -23,15 +23,16 @@ const AVG_UNIT = { VERBRAUCH_IN_MPG_US: 'mpg', VERBRAUCH_IN_MPG_UK: 'mpg UK', VE
 const STALE_S = 180;              // no update for this long: show ETA -- instead of the old value
 const ETA_MS = 2000;      // the ETA box: redrawn when its values change, checked this often
 const LEVEL_C = { free: '#2ecc71', slow: '#f1c40f', heavy: '#e67e22', queue: '#e74c3c' };
-// MPG colour: below 15 red, 15 to 20.9 orange, 21 to 25.9 white, 26 and more blue
+// MPG colour: below 16 red, 16 to 20.9 orange, 21 to 25.9 white, 26 to 29.9 sky blue, 30 and more blue
 const REGEN_C = '#3498db';   // the regeneration (charging) battery under the live MPG
-const MPG_C = { red: '#e74c3c', orange: '#e67e22', white: '#ffffff', blue: '#3498db', none: '#9aa0a6' };
+const MPG_C = { red: '#e74c3c', orange: '#e67e22', white: '#ffffff', sky: '#87ceeb', blue: '#3498db', none: '#9aa0a6' };
 function mpgColor(s) {
     const v = parseFloat(s);
     if (isNaN(v)) return MPG_C.none;
-    if (v < 15) return MPG_C.red;
+    if (v < 16) return MPG_C.red;
     if (v < 21) return MPG_C.orange;
     if (v < 26) return MPG_C.white;
+    if (v < 30) return MPG_C.sky;
     return MPG_C.blue;
 }
 
