@@ -110,6 +110,7 @@ mgu.run({
         }
 
         // ----- counters (main screen) -----
+        const events = [];
         const PAGES = ['Status', 'Log'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
