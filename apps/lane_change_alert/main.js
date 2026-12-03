@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.40 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.41 (diagnostic)
+ *
+ * 0.1.41: the events array restored (0.1.40 on the car was built without it, so the screen stayed empty).
  *
  * 0.1.40: drawn like traffic_guidance: the Drive Recorder look (drTheme), the page shifted up under the tab bar
  * (shifted), frames sent with present() (an unchanged frame is not sent again).
@@ -168,7 +170,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.40, log file ' + LOG_FILE);
+        fileLog('app started 0.1.41, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
