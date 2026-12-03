@@ -1,7 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.43 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.44 (diagnostic)
  *
+ * 0.1.44: the screen is drawn once a second at most (taps, scrolls and tabs still draw at once), as traffic_guidance does.
  * 0.1.43: the Log tab also leaves out the SDK_ERROR, SDK_WARN and renderd: lines.
  * 0.1.42: the Log tab leaves out the platform's 'loop MAIN' errors, 'display:' lines and their stack lines.
  * 0.1.41: the events array restored (0.1.40 on the car was built without it, so the screen stayed empty).
@@ -118,6 +119,7 @@ mgu.run({
         const PAGES = ['Status', 'Log'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
+        let lastDrawAt = 0;   // when the screen was last drawn
         const LOG_ROWS = 18, LOG_LINE_H = 19;
         let logY = 0, logDrag = null;   // lines scrolled back from the newest; the drag in progress
 
@@ -172,7 +174,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.43, log file ' + LOG_FILE);
+        fileLog('app started 0.1.44, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -342,6 +344,7 @@ mgu.run({
 
         // ----- screen -----
         function render() {
+            lastDrawAt = Date.now();
             const t = drTheme(ctx.theme());
             const now = Date.now();
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
@@ -417,7 +420,11 @@ mgu.run({
             if (phase === 3) logDrag = null;
             return true;
         });
-        ctx.loop('MAIN', 1, render);
+        // 4 ticks a second; the screen is drawn when 1 s has passed since the last draw (taps, scrolls and tabs draw at once)
+        ctx.loop('MAIN', 4, async () => {
+            if (Date.now() - lastDrawAt < 1000) return;
+            await render();
+        });
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
     },
 });
