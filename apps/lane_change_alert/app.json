@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.41",
+  "version": "0.1.43",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",

@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.41 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.43 (diagnostic)
  *
+ * 0.1.43: the Log tab also leaves out the SDK_ERROR, SDK_WARN and renderd: lines.
+ * 0.1.42: the Log tab leaves out the platform's 'loop MAIN' errors, 'display:' lines and their stack lines.
  * 0.1.41: the events array restored (0.1.40 on the car was built without it, so the screen stayed empty).
  *
  * 0.1.40: drawn like traffic_guidance: the Drive Recorder look (drTheme), the page shifted up under the tab bar
@@ -142,7 +144,7 @@ mgu.run({
         // the Log page: the app log's last lines, re-read at most every 2 s
         function drawLog(cv, t) {
             const now = Date.now();
-            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400); logCacheAt = now; }
+            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400).filter((l) => !/loop MAIN|display: |renderd: |SDK_ERROR|SDK_WARN|^\s+at /.test(l)); logCacheAt = now; }
             const n = logCache.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
@@ -170,7 +172,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.41, log file ' + LOG_FILE);
+        fileLog('app started 0.1.43, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
