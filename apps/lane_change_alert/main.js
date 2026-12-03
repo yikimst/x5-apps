@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.36 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.37 (diagnostic)
  *
  * 0.1.36: the 1 Hz read of the qualifier field is removed (the unit has no such field; reads only failed).
  * 0.1.35: raw arrival counts from the signal layer (before the handler) are shown on the screen.
@@ -106,7 +106,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.36, log file ' + LOG_FILE);
+        fileLog('app started 0.1.37, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
