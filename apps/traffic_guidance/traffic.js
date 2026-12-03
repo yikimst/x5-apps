@@ -21,7 +21,7 @@ const { buildRouteUrl, redact, requestRoute } = require('./tomtom');
 const { buildKml } = require('./kml');
 
 const REFRESH_MS = 5 * 60 * 1000;
-const TURN_MIN_MS = 20 * 1000;   // a turn passed asks TomTom again at most this often
+const TURN_MIN_MS = 60 * 1000;   // a turn passed asks TomTom again at most this often (about one call a minute at most)
 // near the arrival the real time is asked for twice: once when 5 min are left, once when 3 min are left
 const ARRIVAL_CALLS_S = [300, 180];
 const BACKOFF_MS = 30 * 1000;

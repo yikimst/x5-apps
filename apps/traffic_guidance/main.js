@@ -555,7 +555,7 @@ mgu.run({
             return f < 0.1 ? LEVEL.free.c : f < 0.25 ? LEVEL.slow.c : f < 0.5 ? LEVEL.heavy.c : LEVEL.queue.c;
         };
         // traffic incidents on the route (TomTom Traffic Incident Details), fetched for the route and every 5 min
-        let incList = [], incAt = 0, incRoute = null, incBusy = false, incState = 'no route yet';
+        let incList = [], incRaw = [], incAt = 0, incRoute = null, incBusy = false, incState = 'no route yet';
         function fetchIncidents() {
             const r = controller.route;
             if (!r || !r.refPoints || incBusy) return;
@@ -568,7 +568,8 @@ mgu.run({
             incAt = Date.now();
             httpsGet(INC.incidentUrl(key, box), 15000).then((res) => {
                 if (res.status !== 200) throw new Error('http ' + res.status);
-                incList = INC.onRoute(INC.parseIncidents(JSON.parse(res.body)), r.refPoints, 60);
+                incRaw = INC.parseIncidents(JSON.parse(res.body));
+                incList = INC.onRoute(incRaw, r.refPoints, 60);
                 incState = 'ok, ' + incList.length + ' on the route';
             }).catch((e) => {
                 incState = 'failed: ' + (e && e.message ? e.message : e);
@@ -577,7 +578,10 @@ mgu.run({
         setInterval(() => {
             const r = controller.route;
             if (!r) return;
-            if (r !== incRoute || Date.now() - incAt > 300000) { incRoute = r; fetchIncidents(); }
+            // the TomTom incident request: every 5 min. A new route in between (a turn passed) only places the incidents
+            // already fetched on it: no request
+            if (Date.now() - incAt > 300000) { incRoute = r; fetchIncidents(); }
+            else if (r !== incRoute) { incRoute = r; if (incRaw.length) incList = INC.onRoute(incRaw, r.refPoints, 60); }
         }, 10000);
         const SEVERITY_C = { 3: LEVEL.queue.c, 2: LEVEL.heavy.c, 1: LEVEL.slow.c };
         // the incidents ahead of the car, in order along the route (the widget shows the first three)
