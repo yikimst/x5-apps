@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.37 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.39 (diagnostic)
  *
+ * 0.1.39: the Log page scrolls (drag up or down; it shows the newest lines first).
+ * 0.1.38: page tabs in the car's header: Status (the counters) and Log (the last lines of the app log).
  * 0.1.36: the 1 Hz read of the qualifier field is removed (the unit has no such field; reads only failed).
  * 0.1.35: raw arrival counts from the signal layer (before the handler) are shown on the screen.
  *
@@ -21,6 +23,7 @@
 const mgu = require('./kit/mgu');
 const fs = require('fs');
 const path = require('path');
+const G = require('./kit/gauges');
 
 const SIG_LCA = 'de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance';
 const SIG_LIFECYCLE = 'de.bmw.infotainment.lifecycle.lifecycle.Lifecycle';
@@ -84,7 +87,42 @@ mgu.run({
         }
 
         // ----- counters (main screen) -----
-        const events = [];
+        const PAGES = ['Status', 'Log'];
+        let page = 0;
+        let logCache = null, logCacheAt = 0;
+        const LOG_ROWS = 18, LOG_LINE_H = 19;
+        let logY = 0, logDrag = null;   // lines scrolled back from the newest; the drag in progress
+
+        // the last n lines of the app log (reads only the end of the file, at most 32 KB)
+        function tailLog(file, n) {
+            try {
+                const fd = fs.openSync(file, 'r');
+                const size = fs.fstatSync(fd).size, len = Math.min(size, 32768);
+                const buf = Buffer.alloc(len);
+                fs.readSync(fd, buf, 0, len, size - len);
+                fs.closeSync(fd);
+                return buf.toString('utf8').split('\n').filter(Boolean).slice(-n);
+            } catch (e) {
+                return ['(no log file yet: ' + (e && e.code ? e.code : e) + ')'];
+            }
+        }
+
+        // page tabs in the car's header (only the HMI header takes them)
+        function tabs(cv, t) {
+            if (!cv.chrome) return;
+            G.frame(cv.raw || cv, t, PAGES, page, []);
+        }
+
+        // the Log page: the app log's last lines, re-read at most every 2 s
+        function drawLog(cv, t) {
+            const now = Date.now();
+            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400); logCacheAt = now; }
+            const n = logCache.length, max = Math.max(0, n - LOG_ROWS);
+            logY = Math.max(0, Math.min(max, logY));
+            const end = n - logY, start = Math.max(0, end - LOG_ROWS);
+            cv.text('App log, lines ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest'), 48, 124, 20, t.dim);
+            logCache.slice(start, end).forEach((l, i) => cv.text(trim(l, 150), 48, 150 + i * LOG_LINE_H, 16, t.text));
+        }
         const stats = {
             lcaSubscribed: null, lcaError: '',
             lcaEvents: 0, lastLcaAt: 0, lastPayload: '',
@@ -106,7 +144,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.37, log file ' + LOG_FILE);
+        fileLog('app started 0.1.39, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -269,6 +307,8 @@ mgu.run({
             const cv = ctx.canvas(W, H).clear(t.bg);
             cv.text('LANE CHANGE ALERT 0.1.33', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
             cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
+            tabs(cv, t);
+            if (page === 1) { drawLog(cv, t); return ui.image('MAIN_GFX', cv); }
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
             // the last refusal's full text, in two lines of 110 characters
@@ -324,6 +364,20 @@ mgu.run({
                 settings.set('resetStatus', false);
             }
             render();
+        });
+        ctx.onTab((i) => { page = i; render(); });
+        // the Log page: a drag scrolls it (down = older lines); the other pages take no touch
+        if (ctx.onTouch) ctx.onTouch((phase, x, y) => {
+            if (page !== 1) return false;
+            if (phase === 1) { logDrag = { y: y, start: logY }; return true; }
+            if (phase === 2 && logDrag) {
+                const max = Math.max(0, (logCache ? logCache.length : 0) - LOG_ROWS);
+                logY = Math.max(0, Math.min(max, logDrag.start + Math.round((y - logDrag.y) / LOG_LINE_H)));
+                render();
+                return true;
+            }
+            if (phase === 3) logDrag = null;
+            return true;
         });
         ctx.loop('MAIN', 1, render);
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
