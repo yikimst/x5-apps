@@ -12,7 +12,7 @@
  *   LOG     the last events (guidance, destination, route requests, failures, KML)
  * BTN_ACTION: on the EVENTS page scroll; on the other pages ask TomTom now.
  * The page tabs sit in the car's header (ROUTE, STATUS, EVENTS, LOG).
- * Redraw: every 1 s with a destination, every 5 s without one, and only while this screen is shown.
+ * Redraw: every 1 s with a destination, every 5 s without one, and only while this screen is shown; a frame is sent only when it changed.
  *
  * Text is ASCII only (the car's font has no Korean glyphs). Node 8 syntax only.
  */
@@ -101,6 +101,14 @@ const up = (ms) => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3
     return (h ? h + 'h ' : '') + m + 'm ' + x + 's'; };
 const ago = (t, now) => (t ? Math.max(0, Math.round((now - t) / 1000)) + ' s ago' : 'never');
 const trim = (s, n) => (String(s).length > n ? String(s).slice(0, n - 3) + '...' : String(s));
+/** s, cut with ... only when it is wider than maxW px at size (measured on the canvas, not by its characters). */
+function fitText(cv, s, size, maxW) {
+    s = String(s);
+    if (cv.textWidth(s, size) <= maxW) return s;
+    let k = s.length;
+    while (k > 1 && cv.textWidth(s.slice(0, k) + '...', size) > maxW) k--;
+    return s.slice(0, k) + '...';
+}
 const num = (x) => (typeof x === 'number' && isFinite(x) ? x : null);
 /** A distance in km shown in the chosen unit: miles (default, US roads) or km. */
 const fmtDist = (km, imperial) => (imperial ? (km / 1.609344).toFixed(1) + ' mi' : km.toFixed(1) + ' km');
@@ -371,7 +379,7 @@ mgu.run({
             panel(cv, 48, 116, 1504);
             cv.text('No destination in BMW navigation', 84, 230, 40, t.text, { font: 'bold' });
             cv.text('Set a destination there and the traffic ETA appears here.', 84, 290, 28, t.dim);
-            await ui.image('MAIN_GFX', cv.raw);
+            await present(cv.raw);
         }
 
         async function renderRoute() {
@@ -437,7 +445,7 @@ mgu.run({
                 });
             }
 
-            await ui.image('MAIN_GFX', cv.raw);
+            await present(cv.raw);
         }
 
         async function renderStatus() {
@@ -481,7 +489,7 @@ mgu.run({
                 cv.text(trim(row[1], 34), 1060, y, 24, t.text);
                 if (i < right.length - 1) cv.fillRect(840, y + 14, 676, 1, t.track);
             });
-            await ui.image('MAIN_GFX', cv.raw);
+            await present(cv.raw);
         }
 
         async function renderLog() {
@@ -496,10 +504,22 @@ mgu.run({
                 cv.text(hms(e.t), 76, y, 20, t.dim);
                 cv.text(trim(e.s, 120), 200, y, 20, t.text);
             });
-            await ui.image('MAIN_GFX', cv.raw);
+            await present(cv.raw);
         }
 
         let lastDrawAt = 0;
+        // the frame goes to the HMI only when it changed: the same drawing commands (the car's renderer path, a Recorder's
+        // words) or the same pixels (the software path) are not sent again
+        let lastFrame = null;
+        function present(raw) {
+            let now = null;
+            if (raw && typeof raw.words === 'function') { const w = raw.words(); now = Buffer.from(w.buffer, w.byteOffset, w.byteLength); }
+            else if (raw && raw.d) now = Buffer.from(raw.d.buffer, raw.d.byteOffset, raw.d.length);
+            if (!now) return ui.image('MAIN_GFX', raw);
+            if (lastFrame && Buffer.compare(lastFrame, now) === 0) return Promise.resolve();
+            const snap = Buffer.from(now);
+            return Promise.resolve(ui.image('MAIN_GFX', raw)).then(() => { lastFrame = snap; });
+        }
         // a destination is set: BMW navigation guides to one (or is calculating), or a route is wanted
         function hasDest() {
             return !!controller.dest || (!!live.dest && (live.state === 'ACTIVE' || live.state === 'CALCULATING'));
@@ -596,7 +616,7 @@ mgu.run({
         // Routes: the turn-by-turn instructions and the stopovers of the TomTom route, in driving order, from the car on.
         // A turn is its text from the route's guidance; a stop has its address (or STOP n) and its arrival time.
         // The list scrolls (the button, or a drag) like the EVENTS list: ROUTE_ROW_H px a row.
-        const ROUTE_ROW_H = 60, ROUTE_TOP = 150, ROUTE_BOTTOM = 490;
+        const ROUTE_ROW_H = 68, ROUTE_TOP = 150, ROUTE_BOTTOM = 490;   // five rows on the screen (5 x 68 = 340 px)
         let routesY = 0, routesDrag = null;
         function routeItems(now) {
             const tt = controller.route;
@@ -653,7 +673,7 @@ mgu.run({
             const r = routeItems(now);
             if (!r.tt) {
                 cv.text('Routes need the TomTom route', 84, 170, 26, t.dim);
-                return ui.image('MAIN_GFX', cv.raw);
+                return present(cv.raw);
             }
             if (!r.items.length) cv.text('No turns or stops ahead', 84, 170, 26, t.dim);
             cv.clip(0, ROUTE_TOP - 20, W, ROUTE_BOTTOM - ROUTE_TOP + 20);
@@ -662,12 +682,14 @@ mgu.run({
                 if (y < ROUTE_TOP - ROUTE_ROW_H || y > ROUTE_BOTTOM) return;
                 const passed = x.at < r.along - 30;
                 const dist = passed ? 'passed' : fmtDist(Math.max(0, x.at - r.along) / 1000, imperial());
-                cv.text(dist, 84, y + 26, 26, passed ? t.dim : magColor(magAt(r.tt, x.at)), { font: 'bold' });
-                cv.text(trim(x.text, 58), 300, y + 26, 26, passed ? t.dim : (x.stop ? t.accent : t.text));
-                if (x.time) cv.text(x.time, 1528, y + 26, 26, passed ? t.dim : t.text, { align: 'right' });
+                const tw = x.time ? cv.textWidth(x.time, 32) : 0;
+                cv.text(dist, 84, y + 44, 32, passed ? t.dim : magColor(magAt(r.tt, x.at)), { font: 'bold' });
+                // the text runs up to the time (or the right edge); cut with ... only where it does not fit
+                cv.text(fitText(cv, x.text, 32, 1528 - 300 - (tw ? tw + 24 : 0)), 300, y + 44, 32, passed ? t.dim : (x.stop ? t.accent : t.text));
+                if (x.time) cv.text(x.time, 1528, y + 44, 32, passed ? t.dim : t.text, { align: 'right' });
             });
             cv.noclip();
-            await ui.image('MAIN_GFX', cv.raw);
+            await present(cv.raw);
         }
 
         async function renderEvents() {
@@ -702,7 +724,7 @@ mgu.run({
                 if (detail) cv.text(trim(detail, 90), 76, y + 58, 22, t.dim);
             });
             cv.noclip();
-            await ui.image('MAIN_GFX', cv.raw);
+            await present(cv.raw);
         }
         // the stop addresses: TomTom reverse geocoding, one request at a time, each place once (kept by place; a failed one
         // is asked again after 5 min). The row shows 'looking up' until the answer comes.
@@ -947,9 +969,9 @@ mgu.run({
                 })
                 .then(() => { evAsking = false; });
         }
-        setInterval(askTurns, 1000);   // (ttRoute, tomtomOn are defined in start())
+        setInterval(askTurns, 2000);   // (ttRoute, tomtomOn are defined in start())
         syncMode();
-        // 4 ticks a second; a frame is drawn only when due: 1 s with a destination, 5 s without one
+        // 4 ticks a second; a frame is drawn only when due: 1 s with a destination, 5 s without one. Scrolling and taps draw at once.
         ctx.loop('MAIN', 4, async () => {
             if (Date.now() - lastDrawAt < (hasDest() ? 1000 : 5000)) return;
             await render();

@@ -65,7 +65,7 @@ function parseIncidents(json) {
 }
 
 /** metres along the polyline from its first point to the vertex nearest (lat, lon) */
-function alongTable(points) {
+function alongTableRaw(points) {
     const acc = new Float64Array(points.length);
     for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i];
@@ -99,9 +99,21 @@ function onRoute(list, refPoints, maxM) {
     return res.sort((a, b) => a.alongM - b.alongM);
 }
 
+// the running distances of a polyline are the same for every fix: built once per points array
+const ALONG_CACHE = new WeakMap();
+function alongTable(points) {
+    let t = ALONG_CACHE.get(points);
+    if (!t) { t = alongTableRaw(points); ALONG_CACHE.set(points, t); }
+    return t;
+}
+// the screen asks for the car's place several times a frame: the same fix and route give the same answer
+let lastAhead = { points: null, lat: NaN, lon: NaN, v: 0 };
 function aheadM(points, lat, lon) {
     if (!points || points.length === 0) return 0;
-    return alongTable(points)[nearestIndex(points, lat, lon)];
+    if (lastAhead.points === points && lastAhead.lat === lat && lastAhead.lon === lon) return lastAhead.v;
+    const v = alongTable(points)[nearestIndex(points, lat, lon)];
+    lastAhead = { points: points, lat: lat, lon: lon, v: v };
+    return v;
 }
 
 module.exports = { incidentUrl, routeBox, parseIncidents, onRoute, aheadM, plain, CATEGORY };
