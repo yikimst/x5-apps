@@ -1,6 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.33 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.35 (diagnostic)
+ *
+ * 0.1.35: raw arrival counts from the signal layer (before the handler) are shown on the screen.
+ *
+ * 0.1.34: the qualifier field is read once a second (signals.get: its value now, logged when it changes) and the power state
+ * (Lifecycle.powerStateDetailed) is logged when it changes, so a read can be compared with the car's state.
  *
  * When the blind-spot warning starts to flash on the exterior mirror (LateralCollisionAvoidance event, mirror level 2),
  * the car's warning gong is requested once (IGPCommand.requestGong, single), if the setting "Warning sound" is CWA or WA.
@@ -17,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SIG_LCA = 'de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance';
+const SIG_LIFECYCLE = 'de.bmw.infotainment.lifecycle.lifecycle.Lifecycle';
 const EV_LCA = 'requestWarningSteeringWheelExteriorMirror';
 const FIELD_QUAL = 'lateralCollisionAvoidanceQualifiers';
 const SIG_ADAS = 'de.bmw.dass.driverassistanceapplications.AssistedDrivingViewLateralCollisionAvoidance';
@@ -99,7 +105,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.33, log file ' + LOG_FILE);
+        fileLog('app started 0.1.35, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -210,12 +216,43 @@ mgu.run({
                 .then(() => dgDone(name, true), (e) => dgDone(name, false, e));
         }
         function dgCount(name) { return dg[name] ? dg[name].n : 0; }
+        // raw arrivals as the signal layer counts them, before any handler: n arrived, errs = handler threw
+        const rawOf = (k) => { const a = ctx.signals.arrivals[k]; return a ? a.n + (a.errs ? ' (' + a.errs + ' handler errors)' : '') : '0'; };
+        function rawQ() { return rawOf(SIG_LCA + '.' + FIELD_QUAL); }
+        function rawW() { return rawOf(EV_LCA); }
 
 
         ctx.signals.proxy(SIG_LCA, INST)
             .then((p) => ctx.signals.watch(SIG_LCA, INST, { [FIELD_QUAL]: onQual }, log))
             .then(() => { stats.qualSubscribed = true; note('qualifier field subscribed'); })
             .catch((e) => { stats.qualSubscribed = false; stats.qualError = errText(e); note('qualifier field NOT subscribed: ' + stats.qualError); });
+
+        // 0.1.34: the qualifier field is also READ once a second: its value now, whether or not it changed. One call at a time.
+        let qualP = null, qualReading = false, qualLastStr = '', qualReadOk = 0, qualReadFail = 0, qualReadErr = '', lastReadAt = 0;
+        function readQual() {
+            if (qualReading) return;
+            qualReading = true;
+            Promise.resolve().then(() => qualP || ctx.signals.proxy(SIG_LCA, INST).then((p) => { qualP = p; return p; }))
+                .then((p) => ctx.signals.get(p, FIELD_QUAL, 3000))
+                .then((v) => {
+                    qualReadOk++; lastReadAt = Date.now(); qualReadErr = '';
+                    const s = JSON.stringify(v);
+                    if (s !== qualLastStr) { qualLastStr = s; fileLog('READ qualifier: ' + trim(s, 600)); }
+                })
+                .catch((e) => {
+                    qualReadFail++; qualP = null;
+                    const m = errText(e);
+                    if (m !== qualReadErr) { qualReadErr = m; fileLog('READ qualifier failed: ' + m); }
+                })
+                .then(() => { qualReading = false; });
+        }
+        setInterval(readQual, 1000);
+
+        // the power state, logged when it changes: the reads above can be compared with the car's state
+        let powerState = '';
+        ctx.signals.watch(SIG_LIFECYCLE, 'Front', {
+            powerStateDetailed: (v) => { const s = JSON.stringify(v); if (s !== powerState) { powerState = s; fileLog('POWER ' + trim(s, 300)); } },
+        }, log).then((r) => { if (r && r.error) note('power state NOT subscribed: ' + r.error); }).catch((e) => note('power state NOT subscribed: ' + errText(e)));
 
         ctx.signals.proxy(SIG_ADAS, INST)
             .then((p) => ctx.signals.on(p, EV_ADAS, (v) => { stats.adasCount++; stats.lastAdasAt = Date.now(); fileLog('ADAS event #' + stats.adasCount + ' ' + trim(JSON.stringify(v), 600)); }, log))
@@ -263,6 +300,8 @@ mgu.run({
                 ['Events seen', stats.lcaEvents + ', last ' + ago(stats.lastLcaAt, now)],
                 ['Qualifier field', (stats.qualSubscribed === false ? 'NOT subscribed ' + stats.qualError + '; ' : '') + stats.qualCount + ', last ' + ago(stats.lastQualAt, now)],
                 ['Lane warning', 'left ' + stats.laneL + ', right ' + stats.laneR + ', changes ' + stats.laneChanges + ', last ' + ago(stats.lastLaneAt, now)],
+                ['Raw arrivals', 'qual ' + rawQ() + ', warning ' + rawW()],
+                ['Read 1 s', qualReadOk + ' ok, ' + qualReadFail + ' failed' + (qualReadErr ? ' (' + qualReadErr.slice(0, 60) + ')' : '') + ', last ' + ago(lastReadAt, now)],
                 ['Seen values', Object.keys(stats.laneSeen).map((k) => k + ' x' + stats.laneSeen[k]).join('; ') || '-'],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],

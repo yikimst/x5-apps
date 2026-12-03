@@ -87,7 +87,7 @@ async function watch(iface, instance, handlers, log, opts) {
         });
         for (const f of fields) {
             try {
-                await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } }));
+                await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => arrived(iface + '.' + f, handlers[f], v, log) }));
             } catch (e) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
@@ -123,9 +123,26 @@ function set(p, field, value, timeoutMs) {
     return nativeTick(() => p.setValue(field, value, timeoutMs || 5000));
 }
 
+/**
+ * Raw arrivals, counted before the handler runs: key -> { n, errs, lastErr, at }. A handler that throws is counted in
+ * errs, so 'arrived but not counted by the app' and 'handler failed' can be told apart.
+ */
+const arrivals = {};
+function arrival(key) { return arrivals[key] || (arrivals[key] = { n: 0, errs: 0, lastErr: '', at: 0 }); }
+function arrived(key, fn, v, log) {
+    const a = arrival(key);
+    a.n++; a.at = Date.now();
+    try { fn(v); } catch (e) { a.errs++; a.lastErr = String(e); if (log) log.warn(key + ': ' + e); }
+}
+
+/** Read a field's current value (getValue) on a proxy from proxy(); resolves with the value, rejects on an error or a timeout. */
+function get(p, field, timeoutMs) {
+    return nativeTick(() => p.getValue(field, timeoutMs || 3000));
+}
+
 /** Subscribe to a broadcast/event or field on a proxy from proxy(). */
 function on(p, name, fn, log) {
-    return nativeTick(() => p.subscribe({ name, onReceive: (v) => { try { fn(v); } catch (e) { if (log) log.warn(name + ': ' + e); } } }), true);
+    return nativeTick(() => p.subscribe({ name, onReceive: (v) => arrived(name, fn, v, log) }), true);
 }
 
 /** Availability of a proxy's provider; fn(bool) on every change. */
@@ -134,4 +151,4 @@ function onAvailable(p, fn) {
         .then(() => { if (p.isAvailable && p.isAvailable()) fn(true); });
 }
 
-module.exports = { watch, proxy, call, set, on, onAvailable, loadConfig, hasNative: () => !!someip };
+module.exports = { watch, proxy, call, get, set, on, onAvailable, loadConfig, arrivals, hasNative: () => !!someip };
