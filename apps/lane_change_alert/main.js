@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.39 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.40 (diagnostic)
  *
+ * 0.1.40: drawn like traffic_guidance: the Drive Recorder look (drTheme), the page shifted up under the tab bar
+ * (shifted), frames sent with present() (an unchanged frame is not sent again).
  * 0.1.39: the Log page scrolls (drag up or down; it shows the newest lines first).
  * 0.1.38: page tabs in the car's header: Status (the counters) and Log (the last lines of the app log).
  * 0.1.36: the 1 Hz read of the qualifier field is removed (the unit has no such field; reads only failed).
@@ -65,6 +67,27 @@ function isWarningActive(v) {
     const l = v.requestExteriorMirrorDisplayWarningLeftHand, r = v.requestExteriorMirrorDisplayWarningRightHand;
     if (typeof l !== 'number' && typeof r !== 'number') return null;
     return l === LVL_FLASH || r === LVL_FLASH;
+}
+
+// Look of the Drive Recorder app (black, amber accent, underline tabs, rounded cards), as traffic_guidance.
+const DR_STYLE = { bg: '#000000', card: '#16161b', track: '#2b2b33', text: '#ffffff', dim: '#9d9da6', accent: '#ffb000', sel: '#ffb000' };
+function drTheme(base) { return Object.assign({}, base, DR_STYLE); }
+// The page is drawn SHIFT_UP px higher: the title row is gone, so the rows start right under the tab bar.
+// Only text, fills, rounded boxes and clips move; the tab bar is drawn at its own place (cv.raw).
+const SHIFT_UP = 56;
+function shifted(cv) {
+    return new Proxy(cv, {
+        get(t, k) {
+            if (k === 'raw') return t;
+            const v = t[k];
+            if (typeof v !== 'function') return v;
+            if (k === 'text') return (str, x, y, ...r) => t.text(str, x, y - SHIFT_UP, ...r);
+            if (k === 'fillRect') return (x, y, w, h, c) => t.fillRect(x, y - SHIFT_UP, w, h, c);
+            if (k === 'roundRect') return (x, y, w, h, r, c) => t.roundRect(x, y - SHIFT_UP, w, h, r, c);
+            if (k === 'clip') return (x, y, w, h) => t.clip(x, y - SHIFT_UP, w, h);
+            return v.bind(t);
+        },
+    });
 }
 
 mgu.run({
@@ -144,7 +167,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.39, log file ' + LOG_FILE);
+        fileLog('app started 0.1.40, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -300,15 +323,25 @@ mgu.run({
                 }, 3000));
         }
 
+        // the frame goes to the car only when it changed (traffic_guidance's present)
+        let lastFrame = null;
+        function present(raw) {
+            let now = null;
+            if (raw && typeof raw.words === 'function') { const w = raw.words(); now = Buffer.from(w.buffer, w.byteOffset, w.byteLength); }
+            else if (raw && raw.d) now = Buffer.from(raw.d.buffer, raw.d.byteOffset, raw.d.length);
+            if (!now) return ui.image('MAIN_GFX', raw);
+            if (lastFrame && Buffer.compare(lastFrame, now) === 0) return Promise.resolve();
+            const snap = Buffer.from(now);
+            return Promise.resolve(ui.image('MAIN_GFX', raw)).then(() => { lastFrame = snap; });
+        }
+
         // ----- screen -----
         function render() {
-            const t = ctx.theme();
+            const t = drTheme(ctx.theme());
             const now = Date.now();
-            const cv = ctx.canvas(W, H).clear(t.bg);
-            cv.text('LANE CHANGE ALERT 0.1.33', 48, 72, 30, t.text, { font: 'bold', spacing: 2 });
-            cv.text('diagnostic', 1552, 72, 22, t.dim, { align: 'right' });
+            const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
-            if (page === 1) { drawLog(cv, t); return ui.image('MAIN_GFX', cv); }
+            if (page === 1) { drawLog(cv, t); return present(cv.raw); }
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
             // the last refusal's full text, in two lines of 110 characters
@@ -340,7 +373,7 @@ mgu.run({
             });
             cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
             cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
-            return ui.image('MAIN_GFX', cv);
+            return present(cv.raw);
         }
 
         function resetCounters() {
