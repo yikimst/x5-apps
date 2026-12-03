@@ -135,11 +135,6 @@ function arrived(key, fn, v, log) {
     try { fn(v); } catch (e) { a.errs++; a.lastErr = String(e); if (log) log.warn(key + ': ' + e); }
 }
 
-/** Read a field's current value (getValue) on a proxy from proxy(); resolves with the value, rejects on an error or a timeout. */
-function get(p, field, timeoutMs) {
-    return nativeTick(() => p.getValue(field, timeoutMs || 3000));
-}
-
 /** Subscribe to a broadcast/event or field on a proxy from proxy(). */
 function on(p, name, fn, log) {
     return nativeTick(() => p.subscribe({ name, onReceive: (v) => arrived(name, fn, v, log) }), true);
@@ -151,4 +146,4 @@ function onAvailable(p, fn) {
         .then(() => { if (p.isAvailable && p.isAvailable()) fn(true); });
 }
 
-module.exports = { watch, proxy, call, get, set, on, onAvailable, loadConfig, arrivals, hasNative: () => !!someip };
+module.exports = { watch, proxy, call, set, on, onAvailable, loadConfig, arrivals, hasNative: () => !!someip };

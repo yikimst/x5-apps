@@ -1,7 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.35 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.36 (diagnostic)
  *
+ * 0.1.36: the 1 Hz read of the qualifier field is removed (the unit has no such field; reads only failed).
  * 0.1.35: raw arrival counts from the signal layer (before the handler) are shown on the screen.
  *
  * 0.1.34: the qualifier field is read once a second (signals.get: its value now, logged when it changes) and the power state
@@ -105,7 +106,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.35, log file ' + LOG_FILE);
+        fileLog('app started 0.1.36, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -227,27 +228,6 @@ mgu.run({
             .then(() => { stats.qualSubscribed = true; note('qualifier field subscribed'); })
             .catch((e) => { stats.qualSubscribed = false; stats.qualError = errText(e); note('qualifier field NOT subscribed: ' + stats.qualError); });
 
-        // 0.1.34: the qualifier field is also READ once a second: its value now, whether or not it changed. One call at a time.
-        let qualP = null, qualReading = false, qualLastStr = '', qualReadOk = 0, qualReadFail = 0, qualReadErr = '', lastReadAt = 0;
-        function readQual() {
-            if (qualReading) return;
-            qualReading = true;
-            Promise.resolve().then(() => qualP || ctx.signals.proxy(SIG_LCA, INST).then((p) => { qualP = p; return p; }))
-                .then((p) => ctx.signals.get(p, FIELD_QUAL, 3000))
-                .then((v) => {
-                    qualReadOk++; lastReadAt = Date.now(); qualReadErr = '';
-                    const s = JSON.stringify(v);
-                    if (s !== qualLastStr) { qualLastStr = s; fileLog('READ qualifier: ' + trim(s, 600)); }
-                })
-                .catch((e) => {
-                    qualReadFail++; qualP = null;
-                    const m = errText(e);
-                    if (m !== qualReadErr) { qualReadErr = m; fileLog('READ qualifier failed: ' + m); }
-                })
-                .then(() => { qualReading = false; });
-        }
-        setInterval(readQual, 1000);
-
         // the power state, logged when it changes: the reads above can be compared with the car's state
         let powerState = '';
         ctx.signals.watch(SIG_LIFECYCLE, 'Front', {
@@ -301,7 +281,6 @@ mgu.run({
                 ['Qualifier field', (stats.qualSubscribed === false ? 'NOT subscribed ' + stats.qualError + '; ' : '') + stats.qualCount + ', last ' + ago(stats.lastQualAt, now)],
                 ['Lane warning', 'left ' + stats.laneL + ', right ' + stats.laneR + ', changes ' + stats.laneChanges + ', last ' + ago(stats.lastLaneAt, now)],
                 ['Raw arrivals', 'qual ' + rawQ() + ', warning ' + rawW()],
-                ['Read 1 s', qualReadOk + ' ok, ' + qualReadFail + ' failed' + (qualReadErr ? ' (' + qualReadErr.slice(0, 60) + ')' : '') + ', last ' + ago(lastReadAt, now)],
                 ['Seen values', Object.keys(stats.laneSeen).map((k) => k + ' x' + stats.laneSeen[k]).join('; ') || '-'],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
