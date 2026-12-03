@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.44 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.45 (diagnostic)
  *
+ * 0.1.45: also subscribes to the LaneBoundaries event (the lane boundaries; before, only LaneChange was subscribed).
+ * Its arrivals are logged at the first 5 and then every 50th, so the log file does not fill with them.
  * 0.1.44: the screen is drawn once a second at most (taps, scrolls and tabs still draw at once), as traffic_guidance does.
  * 0.1.43: the Log tab also leaves out the SDK_ERROR, SDK_WARN and renderd: lines.
  * 0.1.42: the Log tab leaves out the platform's 'loop MAIN' errors, 'display:' lines and their stack lines.
@@ -174,7 +176,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.44, log file ' + LOG_FILE);
+        fileLog('app started 0.1.45, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -209,6 +211,8 @@ mgu.run({
         dgEvent('fused', SIG_ROAD, EV_FUSED);
         dgEvent('lanes', SIG_LANES, 'LaneChange');
         dgEvent('bound', SIG_LB, 'LaneChange');
+        dgEvent('bounds', SIG_LB, 'LaneBoundaries');
+        if (dg.bounds) dg.bounds.quiet = true;
         dgField('arrows', SIG_DISPLAY, 'displayArrows');
         dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
         dgField('objD', SIG_FASUS, 'objectDataSideDriver');
@@ -266,6 +270,7 @@ mgu.run({
             r.n++;
             r.at = Date.now();
             r.last = trim(JSON.stringify(v), 160);
+            if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
             fileLog('DG ' + name + ' #' + r.n + ' ' + trim(JSON.stringify(v), 600));
         }
         function dgDone(name, ok, e) {
@@ -363,6 +368,7 @@ mgu.run({
                 ['Lane warning', 'left ' + stats.laneL + ', right ' + stats.laneR + ', changes ' + stats.laneChanges + ', last ' + ago(stats.lastLaneAt, now)],
                 ['Raw arrivals', 'qual ' + rawQ() + ', warning ' + rawW()],
                 ['Seen values', Object.keys(stats.laneSeen).map((k) => k + ' x' + stats.laneSeen[k]).join('; ') || '-'],
+                ['Lane boundaries', 'arrived ' + dgCount('bounds') + (dg.bounds && dg.bounds.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
                 ['FASuS side', 'obj drv ' + dgCount('objD') + ', obj pas ' + dgCount('objP') + ', prot L ' + dgCount('protL') + ', prot R ' + dgCount('protR')],
