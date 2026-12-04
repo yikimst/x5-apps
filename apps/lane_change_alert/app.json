@@ -1,8 +1,8 @@
 {
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
-  "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.64",
+  "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
+  "version": "0.1.66",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -25,19 +25,6 @@
       "_instances": "1",
       "IndicatorSteeringColumn": "s"
     },
-    "de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions": {
-      "_optional": "diagnostic: the side collision warning setting of the car",
-      "_instances": "1",
-      "settingSideCollisionWarning": "s"
-    },
-    "de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance": {
-      "_optional": "the blind-spot warning event (the one that lights the exterior mirror); the qualifier field is a diagnostic",
-      "_instances": "1",
-      "_broadcasts": [
-        "requestWarningSteeringWheelExteriorMirror"
-      ],
-      "lateralCollisionAvoidanceQualifiers": "s"
-    },
     "de.bmw.infotainment.lifecycle.lifecycle.Lifecycle": {
       "_optional": "the power state, logged when it changes",
       "_instances": "Front",
@@ -52,21 +39,6 @@
       ],
       "_broadcasts": [
         "gongStatusChangeAndConfirmation"
-      ]
-    },
-    "de.bmw.dass.driverassistanceapplications.AssistedDrivingViewLateralCollisionAvoidance": {
-      "_optional": "diagnostic only: logs the assisted-driving lane-change status",
-      "_instances": "1",
-      "_broadcasts": [
-        "assistedDrivingViewLcaInput"
-      ]
-    },
-    "de.bmw.dass.driverassistanceapplications.KeepDistanceObjectsLegacy": {
-      "_optional": "diagnostic only: logs the distance objects",
-      "_instances": "1",
-      "_broadcasts": [
-        "keepDistanceObjects1",
-        "keepDistanceObjects2"
       ]
     },
     "de.bmw.environmentalmodel.LaneChangeInformation": {
@@ -98,27 +70,6 @@
         "LaneChange",
         "LaneBoundaries"
       ]
-    },
-    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated": {
-      "_optional": "diagnostic: the lateral assistance display (arrows and lane markings)",
-      "_instances": "1",
-      "displayArrows": "s",
-      "displayLaneMarkings": "s"
-    },
-    "de.bmw.environmentalmodel.FusedSensorDetectionData": {
-      "_optional": "diagnostic: the fused sensor object list (event objects), counted and written to drive_log.txt",
-      "_instances": "1",
-      "_broadcasts": [
-        "objects"
-      ]
-    },
-    "de.bmw.environmentalmodel.DAADataServer": {
-      "_optional": "diagnostic: the merged object list (ObjectListMerged) and the object assignment (ObjectAssignment), counted and written to drive_log.txt",
-      "_instances": "1",
-      "_broadcasts": [
-        "ObjectListMerged",
-        "ObjectAssignment"
-      ]
     }
   },
   "screens": [
@@ -139,26 +90,6 @@
     }
   ],
   "settings": [
-    {
-      "key": "warnSound",
-      "label": "Warning sound",
-      "type": "choice",
-      "default": "off",
-      "options": [
-        [
-          "off",
-          "off"
-        ],
-        [
-          "CWA",
-          "CWA gong"
-        ],
-        [
-          "WA",
-          "WA gong"
-        ]
-      ]
-    },
     {
       "key": "resetStatus",
       "label": "Reset status counters (then back to off)",

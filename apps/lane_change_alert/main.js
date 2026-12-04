@@ -1,6 +1,15 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.64 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.66 (diagnostic)
+ *
+ * 0.1.66: the fused object list, the merged object list and the object assignment (FusedSensorDetectionData objects,
+ * DAADataServer ObjectListMerged and ObjectAssignment) are no longer subscribed: no signal arrived on the drive of 2026-12-04.
+ * The Live Data page goes with them (the pages are Status, Log, Live Lane, Lane Warning).
+ *
+ * 0.1.65: the signals of the car's driver assistance (blind-spot and lane-change warning: LateralCollisionAvoidance event
+ * and qualifier field, AssistedDrivingViewLateralCollisionAvoidance, the side collision setting, the lateral display
+ * arrows and lane markings) are no longer subscribed: this car has no Driving Assistant Plus, so they never arrive.
+ * The blink gong is removed with them. The test gong button stays.
  *
  * 0.1.64: the object assignment (DAADataServer event ObjectAssignment: lane assignment, distance to the boundaries, the
  * lateral and longitudinal position and speed in the lane frame) is subscribed, written to drive_log.txt with the speed,
@@ -74,12 +83,7 @@ const fs = require('fs');
 const path = require('path');
 const G = require('./kit/gauges');
 
-const SIG_LCA = 'de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance';
 const SIG_LIFECYCLE = 'de.bmw.infotainment.lifecycle.lifecycle.Lifecycle';
-const EV_LCA = 'requestWarningSteeringWheelExteriorMirror';
-const FIELD_QUAL = 'lateralCollisionAvoidanceQualifiers';
-const SIG_ADAS = 'de.bmw.dass.driverassistanceapplications.AssistedDrivingViewLateralCollisionAvoidance';
-const EV_ADAS = 'assistedDrivingViewLcaInput';
 const SIG_GONG = 'de.bmw.infotainment.gp.gongplayer.IGPCommand';
 const EV_GONG = 'gongStatusChangeAndConfirmation';
 const SIG_LCI = 'de.bmw.environmentalmodel.LaneChangeInformation';
@@ -88,20 +92,11 @@ const SIG_ROAD = 'de.bmw.environmentalmodel.Road';
 const EV_FUSED = 'LaneChangeFused';
 const SIG_LANES = 'de.bmw.environmentalmodel.Lanes';
 const SIG_LB = 'de.bmw.environmentalmodel.LaneBoundaries';
-const SIG_DISPLAY = 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated';
-const SIG_FUSED = 'de.bmw.environmentalmodel.FusedSensorDetectionData';   // the fused sensor object list (event objects)
-const EV_OBJECTS = 'objects';
-const SIG_DAA = 'de.bmw.environmentalmodel.DAADataServer';   // the merged object list (event ObjectListMerged)
-const EV_MERGED = 'ObjectListMerged';
-const EV_ASSIGN = 'ObjectAssignment';
 const SIG_LIGHT = 'de.bmw.body.Light';   // the steering column levers (turn signal lever)
 const SIG_VEH = 'de.bmw.infotainment.vehicle.Vehicle2';   // the vehicle speed (statusCarSpeed2)
-const SIG_SDAF = 'de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions';
 const INST = '1';
-const LVL_FLASH = 2;                     // mirror warning level 2 = flashing (blind spot and turn signal)
 const GONG_HANDLE = 1;
 const GONG_LOCATION = 0, GONG_IDENTIFIER = 0;   // not in the catalog: set on the car (see README)
-const PULSE_MIN_MS = 800;                // a minimum gap between two gong requests
 const EVENTS_MAX = 40;
 const W = 1600, H = 520;
 
@@ -110,17 +105,6 @@ const hms = (t) => { const d = new Date(t); return pad(d.getHours()) + ':' + pad
 const ago = (t, now) => (t ? Math.max(0, Math.round((now - t) / 1000)) + ' s ago' : 'never');
 const trim = (s, n) => (String(s).length > n ? String(s).slice(0, n - 3) + '...' : String(s));
 const errText = (e) => (e && e.message ? e.message : String(e));
-
-/**
- * The warning payload -> true (flashing), false (no flashing), or null (no mirror fields: nothing sounds).
- * Levels from the BMW warning-request spec: 0 none, 1 steady, 2 flashing, 3 invalid, 15 default.
- */
-function isWarningActive(v) {
-    if (!v || typeof v !== 'object') return null;
-    const l = v.requestExteriorMirrorDisplayWarningLeftHand, r = v.requestExteriorMirrorDisplayWarningRightHand;
-    if (typeof l !== 'number' && typeof r !== 'number') return null;
-    return l === LVL_FLASH || r === LVL_FLASH;
-}
 
 // Look of the Drive Recorder app (black, amber accent, underline tabs, rounded cards), as traffic_guidance.
 const DR_STYLE = { bg: '#000000', card: '#16161b', track: '#2b2b33', text: '#ffffff', dim: '#9d9da6', accent: '#ffb000', sel: '#ffb000' };
@@ -164,7 +148,7 @@ mgu.run({
 
         // ----- counters (main screen) -----
         const events = [];
-        const PAGES = ['Status', 'Log', 'Live Data', 'Live Lane', 'Lane Warning'];
+        const PAGES = ['Status', 'Log', 'Live Lane', 'Lane Warning'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
         let lastDrawAt = 0;   // when the screen was last drawn
@@ -207,20 +191,13 @@ mgu.run({
             logCache.slice(start, end).forEach((l, i) => cv.text(trim(l, 150), 48, 150 + i * LOG_LINE_H, 16, t.text));
         }
         const stats = {
-            lcaSubscribed: null, lcaError: '',
-            lcaEvents: 0, lastLcaAt: 0, lastPayload: '',
-            blinks: 0, lastBlinkAt: 0,
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
             gongStatus: 0, lastGongStatus: '',
-            qualSubscribed: null, qualError: '', qualCount: 0, lastQualAt: 0,
-            adasSubscribed: null, adasError: '', adasCount: 0, lastAdasAt: 0,
-            laneL: '-', laneR: '-', laneChanges: 0, lastLaneAt: 0, laneSeen: {},
         };
         // the diagnostic signals: name -> { ok, err, n, last, at }
         const dg = {};
         // signals that are subscribed but not written to the app log (too many arrivals; the Live pages still show them)
         const NO_LOG = { lanesDet: true, bounds: true };
-        let warnOn = false;
 
         function note(s) {
             events.push({ t: Date.now(), s: s });
@@ -247,18 +224,6 @@ mgu.run({
                 .then(() => { stats.gongOk++; stats.lastGongResult = 'accepted'; note(label + ': accepted by the car'); },
                     (e) => { stats.gongFail++; stats.lastGongResult = 'REFUSED'; stats.lastGongError = errText(e); note(label + ': REFUSED: ' + errText(e)); });
         }
-        let lastPulse = 0;
-        function gongForBlink() {
-            const sound = settings.get('warnSound');
-            if (sound !== 'CWA' && sound !== 'WA') return;   // Warning sound: off
-            const now = Date.now();
-            if (now - lastPulse < PULSE_MIN_MS) return;
-            lastPulse = now;
-            sendGong('requestGong ' + sound + ' (blink)', 'requestGong', {
-                location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
-                duration: 'SINGLE', type: sound, distance: 0, angle: 0 });
-        }
-
         // ----- diagnostics: the lane-change information event (step 2 of adding signals back one at a time) -----
         dgEvent('info', SIG_LCI, EV_LCI);
         dgEvent('fused', SIG_ROAD, EV_FUSED);
@@ -268,12 +233,10 @@ mgu.run({
         dgEvent('lanesDet', SIG_LANES, 'LanesDetection');
         dg.lanesDet.quiet = true;
         if (dg.bounds) dg.bounds.quiet = true;
-        dgField('arrows', SIG_DISPLAY, 'displayArrows');
-        dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
         // ----- drive log: one text line per arrival of the fused and merged object lists, with the speed -----
         const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
         const DRIVE_MAX = 10 * 1024 * 1024;
-        const DRIVE_TAGS = { fusedObj: true, merged: true, assign: true };
+        const DRIVE_TAGS = {};
         let speedRaw = null, speedKmh = null;
         function driveLog(tag, v) {
             try {
@@ -294,55 +257,6 @@ mgu.run({
             speedKmh = typeof c === 'number' && c !== 65535 ? c * 0.015625 : null;
         } }, log)).then(() => note('speed subscribed'), (e) => note('speed NOT subscribed: ' + errText(e)));
         dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
-        dgEvent('fusedObj', SIG_FUSED, EV_OBJECTS);
-        dgEvent('merged', SIG_DAA, EV_MERGED);
-        dgEvent('assign', SIG_DAA, EV_ASSIGN);
-        dg.assign.quiet = true;
-        dg.fusedObj.quiet = true;
-        dg.merged.quiet = true;
-        dgField('sdaf', SIG_SDAF, 'settingSideCollisionWarning');
-
-        // ----- the blind-spot warning event -----
-        function onWarning(v) {
-            stats.lcaEvents++;
-            stats.lastLcaAt = Date.now();
-            stats.lastPayload = trim(JSON.stringify(v), 120);
-            fileLog('LCA event #' + stats.lcaEvents + ' ' + trim(JSON.stringify(v), 600));
-            const active = isWarningActive(v);
-            if (active === null) {
-                if (stats.lcaEvents === 1) note('warning event without mirror fields: no sound');
-                return;
-            }
-            // one gong when the flashing starts; nothing while it keeps flashing or when it stops
-            if (active && !warnOn) {
-                warnOn = true;
-                stats.blinks++;
-                stats.lastBlinkAt = Date.now();
-                note('warning blink #' + stats.blinks + ': gong');
-                gongForBlink();
-            } else if (!active && warnOn) {
-                warnOn = false;
-                note('warning off');
-            }
-        }
-
-        ctx.signals.proxy(SIG_LCA, INST)
-            .then((p) => ctx.signals.on(p, EV_LCA, onWarning, log))
-            .then(() => { stats.lcaSubscribed = true; note('warning event subscribed'); })
-            .catch((e) => { stats.lcaSubscribed = false; stats.lcaError = errText(e); note('warning event NOT subscribed: ' + stats.lcaError); });
-
-        // ----- the lane-change warning in the qualifier field: left and right values, every value seen -----
-        function onQual(v) {
-            stats.qualCount++; stats.lastQualAt = Date.now();
-            fileLog('QUAL field #' + stats.qualCount + ' ' + trim(JSON.stringify(v), 600));
-            const s = v && typeof v === 'object' ? v.statusLaneChangeWarning : null;
-            if (!s || typeof s !== 'object') return;
-            const L = String(s.statusLaneChangeWarningLeft), R = String(s.statusLaneChangeWarningRight);
-            const key = 'L ' + L + ' / R ' + R;
-            stats.laneSeen[key] = (stats.laneSeen[key] || 0) + 1;
-            if (L !== stats.laneL || R !== stats.laneR) { stats.laneChanges++; fileLog('LANE WARNING left ' + L + ', right ' + R); }
-            stats.laneL = L; stats.laneR = R; stats.lastLaneAt = Date.now();
-        }
 
         // ----- diagnostics: the blind-spot field and the other lane-change signals; each arrival is counted and logged -----
         function dgInit(name) { dg[name] = { ok: null, err: '', n: 0, last: '', at: 0 }; }
@@ -378,27 +292,11 @@ mgu.run({
                 .then(() => dgDone(name, true), (e) => dgDone(name, false, e));
         }
         function dgCount(name) { return dg[name] ? dg[name].n : 0; }
-        // raw arrivals as the signal layer counts them, before any handler: n arrived, errs = handler threw
-        const rawOf = (k) => { const a = ctx.signals.arrivals[k]; return a ? a.n + (a.errs ? ' (' + a.errs + ' handler errors)' : '') : '0'; };
-        function rawQ() { return rawOf(SIG_LCA + '.' + FIELD_QUAL); }
-        function rawW() { return rawOf(EV_LCA); }
-
-
-        ctx.signals.proxy(SIG_LCA, INST)
-            .then((p) => ctx.signals.watch(SIG_LCA, INST, { [FIELD_QUAL]: onQual }, log))
-            .then(() => { stats.qualSubscribed = true; note('qualifier field subscribed'); })
-            .catch((e) => { stats.qualSubscribed = false; stats.qualError = errText(e); note('qualifier field NOT subscribed: ' + stats.qualError); });
-
         // the power state, logged when it changes: the reads above can be compared with the car's state
         let powerState = '';
         ctx.signals.watch(SIG_LIFECYCLE, 'Front', {
             powerStateDetailed: (v) => { const s = JSON.stringify(v); if (s !== powerState) { powerState = s; fileLog('POWER ' + trim(s, 300)); } },
         }, log).then((r) => { if (r && r.error) note('power state NOT subscribed: ' + r.error); }).catch((e) => note('power state NOT subscribed: ' + errText(e)));
-
-        ctx.signals.proxy(SIG_ADAS, INST)
-            .then((p) => ctx.signals.on(p, EV_ADAS, (v) => { stats.adasCount++; stats.lastAdasAt = Date.now(); fileLog('ADAS event #' + stats.adasCount + ' ' + trim(JSON.stringify(v), 600)); }, log))
-            .then(() => { stats.adasSubscribed = true; note('assisted driving LCA event subscribed'); })
-            .catch((e) => { stats.adasSubscribed = false; stats.adasError = errText(e); note('assisted driving LCA NOT subscribed: ' + stats.adasError); });
 
         // ----- the car's own gong status events (any identifier): they come only when a gong plays -----
         ctx.signals.proxy(SIG_GONG, INST)
@@ -443,28 +341,16 @@ mgu.run({
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
             if (page === 1) { drawLog(cv, t); return present(cv.raw); }
-            if (page === 2) { drawData(cv, t); return present(cv.raw); }
-            if (page === 3) { drawLane(cv, t); return present(cv.raw); }
-            if (page === 4) { drawWarn(cv, t); return present(cv.raw); }
+            if (page === 2) { drawLane(cv, t); return present(cv.raw); }
+            if (page === 3) { drawWarn(cv, t); return present(cv.raw); }
             cv.fillRect(48, 98, 1504, 2, t.track);
-            const sound = settings.get('warnSound');
             // the last refusal's full text, in two lines of 110 characters
             const reason = stats.lastGongError || '';
             const reasonLines = [reason.slice(0, 110), reason.slice(110, 220)];
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
-                ['Warning event', stats.lcaSubscribed === null ? 'subscribing' : stats.lcaSubscribed ? 'subscribed' : 'NOT subscribed ' + stats.lcaError],
-                ['Events seen', stats.lcaEvents + ', last ' + ago(stats.lastLcaAt, now)],
-                ['Qualifier field', (stats.qualSubscribed === false ? 'NOT subscribed ' + stats.qualError + '; ' : '') + stats.qualCount + ', last ' + ago(stats.lastQualAt, now)],
-                ['Lane warning', 'left ' + stats.laneL + ', right ' + stats.laneR + ', changes ' + stats.laneChanges + ', last ' + ago(stats.lastLaneAt, now)],
-                ['Raw arrivals', 'qual ' + rawQ() + ', warning ' + rawW()],
-                ['Seen values', Object.keys(stats.laneSeen).map((k) => k + ' x' + stats.laneSeen[k]).join('; ') || '-'],
                 ['Lane boundaries', 'arrived ' + dgCount('bounds') + (dg.bounds && dg.bounds.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
-                ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
-                ['Object lists', 'assign ' + dgCount('assign') + (dg.assign && dg.assign.ok === false ? ' (NOT subscribed)' : '') + ', fused ' + dgCount('fusedObj') + (dg.fusedObj && dg.fusedObj.ok === false ? ' (NOT subscribed)' : '') + ', merged ' + dgCount('merged') + (dg.merged && dg.merged.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.fusedObj && dg.fusedObj.at ? ago(dg.fusedObj.at, now) : 'never')],
-                ['Side setting', (dg.sdaf && dg.sdaf.ok === false ? 'NOT subscribed; ' : '') + 'changes ' + dgCount('sdaf') + ', last ' + (dg.sdaf && dg.sdaf.last ? dg.sdaf.last : '-')],
-                ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
                 ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
                 ['Reason', reasonLines[0] || '-'],
@@ -495,53 +381,6 @@ mgu.run({
             if (!l || typeof l !== 'object') return label + ': --';
             return label + ': type ' + str(pk(l, 'laneType')) + ', p ' + num(pk(l, 'lane_existence_probability'), 2) + ', type p ' + num(pk(l, 'lane_type_existence_probability'), 2);
         }
-        // ----- Live Data: the object lists of the subscribed sensors, every field of the latest arrival, one row per object -----
-        function leafPairs(o, path, out) {
-            if (o === null || o === undefined || typeof o === 'function') return;
-            if (typeof o === 'object') { Object.keys(o).forEach((k) => leafPairs(o[k], path.concat([k]), out)); return; }
-            out.push(path.slice(-2).join('.') + '=' + String(o));
-        }
-        // the first array of objects in a payload (the object list), searched a few levels down
-        function firstObjectArray(o, depth) {
-            if (Array.isArray(o)) return o.length && typeof o[0] === 'object' ? o : null;
-            if (!o || typeof o !== 'object' || depth > 3) return null;
-            const ks = Object.keys(o);
-            for (let i = 0; i < ks.length; i++) { const a = firstObjectArray(o[ks[i]], depth + 1); if (a) return a; }
-            return null;
-        }
-        function objectRows(v) {
-            const top = Array.isArray(v) ? v[0] : v;
-            if (!top || typeof top !== 'object') return [];
-            const items = firstObjectArray(top, 0) || [top];
-            return items.map((el) => { const out = []; leafPairs(el, [], out); return out.join('  '); });
-        }
-        // the rows are made once per arrival, not at every draw
-        const rowCache = {};
-        function rowsOf(name, r) {
-            if (!r || !r.value) return [];
-            const c = rowCache[name];
-            if (c && c.at === r.at) return c.rows;
-            const rows = objectRows(r.value);
-            rowCache[name] = { at: r.at, rows: rows };
-            return rows;
-        }
-        function dataPanel(cv, t, x, w, title, name, r) {
-            const now = Date.now();
-            const rows = rowsOf(name, r);
-            cv.roundRect(x, 170, w, 330, 14, t.card);
-            cv.text(title, x + 20, 212, 28, t.text, { font: 'bold' });
-            const head = r && r.ok === false ? 'NOT subscribed: ' + r.err
-                : 'n ' + (r ? r.n : 0) + ', last ' + (r && r.at ? ago(r.at, now) : 'never') + ', objects ' + rows.length;
-            cv.text(head, x + 20, 250, 18, t.dim);
-            rows.slice(0, 7).forEach((line, i) => cv.text(trim(line, 62), x + 20, 290 + i * 30, 17, t.text));
-        }
-        function drawData(cv, t) {
-            cv.text('Live data: the object lists as they arrive (every field of the latest arrival, one row per object)', 48, 124, 24, t.dim);
-            dataPanel(cv, t, 48, 484, 'Fused objects', 'fusedObj', dg.fusedObj);
-            dataPanel(cv, t, 558, 484, 'Merged objects', 'merged', dg.merged);
-            dataPanel(cv, t, 1068, 484, 'Object assignment', 'assign', dg.assign);
-        }
-
         function drawLane(cv, t) {
             const now = Date.now();
             const ld = one(dg.lanesDet && dg.lanesDet.value);
@@ -655,14 +494,9 @@ mgu.run({
             return null;
         }
         function resetCounters() {
-            stats.lcaEvents = 0; stats.lastLcaAt = 0; stats.lastPayload = '';
-            stats.blinks = 0; stats.lastBlinkAt = 0;
             stats.gongSent = 0; stats.gongOk = 0; stats.gongFail = 0;
             stats.lastGong = ''; stats.lastGongAt = 0; stats.lastGongResult = ''; stats.lastGongError = '';
             stats.gongStatus = 0; stats.lastGongStatus = '';
-            stats.qualCount = 0; stats.lastQualAt = 0;
-            stats.adasCount = 0; stats.lastAdasAt = 0;
-            stats.laneChanges = 0; stats.lastLaneAt = 0; stats.laneSeen = {};
             Object.keys(dg).forEach((k) => { dg[k].n = 0; dg[k].at = 0; });
             note('counters reset');
         }
@@ -691,9 +525,9 @@ mgu.run({
             return true;
         });
         // 4 ticks a second; the screen is drawn when 1 s has passed since the last draw (taps, scrolls and tabs draw at once)
-        // the loop is paced by the renderer (up to 60 fps); Live Data and Lane Warning draw every 0.1 s (10 fps), the other pages every 0.5 s
+        // the loop is paced by the renderer (up to 60 fps); Lane Warning draws every 0.1 s (10 fps), the other pages every 0.5 s
         ctx.loop('MAIN', 10, async () => {
-            if (Date.now() - lastDrawAt < (page === 2 || page === 4 ? 100 : 500)) return;
+            if (Date.now() - lastDrawAt < (page === 3 ? 100 : 500)) return;
             await render();
         });
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
