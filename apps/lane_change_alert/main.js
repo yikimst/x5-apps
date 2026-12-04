@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.54 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.55 (diagnostic)
  *
+ * 0.1.55: the Log tab shows only the DG objD / DG objP lines. Live Ultrasound lists every field of the last signal, one row
+ * per object, nearest first; a row is gone when the last signal has no data for it.
  * 0.1.54: the Lane Warning page draws a road in perspective (lane lines, tinted target lane, chevron, our car from behind).
  * 0.1.53: the app needs the GPU renderer (idrive7-renderd, app.json requires). The Lane Warning page draws every 0.1 s.
  * 0.1.52: the Lane Warning page is drawn at 10 fps (every 0.1 s); the other pages every 0.5 s.
@@ -181,7 +183,7 @@ mgu.run({
         // the Log page: the app log's last lines, re-read at most every 2 s
         function drawLog(cv, t) {
             const now = Date.now();
-            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400).filter((l) => !/loop MAIN|display: |renderd: |SDK_ERROR|SDK_WARN|^\s+at /.test(l)); logCacheAt = now; }
+            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400).filter((l) => /DG obj[DP] /.test(l)); logCacheAt = now; }
             const n = logCache.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
@@ -431,18 +433,39 @@ mgu.run({
             return present(cv.raw);
         }
 
-        // Live Data: the passenger side (left) and the driver side (right), the object nearest to the car
-        function sidePanel(cv, t, x, label, r) {
-            const w = 732, now = Date.now();
-            cv.roundRect(x, 170, w, 330, 14, t.card);
-            const objs = sideObjects(r && r.value, label), near = nearestObject(objs);
-            const lit = leverSide() === (label === 'Driver' ? 'left' : 'right');
-            cv.text(label, x + 28, 220, 40, lit ? t.accent : t.text, { font: 'bold' });
-            cv.text(near ? 'X: ' + near.x + ', Y: ' + near.y : 'X: --, Y: --', x + 28, 300, 64, near ? t.text : t.dim, { font: 'bold' });
-            cv.text('ObjectID: ' + (near ? near.id : '--'), x + 28, 360, 36, t.text);
-            cv.text('Measurable: ' + (near ? 'Yes' : (r && r.value ? 'No' : '--')), x + 28, 410, 36, t.text);
-            cv.text('Type: ' + (near ? near.type : '--'), x + 28, 455, 30, t.dim);
-            cv.text('Objects ' + objs.length + ' (valid ' + objs.filter((o) => o.ok).length + '), arrivals ' + (r ? r.n : 0) + (r && r.at ? ', last ' + ago(r.at, now) : ''), x + 28, 482, 22, t.dim);
+        // Live Ultrasound: every field of the last signal, one row per object, nearest first; a row is gone when the last signal has no data for it
+        function sideRows(side) {
+            const r = side === 'Driver' ? dg.objD : dg.objP;
+            const v = r && r.value;
+            const list = Array.isArray(v) ? v : (v && typeof v === 'object' ? [v] : []);
+            const get = (o, pre) => { const k = Object.keys(o).find((key) => key.startsWith(pre) && key.endsWith(side)); return k ? o[k] : undefined; };
+            const rows = list.map((o) => ({
+                id: get(o, 'dataUltrasoundSensorObjectID'),
+                x1: get(o, 'dataUltrasoundSensorXPositionCorner1'), y1: get(o, 'dataUltrasoundSensorYPositionCorner1'),
+                x2: get(o, 'dataUltrasoundSensorXPositionCorner2'), y2: get(o, 'dataUltrasoundSensorYPositionCorner2'),
+                avail: get(o, 'dataUltrasoundSensorObjectMeasurementAvailibility'),
+                type: get(o, 'dataUltrasoundSensorObjectType'),
+                ts: get(o, 'dataUltrasoundSensorObjectTimeStamp'),
+            })).filter((o) => typeof o.x1 === 'number' && typeof o.y1 === 'number' && !(o.x1 === SIDE_UNSET_X && o.y1 === SIDE_UNSET_Y));
+            rows.sort((a, b) => Math.hypot(a.x1, a.y1) - Math.hypot(b.x1, b.y1));
+            return { rows: rows, n: list.length };
+        }
+        function sidePanel(cv, t, x, side) {
+            const now = Date.now();
+            const r = side === 'Driver' ? dg.objD : dg.objP;
+            const s = sideRows(side);
+            const lit = leverSide() === (side === 'Driver' ? 'left' : 'right');
+            cv.roundRect(x, 170, 732, 330, 14, t.card);
+            cv.text(side, x + 24, 212, 34, lit ? t.accent : t.text, { font: 'bold' });
+            cv.text(s.rows.length + ' of ' + s.n, x + 708, 212, 22, t.dim, { align: 'right' });
+            let y = 252;
+            s.rows.slice(0, 4).forEach((o) => {
+                cv.text('ID ' + str(o.id) + '   X ' + o.x1 + '   Y ' + o.y1 + '   M ' + (o.avail === 'AVAILABLE' ? 'Yes' : 'No') + '   ' + (r && r.at ? ago(r.at, now) : 'never'), x + 24, y, 24, t.text);
+                cv.text('X2 ' + str(o.x2) + '   Y2 ' + str(o.y2) + '   type ' + str(o.type) + '   ts ' + str(o.ts), x + 24, y + 24, 20, t.dim);
+                y += 56;
+            });
+            if (!s.rows.length) cv.text('no data in the last signal', x + 24, y, 22, t.dim);
+            if (s.rows.length > 4) cv.text('+' + (s.rows.length - 4) + ' more', x + 24, 490, 20, t.dim);
         }
         // ----- Live Lane: the lanes detection and the lane boundaries, decoded; each arrival is also written, at most once a second, to lane_detail.log -----
         const LANE_LOG = path.join(ctx.dataDir, 'lane_detail.log');
@@ -596,9 +619,9 @@ mgu.run({
             return null;
         }
         function drawLive(cv, t) {
-            cv.text('Side ultrasonic sensors, live (nearest object to the car)', 48, 124, 24, t.dim);
-            sidePanel(cv, t, 48, 'Driver', dg.objD);
-            sidePanel(cv, t, 820, 'Passenger', dg.objP);
+            cv.text('Side ultrasonic sensors, live: every field of the last signal, nearest first', 48, 124, 24, t.dim);
+            sidePanel(cv, t, 48, 'Driver');
+            sidePanel(cv, t, 820, 'Passenger');
         }
 
         function resetCounters() {
