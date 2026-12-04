@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.49 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.50 (diagnostic)
  *
+ * 0.1.50: the turn signal lever decides the highlight on the Live Ultrasound page: left (0x04, 0x08) lights the Driver
+ * label, right (0x01, 0x02) lights the Passenger label. The raw lever byte line is gone.
  * 0.1.49: the 'Live Data' page is 'Live Ultrasound'; a new 'Live Lane' page decodes LanesDetection (ego, left, right lane)
  * and LaneBoundaries (front boundary, its properties and recognition). Each arrival is also written, at most once a second,
  * with its full payload to lane_detail.log (its own file, rotated at 4 MB).
@@ -427,7 +429,8 @@ mgu.run({
             const w = 732, now = Date.now();
             cv.roundRect(x, 170, w, 330, 14, t.card);
             const objs = sideObjects(r && r.value, label), near = nearestObject(objs);
-            cv.text(label, x + 28, 220, 40, t.text, { font: 'bold' });
+            const lit = leverSide() === (label === 'Driver' ? 'left' : 'right');
+            cv.text(label, x + 28, 220, 40, lit ? t.accent : t.text, { font: 'bold' });
             cv.text(near ? 'X: ' + near.x + ', Y: ' + near.y : 'X: --, Y: --', x + 28, 300, 64, near ? t.text : t.dim, { font: 'bold' });
             cv.text('ObjectID: ' + (near ? near.id : '--'), x + 28, 360, 36, t.text);
             cv.text('Measurable: ' + (near ? 'Yes' : (r && r.value ? 'No' : '--')), x + 28, 410, 36, t.text);
@@ -493,20 +496,18 @@ mgu.run({
             cv.text('arrivals ' + (dg.bounds ? dg.bounds.n : 0) + (dg.bounds && dg.bounds.at ? ', last ' + ago(dg.bounds.at, now) : ''), 848, 470, 22, t.dim);
         }
 
-        // the turn signal lever byte, shown raw: which bit is left or right is not confirmed yet
-        function leverText() {
+        // the turn signal lever byte: 0x04 and 0x08 are left, 0x01 and 0x02 are right (confirmed on the car)
+        function leverSide() {
             const v = dg.stalk && dg.stalk.value;
             const o = Array.isArray(v) ? v[0] : v;
             const b = o && typeof o.operationColumnStalks === 'number' ? o.operationColumnStalks : null;
-            if (b === null) return 'Turn lever: no value yet';
-            if (b === 255) return 'Turn lever: 0xFF (default, no value)';
-            const bits = [];
-            for (let i = 0; i < 8; i++) if (b & (1 << i)) bits.push(i);
-            return 'Turn lever 0x' + ('0' + b.toString(16).toUpperCase()).slice(-2) + '  ' + ('00000000' + b.toString(2)).slice(-8) + '  bits on: ' + (bits.length ? bits.join(' ') : 'none');
+            if (b === null) return null;
+            if (b & 0x0C) return 'left';
+            if (b & 0x03) return 'right';
+            return null;
         }
         function drawLive(cv, t) {
             cv.text('Side ultrasonic sensors, live (nearest object to the car)', 48, 124, 24, t.dim);
-            cv.text(leverText(), 1552, 124, 24, t.text, { align: 'right' });
             sidePanel(cv, t, 48, 'Driver', dg.objD);
             sidePanel(cv, t, 820, 'Passenger', dg.objP);
         }
