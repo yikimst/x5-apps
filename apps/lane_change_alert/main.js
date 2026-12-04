@@ -1,7 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.45 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.48 (diagnostic)
  *
+ * 0.1.48: the screen is drawn at most every 0.5 s (was 1 s).
+ * 0.1.47: the Live Data page also shows the turn signal lever (de.bmw.body.Light IndicatorSteeringColumn, raw byte).
+ * 0.1.46: a Live Data page: the side ultrasonic object of the passenger (left) and the driver (right) side, with the
+ * object nearest to the car (the first measured point, Corner1). Invalid values (X 4095, Y 2047) are left out.
  * 0.1.45: also subscribes to the LaneBoundaries event (the lane boundaries; before, only LaneChange was subscribed).
  * Its arrivals are logged at the first 5 and then every 50th, so the log file does not fill with them.
  * 0.1.44: the screen is drawn once a second at most (taps, scrolls and tabs still draw at once), as traffic_guidance does.
@@ -50,6 +54,7 @@ const SIG_LANES = 'de.bmw.environmentalmodel.Lanes';
 const SIG_LB = 'de.bmw.environmentalmodel.LaneBoundaries';
 const SIG_DISPLAY = 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated';
 const SIG_FASUS = 'de.bmw.infotainment.fasus.FASuS';
+const SIG_LIGHT = 'de.bmw.body.Light';   // the steering column levers (turn signal lever)
 const SIG_SDAF = 'de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions';
 const INST = '1';
 const LVL_FLASH = 2;                     // mirror warning level 2 = flashing (blind spot and turn signal)
@@ -75,6 +80,23 @@ function isWarningActive(v) {
     if (typeof l !== 'number' && typeof r !== 'number') return null;
     return l === LVL_FLASH || r === LVL_FLASH;
 }
+
+// The side ultrasonic object (dataUltrasoundSensor...Driver / ...Passenger). The struct holds one object; an array is
+// taken as several. Measurable only when the availability is AVAILABLE; X 4095 and Y 2047 are the 'no value' codes seen
+// when nothing is there. Distance = the first measured point (Corner1) from the origin, taken as the car's own origin.
+const SIDE_UNSET_X = 4095, SIDE_UNSET_Y = 2047;
+function sideObjects(v, side) {
+    const list = Array.isArray(v) ? v : (v && typeof v === 'object' ? [v] : []);
+    const pick = (o, pre) => { const k = Object.keys(o).find((key) => key.startsWith(pre) && key.endsWith(side)); return k ? o[k] : undefined; };
+    return list.map((o) => {
+        const x = pick(o, 'dataUltrasoundSensorXPositionCorner1'), y = pick(o, 'dataUltrasoundSensorYPositionCorner1');
+        const id = pick(o, 'dataUltrasoundSensorObjectID'), av = pick(o, 'dataUltrasoundSensorObjectMeasurementAvailibility');
+        const ty = pick(o, 'dataUltrasoundSensorObjectType');
+        const ok = av === 'AVAILABLE' && typeof x === 'number' && typeof y === 'number' && x !== SIDE_UNSET_X && y !== SIDE_UNSET_Y;
+        return { x: x, y: y, id: id, avail: av, type: ty, ok: ok, dist: ok ? Math.hypot(x, y) : Infinity };
+    });
+}
+function nearestObject(objs) { return objs.filter((o) => o.ok).sort((a, b) => a.dist - b.dist)[0] || null; }
 
 // Look of the Drive Recorder app (black, amber accent, underline tabs, rounded cards), as traffic_guidance.
 const DR_STYLE = { bg: '#000000', card: '#16161b', track: '#2b2b33', text: '#ffffff', dim: '#9d9da6', accent: '#ffb000', sel: '#ffb000' };
@@ -118,7 +140,7 @@ mgu.run({
 
         // ----- counters (main screen) -----
         const events = [];
-        const PAGES = ['Status', 'Log'];
+        const PAGES = ['Status', 'Log', 'Live Data'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
         let lastDrawAt = 0;   // when the screen was last drawn
@@ -176,7 +198,7 @@ mgu.run({
             fileLog(s);
         }
 
-        fileLog('app started 0.1.45, log file ' + LOG_FILE);
+        fileLog('app started 0.1.46, log file ' + LOG_FILE);
 
         // ----- the gong: one place sends every request and counts it -----
         let gongP = null;
@@ -217,6 +239,7 @@ mgu.run({
         dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
         dgField('objD', SIG_FASUS, 'objectDataSideDriver');
         dgField('objP', SIG_FASUS, 'objectDataSidePassenger');
+        dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
         dgField('protL', SIG_FASUS, 'statusDistanceSideProtectionLeft');
         dgField('protR', SIG_FASUS, 'statusDistanceSideProtectionRight');
         dgField('sdaf', SIG_SDAF, 'settingSideCollisionWarning');
@@ -270,6 +293,7 @@ mgu.run({
             r.n++;
             r.at = Date.now();
             r.last = trim(JSON.stringify(v), 160);
+            r.value = v;
             if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
             fileLog('DG ' + name + ' #' + r.n + ' ' + trim(JSON.stringify(v), 600));
         }
@@ -355,6 +379,7 @@ mgu.run({
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
             if (page === 1) { drawLog(cv, t); return present(cv.raw); }
+            if (page === 2) { drawLive(cv, t); return present(cv.raw); }
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
             // the last refusal's full text, in two lines of 110 characters
@@ -388,6 +413,36 @@ mgu.run({
             cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
             cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
             return present(cv.raw);
+        }
+
+        // Live Data: the passenger side (left) and the driver side (right), the object nearest to the car
+        function sidePanel(cv, t, x, label, r) {
+            const w = 732, now = Date.now();
+            cv.roundRect(x, 170, w, 330, 14, t.card);
+            const objs = sideObjects(r && r.value, label), near = nearestObject(objs);
+            cv.text(label, x + 28, 220, 40, t.text, { font: 'bold' });
+            cv.text(near ? 'X: ' + near.x + ', Y: ' + near.y : 'X: --, Y: --', x + 28, 300, 64, near ? t.text : t.dim, { font: 'bold' });
+            cv.text('ObjectID: ' + (near ? near.id : '--'), x + 28, 360, 36, t.text);
+            cv.text('Measurable: ' + (near ? 'Yes' : (r && r.value ? 'No' : '--')), x + 28, 410, 36, t.text);
+            cv.text('Type: ' + (near ? near.type : '--'), x + 28, 455, 30, t.dim);
+            cv.text('Objects ' + objs.length + ' (valid ' + objs.filter((o) => o.ok).length + '), arrivals ' + (r ? r.n : 0) + (r && r.at ? ', last ' + ago(r.at, now) : ''), x + 28, 482, 22, t.dim);
+        }
+        // the turn signal lever byte, shown raw: which bit is left or right is not confirmed yet
+        function leverText() {
+            const v = dg.stalk && dg.stalk.value;
+            const o = Array.isArray(v) ? v[0] : v;
+            const b = o && typeof o.operationColumnStalks === 'number' ? o.operationColumnStalks : null;
+            if (b === null) return 'Turn lever: no value yet';
+            if (b === 255) return 'Turn lever: 0xFF (default, no value)';
+            const bits = [];
+            for (let i = 0; i < 8; i++) if (b & (1 << i)) bits.push(i);
+            return 'Turn lever 0x' + ('0' + b.toString(16).toUpperCase()).slice(-2) + '  ' + ('00000000' + b.toString(2)).slice(-8) + '  bits on: ' + (bits.length ? bits.join(' ') : 'none');
+        }
+        function drawLive(cv, t) {
+            cv.text('Side ultrasonic sensors, live (nearest object to the car)', 48, 124, 24, t.dim);
+            cv.text(leverText(), 1552, 124, 24, t.text, { align: 'right' });
+            sidePanel(cv, t, 48, 'Driver', dg.objD);
+            sidePanel(cv, t, 820, 'Passenger', dg.objP);
         }
 
         function resetCounters() {
@@ -428,7 +483,7 @@ mgu.run({
         });
         // 4 ticks a second; the screen is drawn when 1 s has passed since the last draw (taps, scrolls and tabs draw at once)
         ctx.loop('MAIN', 4, async () => {
-            if (Date.now() - lastDrawAt < 1000) return;
+            if (Date.now() - lastDrawAt < 500) return;
             await render();
         });
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
