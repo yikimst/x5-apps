@@ -1,7 +1,10 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.60 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.61 (diagnostic)
  *
+ * 0.1.61: a drive log (drive_log.txt in the app data folder): every arrival of objD, objP, protL and protR is one text line
+ * with the time, the vehicle speed (Vehicle2 statusCarSpeed2, km/h assumed: raw value and km/h) and the payload, for a
+ * drive. Rotated at 10 MB (the old file is kept as drive_log.txt.1).
  * 0.1.60: the Live Flank page (page 2) and the Lane Warning page (page 4) are drawn every 0.1 s (10 fps); the other pages every 0.5 s.
  * 0.1.59: the Live Flank bar assumes 255 = no object and 0 = closest (both assumed, not confirmed).
  * 0.1.58: the Live Flank zones are labelled 1: to 6: under each side.
@@ -75,6 +78,7 @@ const SIG_LB = 'de.bmw.environmentalmodel.LaneBoundaries';
 const SIG_DISPLAY = 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated';
 const SIG_FASUS = 'de.bmw.infotainment.fasus.FASuS';
 const SIG_LIGHT = 'de.bmw.body.Light';   // the steering column levers (turn signal lever)
+const SIG_VEH = 'de.bmw.infotainment.vehicle.Vehicle2';   // the vehicle speed (statusCarSpeed2)
 const SIG_SDAF = 'de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions';
 const INST = '1';
 const LVL_FLASH = 2;                     // mirror warning level 2 = flashing (blind spot and turn signal)
@@ -259,6 +263,29 @@ mgu.run({
         if (dg.bounds) dg.bounds.quiet = true;
         dgField('arrows', SIG_DISPLAY, 'displayArrows');
         dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
+        // ----- drive log: one text line per arrival of the side objects and the flank protection, with the speed -----
+        const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
+        const DRIVE_MAX = 10 * 1024 * 1024;
+        const DRIVE_TAGS = { objD: true, objP: true, protL: true, protR: true };
+        let speedRaw = null, speedKmh = null;
+        function driveLog(tag, v) {
+            try {
+                let size = 0;
+                try { size = fs.statSync(DRIVE_FILE).size; } catch (e) { size = 0; }
+                if (size > DRIVE_MAX) { try { fs.renameSync(DRIVE_FILE, DRIVE_FILE + '.1'); } catch (e) { /* keep going */ } }
+                const kmh = speedKmh === null ? 'na' : speedKmh.toFixed(1);
+                fs.appendFileSync(DRIVE_FILE, new Date().toISOString() + ' ' + tag + ' kmh=' + kmh + ' raw=' + speedRaw + ' ' + showSafe(v, 3000) + '\n');
+            } catch (e) {
+                log.warn('drive log: ' + e);
+            }
+        }
+        driveLog('start', 'lane_change_alert 0.1.61');
+        Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
+            const s = (Array.isArray(v) ? v[0] : v) || {};
+            const c = s.speedVehicleCentreOfGravity;
+            speedRaw = c === undefined ? null : c;
+            speedKmh = typeof c === 'number' && c !== 65535 ? c * 0.015625 : null;
+        } }, log)).then(() => note('speed subscribed'), (e) => note('speed NOT subscribed: ' + errText(e)));
         dgField('objD', SIG_FASUS, 'objectDataSideDriver');
         dgField('objP', SIG_FASUS, 'objectDataSidePassenger');
         dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
@@ -322,6 +349,7 @@ mgu.run({
             r.at = Date.now();
             r.value = v;
             r.last = showSafe(v, 160);
+            if (DRIVE_TAGS[name]) driveLog(name, v);
             if (name === 'lanesDet' || name === 'bounds') laneDetail(name, v);
             if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
             fileLog('DG ' + name + ' #' + r.n + ' ' + showSafe(v, 600));
