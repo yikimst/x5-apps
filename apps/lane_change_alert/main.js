@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.55 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.56 (diagnostic)
  *
+ * 0.1.56: a signal's value is stored before its log text is made, and the text never throws; the status shows the handler
+ * errors of the side objects (errs), so a value that stops can be traced.
  * 0.1.55: the Log tab shows only the DG objD / DG objP lines. Live Ultrasound lists every field of the last signal, one row
  * per object, nearest first; a row is gone when the last signal has no data for it.
  * 0.1.54: the Lane Warning page draws a road in perspective (lane lines, tinted target lane, chevron, our car from behind).
@@ -303,15 +305,21 @@ mgu.run({
 
         // ----- diagnostics: the blind-spot field and the other lane-change signals; each arrival is counted and logged -----
         function dgInit(name) { dg[name] = { ok: null, err: '', n: 0, last: '', at: 0 }; }
+        // the value is stored first, and the text for the log never throws (a BigInt or a cycle would stop the value otherwise)
+        function showSafe(x, n) {
+            try { return trim(JSON.stringify(x, (k, val) => (typeof val === 'bigint' ? val.toString() : val)), n); } catch (e) { return '<unprintable: ' + e + '>'; }
+        }
+        // handler errors of a signal, as the signal layer counts them (the value is then not updated)
+        function errsOf(field) { const a = ctx.signals.arrivals[SIG_FASUS + '.' + field]; return a ? a.errs : 0; }
         function dgHit(name, v) {
             const r = dg[name];
             r.n++;
             r.at = Date.now();
-            r.last = trim(JSON.stringify(v), 160);
             r.value = v;
+            r.last = showSafe(v, 160);
             if (name === 'lanesDet' || name === 'bounds') laneDetail(name, v);
             if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
-            fileLog('DG ' + name + ' #' + r.n + ' ' + trim(JSON.stringify(v), 600));
+            fileLog('DG ' + name + ' #' + r.n + ' ' + showSafe(v, 600));
         }
         function dgDone(name, ok, e) {
             dg[name].ok = ok;
@@ -414,7 +422,7 @@ mgu.run({
                 ['Lane boundaries', 'arrived ' + dgCount('bounds') + (dg.bounds && dg.bounds.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
-                ['FASuS side', 'obj drv ' + dgCount('objD') + ', obj pas ' + dgCount('objP') + ', prot L ' + dgCount('protL') + ', prot R ' + dgCount('protR')],
+                ['FASuS side', 'obj drv ' + dgCount('objD') + ' (errs ' + errsOf('objectDataSideDriver') + '), obj pas ' + dgCount('objP') + ' (errs ' + errsOf('objectDataSidePassenger') + '), prot L ' + dgCount('protL') + ', prot R ' + dgCount('protR')],
                 ['Side setting', (dg.sdaf && dg.sdaf.ok === false ? 'NOT subscribed; ' : '') + 'changes ' + dgCount('sdaf') + ', last ' + (dg.sdaf && dg.sdaf.last ? dg.sdaf.last : '-')],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -485,7 +493,7 @@ mgu.run({
             const now = Date.now();
             if (laneLogAt[name] && now - laneLogAt[name] < 1000) return;
             laneLogAt[name] = now;
-            laneFileLog(name + ' #' + dg[name].n + ' ' + trim(JSON.stringify(v), 6000));
+            laneFileLog(name + ' #' + dg[name].n + ' ' + showSafe(v, 6000));
         }
         // a field of a decoded struct, by its catalog name (exact, else the key that ends with it)
         const pk = (o, name) => {
