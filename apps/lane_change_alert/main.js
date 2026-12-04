@@ -1,7 +1,10 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.48 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.49 (diagnostic)
  *
+ * 0.1.49: the 'Live Data' page is 'Live Ultrasound'; a new 'Live Lane' page decodes LanesDetection (ego, left, right lane)
+ * and LaneBoundaries (front boundary, its properties and recognition). Each arrival is also written, at most once a second,
+ * with its full payload to lane_detail.log (its own file, rotated at 4 MB).
  * 0.1.48: the screen is drawn at most every 0.5 s (was 1 s).
  * 0.1.47: the Live Data page also shows the turn signal lever (de.bmw.body.Light IndicatorSteeringColumn, raw byte).
  * 0.1.46: a Live Data page: the side ultrasonic object of the passenger (left) and the driver (right) side, with the
@@ -140,7 +143,7 @@ mgu.run({
 
         // ----- counters (main screen) -----
         const events = [];
-        const PAGES = ['Status', 'Log', 'Live Data'];
+        const PAGES = ['Status', 'Log', 'Live Ultrasound', 'Live Lane'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
         let lastDrawAt = 0;   // when the screen was last drawn
@@ -234,6 +237,8 @@ mgu.run({
         dgEvent('lanes', SIG_LANES, 'LaneChange');
         dgEvent('bound', SIG_LB, 'LaneChange');
         dgEvent('bounds', SIG_LB, 'LaneBoundaries');
+        dgEvent('lanesDet', SIG_LANES, 'LanesDetection');
+        dg.lanesDet.quiet = true;
         if (dg.bounds) dg.bounds.quiet = true;
         dgField('arrows', SIG_DISPLAY, 'displayArrows');
         dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
@@ -294,6 +299,7 @@ mgu.run({
             r.at = Date.now();
             r.last = trim(JSON.stringify(v), 160);
             r.value = v;
+            if (name === 'lanesDet' || name === 'bounds') laneDetail(name, v);
             if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
             fileLog('DG ' + name + ' #' + r.n + ' ' + trim(JSON.stringify(v), 600));
         }
@@ -380,6 +386,7 @@ mgu.run({
             tabs(cv, t);
             if (page === 1) { drawLog(cv, t); return present(cv.raw); }
             if (page === 2) { drawLive(cv, t); return present(cv.raw); }
+            if (page === 3) { drawLane(cv, t); return present(cv.raw); }
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
             // the last refusal's full text, in two lines of 110 characters
@@ -427,6 +434,65 @@ mgu.run({
             cv.text('Type: ' + (near ? near.type : '--'), x + 28, 455, 30, t.dim);
             cv.text('Objects ' + objs.length + ' (valid ' + objs.filter((o) => o.ok).length + '), arrivals ' + (r ? r.n : 0) + (r && r.at ? ', last ' + ago(r.at, now) : ''), x + 28, 482, 22, t.dim);
         }
+        // ----- Live Lane: the lanes detection and the lane boundaries, decoded; each arrival is also written, at most once a second, to lane_detail.log -----
+        const LANE_LOG = path.join(ctx.dataDir, 'lane_detail.log');
+        const LANE_LOG_MAX = 4 * 1024 * 1024;
+        const laneLogAt = {};
+        function laneFileLog(line) {
+            try {
+                let size = 0;
+                try { size = fs.statSync(LANE_LOG).size; } catch (e) { size = 0; }
+                if (size > LANE_LOG_MAX) { try { fs.renameSync(LANE_LOG, LANE_LOG + '.1'); } catch (e) { /* keep going */ } }
+                fs.appendFileSync(LANE_LOG, new Date().toISOString() + ' ' + line + '\n');
+            } catch (e) {
+                log.warn('lane log: ' + e);
+            }
+        }
+        function laneDetail(name, v) {
+            const now = Date.now();
+            if (laneLogAt[name] && now - laneLogAt[name] < 1000) return;
+            laneLogAt[name] = now;
+            laneFileLog(name + ' #' + dg[name].n + ' ' + trim(JSON.stringify(v), 6000));
+        }
+        // a field of a decoded struct, by its catalog name (exact, else the key that ends with it)
+        const pk = (o, name) => {
+            if (!o || typeof o !== 'object') return undefined;
+            if (name in o) return o[name];
+            const k = Object.keys(o).find((key) => key.endsWith(name));
+            return k ? o[k] : undefined;
+        };
+        const one = (v) => (Array.isArray(v) ? v[0] : v) || null;
+        const num = (x, d) => (typeof x === 'number' ? x.toFixed(d) : '--');
+        const str = (x) => (x === undefined || x === null ? '--' : String(x));
+        function laneLine(label, l) {
+            if (!l || typeof l !== 'object') return label + ': --';
+            return label + ': type ' + str(pk(l, 'laneType')) + ', p ' + num(pk(l, 'lane_existence_probability'), 2) + ', type p ' + num(pk(l, 'lane_type_existence_probability'), 2);
+        }
+        function drawLane(cv, t) {
+            const now = Date.now();
+            const ld = one(dg.lanesDet && dg.lanesDet.value);
+            const bd = one(dg.bounds && dg.bounds.value);
+            const bf = one(pk(bd, 'laneBoundaryFront'));
+            const rec = one(pk(bd, 'laneRecognitionFront'));
+            const prop = one(pk(bd, 'laneBoundaryPropertiesFront'));
+            const pt = one(pk(bf, 'pointSegment1')), base = one(pk(bf, 'baseSegment1')), par1 = one(pk(bf, 'parametersSegment1'));
+            cv.text('Live lane: lanes detection and the front lane boundary (decoded)', 48, 124, 24, t.dim);
+            cv.roundRect(48, 170, 732, 330, 14, t.card);
+            cv.roundRect(820, 170, 732, 330, 14, t.card);
+            cv.text('Lanes (LanesDetection)', 76, 220, 36, t.text, { font: 'bold' });
+            cv.text(laneLine('Ego', pk(ld, 'laneEgo')), 76, 280, 28, t.text);
+            cv.text(laneLine('Left', pk(ld, 'laneLeft')), 76, 325, 28, t.text);
+            cv.text(laneLine('Right', pk(ld, 'laneRight')), 76, 370, 28, t.text);
+            cv.text('Ego lane width ' + num(pk(rec, 'widthEgoLane'), 2), 76, 415, 28, t.text);
+            cv.text('arrivals ' + (dg.lanesDet ? dg.lanesDet.n : 0) + (dg.lanesDet && dg.lanesDet.at ? ', last ' + ago(dg.lanesDet.at, now) : ''), 76, 470, 22, t.dim);
+            cv.text('Lane boundary (LaneBoundaries)', 848, 220, 36, t.text, { font: 'bold' });
+            cv.text('id ' + str(pk(bf, 'id')) + ', model ' + str(pk(bf, 'modelQualifier')) + ', p ' + num(pk(bf, 'existenceProbability'), 2), 848, 280, 28, t.text);
+            cv.text('point x ' + num(pk(pt, 'x'), 2) + ', y ' + num(pk(pt, 'y'), 2), 848, 325, 28, t.text);
+            cv.text('angle ' + num(pk(base, 'angle'), 3) + ', curvature ' + num(pk(base, 'curvature'), 4), 848, 370, 28, t.text);
+            cv.text('curv change ' + num(pk(par1, 'curvatureChange'), 5) + ', length ' + num(pk(par1, 'validLength'), 1) + ', width ' + num(pk(prop, 'width'), 2), 848, 415, 28, t.text);
+            cv.text('arrivals ' + (dg.bounds ? dg.bounds.n : 0) + (dg.bounds && dg.bounds.at ? ', last ' + ago(dg.bounds.at, now) : ''), 848, 470, 22, t.dim);
+        }
+
         // the turn signal lever byte, shown raw: which bit is left or right is not confirmed yet
         function leverText() {
             const v = dg.stalk && dg.stalk.value;
