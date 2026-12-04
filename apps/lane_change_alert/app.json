@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.61",
+  "version": "0.1.63",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -15,14 +15,6 @@
     "mgu-inputgate": "1.1.0"
   },
   "signals": {
-    "de.bmw.infotainment.fasus.FASuS": {
-      "_optional": "diagnostic: the flank side-object and side-protection fields of the front assistant (FASuS); not in the OAP allow-list as far as known",
-      "_instances": "1",
-      "objectDataSideDriver": "s",
-      "objectDataSidePassenger": "s",
-      "statusDistanceSideProtectionLeft": "s",
-      "statusDistanceSideProtectionRight": "s"
-    },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "the vehicle speed, written with each drive log line (drive_log.txt)",
       "_instances": "1",
@@ -77,12 +69,6 @@
         "keepDistanceObjects2"
       ]
     },
-    "de.bmw.sensors.objects.ParkingObjects": {
-      "_optional": "diagnostic only: side objects of the parking assistant",
-      "_instances": "1",
-      "objectDataSideDriver": "rs",
-      "objectDataSidePassenger": "rs"
-    },
     "de.bmw.environmentalmodel.LaneChangeInformation": {
       "_optional": "diagnostic: the lane-change information event",
       "_instances": "1",
@@ -118,6 +104,20 @@
       "_instances": "1",
       "displayArrows": "s",
       "displayLaneMarkings": "s"
+    },
+    "de.bmw.environmentalmodel.FusedSensorDetectionData": {
+      "_optional": "diagnostic: the fused sensor object list (event objects), counted and written to drive_log.txt",
+      "_instances": "1",
+      "_broadcasts": [
+        "objects"
+      ]
+    },
+    "de.bmw.environmentalmodel.DAADataServer": {
+      "_optional": "diagnostic: the merged object list (event ObjectListMerged), counted and written to drive_log.txt",
+      "_instances": "1",
+      "_broadcasts": [
+        "ObjectListMerged"
+      ]
     }
   },
   "screens": [

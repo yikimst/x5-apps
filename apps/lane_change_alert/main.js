@@ -1,6 +1,15 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.61 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.63 (diagnostic)
+ *
+ * 0.1.63: a Live Data page (page 2): the fused object list and the merged object list, every field of the latest arrival,
+ * one row per object. The Log page shows only the signals that are subscribed now. The lanes detection and the lane
+ * boundaries are no longer written to the app log or to lane_detail.log (they still feed the Live Lane page).
+ *
+ * 0.1.62: the side objects (FASuS objectDataSide, ParkingObjects) and the side protection (FASuS statusDistanceSide,
+ * the Live Flank page) are removed: they are parking-assistant data, too sparse and too low-speed for a lane change
+ * warning. Added: the fused object list (FusedSensorDetectionData, event objects) and the merged object list
+ * (DAADataServer, event ObjectListMerged); both are counted on the Status page and written to drive_log.txt with the speed.
  *
  * 0.1.61: a drive log (drive_log.txt in the app data folder): every arrival of objD, objP, protL and protR is one text line
  * with the time, the vehicle speed (Vehicle2 statusCarSpeed2, km/h assumed: raw value and km/h) and the payload, for a
@@ -76,7 +85,10 @@ const EV_FUSED = 'LaneChangeFused';
 const SIG_LANES = 'de.bmw.environmentalmodel.Lanes';
 const SIG_LB = 'de.bmw.environmentalmodel.LaneBoundaries';
 const SIG_DISPLAY = 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated';
-const SIG_FASUS = 'de.bmw.infotainment.fasus.FASuS';
+const SIG_FUSED = 'de.bmw.environmentalmodel.FusedSensorDetectionData';   // the fused sensor object list (event objects)
+const EV_OBJECTS = 'objects';
+const SIG_DAA = 'de.bmw.environmentalmodel.DAADataServer';   // the merged object list (event ObjectListMerged)
+const EV_MERGED = 'ObjectListMerged';
 const SIG_LIGHT = 'de.bmw.body.Light';   // the steering column levers (turn signal lever)
 const SIG_VEH = 'de.bmw.infotainment.vehicle.Vehicle2';   // the vehicle speed (statusCarSpeed2)
 const SIG_SDAF = 'de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions';
@@ -104,23 +116,6 @@ function isWarningActive(v) {
     if (typeof l !== 'number' && typeof r !== 'number') return null;
     return l === LVL_FLASH || r === LVL_FLASH;
 }
-
-// The side ultrasonic object (dataUltrasoundSensor...Driver / ...Passenger). The struct holds one object; an array is
-// taken as several. Measurable only when the availability is AVAILABLE; X 4095 and Y 2047 are the 'no value' codes seen
-// when nothing is there. Distance = the first measured point (Corner1) from the origin, taken as the car's own origin.
-const SIDE_UNSET_X = 4095, SIDE_UNSET_Y = 2047;
-function sideObjects(v, side) {
-    const list = Array.isArray(v) ? v : (v && typeof v === 'object' ? [v] : []);
-    const pick = (o, pre) => { const k = Object.keys(o).find((key) => key.startsWith(pre) && key.endsWith(side)); return k ? o[k] : undefined; };
-    return list.map((o) => {
-        const x = pick(o, 'dataUltrasoundSensorXPositionCorner1'), y = pick(o, 'dataUltrasoundSensorYPositionCorner1');
-        const id = pick(o, 'dataUltrasoundSensorObjectID'), av = pick(o, 'dataUltrasoundSensorObjectMeasurementAvailibility');
-        const ty = pick(o, 'dataUltrasoundSensorObjectType');
-        const ok = av === 'AVAILABLE' && typeof x === 'number' && typeof y === 'number' && x !== SIDE_UNSET_X && y !== SIDE_UNSET_Y;
-        return { x: x, y: y, id: id, avail: av, type: ty, ok: ok, dist: ok ? Math.hypot(x, y) : Infinity };
-    });
-}
-function nearestObject(objs) { return objs.filter((o) => o.ok).sort((a, b) => a.dist - b.dist)[0] || null; }
 
 // Look of the Drive Recorder app (black, amber accent, underline tabs, rounded cards), as traffic_guidance.
 const DR_STYLE = { bg: '#000000', card: '#16161b', track: '#2b2b33', text: '#ffffff', dim: '#9d9da6', accent: '#ffb000', sel: '#ffb000' };
@@ -164,7 +159,7 @@ mgu.run({
 
         // ----- counters (main screen) -----
         const events = [];
-        const PAGES = ['Status', 'Log', 'Live Flank', 'Live Lane', 'Lane Warning'];
+        const PAGES = ['Status', 'Log', 'Live Data', 'Live Lane', 'Lane Warning'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
         let lastDrawAt = 0;   // when the screen was last drawn
@@ -191,10 +186,15 @@ mgu.run({
             G.frame(cv.raw || cv, t, PAGES, page, []);
         }
 
+        // the Log page: only the DG lines of the signals that are subscribed now (NO_LOG signals are never written)
+        function loggedLine(l) {
+            const tags = Object.keys(dg).filter((k) => dg[k].ok === true && !NO_LOG[k]);
+            return tags.length > 0 && new RegExp('DG (' + tags.join('|') + ') ').test(l);
+        }
         // the Log page: the app log's last lines, re-read at most every 2 s
         function drawLog(cv, t) {
             const now = Date.now();
-            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400).filter((l) => /DG obj[DP] /.test(l)); logCacheAt = now; }
+            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400).filter(loggedLine); logCacheAt = now; }
             const n = logCache.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
@@ -213,6 +213,8 @@ mgu.run({
         };
         // the diagnostic signals: name -> { ok, err, n, last, at }
         const dg = {};
+        // signals that are subscribed but not written to the app log (too many arrivals; the Live pages still show them)
+        const NO_LOG = { lanesDet: true, bounds: true };
         let warnOn = false;
 
         function note(s) {
@@ -263,10 +265,10 @@ mgu.run({
         if (dg.bounds) dg.bounds.quiet = true;
         dgField('arrows', SIG_DISPLAY, 'displayArrows');
         dgField('marks', SIG_DISPLAY, 'displayLaneMarkings');
-        // ----- drive log: one text line per arrival of the side objects and the flank protection, with the speed -----
+        // ----- drive log: one text line per arrival of the fused and merged object lists, with the speed -----
         const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
         const DRIVE_MAX = 10 * 1024 * 1024;
-        const DRIVE_TAGS = { objD: true, objP: true, protL: true, protR: true };
+        const DRIVE_TAGS = { fusedObj: true, merged: true };
         let speedRaw = null, speedKmh = null;
         function driveLog(tag, v) {
             try {
@@ -279,18 +281,18 @@ mgu.run({
                 log.warn('drive log: ' + e);
             }
         }
-        driveLog('start', 'lane_change_alert 0.1.61');
+        driveLog('start', 'lane_change_alert 0.1.62');
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
             speedRaw = c === undefined ? null : c;
             speedKmh = typeof c === 'number' && c !== 65535 ? c * 0.015625 : null;
         } }, log)).then(() => note('speed subscribed'), (e) => note('speed NOT subscribed: ' + errText(e)));
-        dgField('objD', SIG_FASUS, 'objectDataSideDriver');
-        dgField('objP', SIG_FASUS, 'objectDataSidePassenger');
         dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
-        dgField('protL', SIG_FASUS, 'statusDistanceSideProtectionLeft');
-        dgField('protR', SIG_FASUS, 'statusDistanceSideProtectionRight');
+        dgEvent('fusedObj', SIG_FUSED, EV_OBJECTS);
+        dgEvent('merged', SIG_DAA, EV_MERGED);
+        dg.fusedObj.quiet = true;
+        dg.merged.quiet = true;
         dgField('sdaf', SIG_SDAF, 'settingSideCollisionWarning');
 
         // ----- the blind-spot warning event -----
@@ -341,8 +343,6 @@ mgu.run({
         function showSafe(x, n) {
             try { return trim(JSON.stringify(x, (k, val) => (typeof val === 'bigint' ? val.toString() : val)), n); } catch (e) { return '<unprintable: ' + e + '>'; }
         }
-        // handler errors of a signal, as the signal layer counts them (the value is then not updated)
-        function errsOf(field) { const a = ctx.signals.arrivals[SIG_FASUS + '.' + field]; return a ? a.errs : 0; }
         function dgHit(name, v) {
             const r = dg[name];
             r.n++;
@@ -350,7 +350,7 @@ mgu.run({
             r.value = v;
             r.last = showSafe(v, 160);
             if (DRIVE_TAGS[name]) driveLog(name, v);
-            if (name === 'lanesDet' || name === 'bounds') laneDetail(name, v);
+            if (NO_LOG[name]) return;
             if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
             fileLog('DG ' + name + ' #' + r.n + ' ' + showSafe(v, 600));
         }
@@ -436,7 +436,7 @@ mgu.run({
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
             if (page === 1) { drawLog(cv, t); return present(cv.raw); }
-            if (page === 2) { drawLive(cv, t); return present(cv.raw); }
+            if (page === 2) { drawData(cv, t); return present(cv.raw); }
             if (page === 3) { drawLane(cv, t); return present(cv.raw); }
             if (page === 4) { drawWarn(cv, t); return present(cv.raw); }
             cv.fillRect(48, 98, 1504, 2, t.track);
@@ -455,7 +455,7 @@ mgu.run({
                 ['Lane boundaries', 'arrived ' + dgCount('bounds') + (dg.bounds && dg.bounds.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
-                ['FASuS side', 'obj drv ' + dgCount('objD') + ' (errs ' + errsOf('objectDataSideDriver') + '), obj pas ' + dgCount('objP') + ' (errs ' + errsOf('objectDataSidePassenger') + '), prot L ' + dgCount('protL') + ', prot R ' + dgCount('protR')],
+                ['Object lists', 'fused ' + dgCount('fusedObj') + (dg.fusedObj && dg.fusedObj.ok === false ? ' (NOT subscribed)' : '') + ', merged ' + dgCount('merged') + (dg.merged && dg.merged.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.fusedObj && dg.fusedObj.at ? ago(dg.fusedObj.at, now) : 'never')],
                 ['Side setting', (dg.sdaf && dg.sdaf.ok === false ? 'NOT subscribed; ' : '') + 'changes ' + dgCount('sdaf') + ', last ' + (dg.sdaf && dg.sdaf.last ? dg.sdaf.last : '-')],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -474,60 +474,6 @@ mgu.run({
             return present(cv.raw);
         }
 
-        // Live Flank: the six flank protection zones per side (statusDistanceSideProtection); lower value = closer (assumed, not confirmed)
-        function flankZones(r) {
-            const v = r && r.value;
-            const o = Array.isArray(v) ? v[0] : v;
-            const side = r === dg.protL ? 'Left' : 'Right';
-            const out = [];
-            for (let i = 1; i <= 6; i++) {
-                const k = o && typeof o === 'object' ? Object.keys(o).find((key) => key.startsWith('flankProtection') && key.endsWith(side + 'Hand' + i)) : undefined;
-                out.push(k !== undefined && typeof o[k] === 'number' ? o[k] : null);
-            }
-            return out;
-        }
-        function flankPanel(cv, t, x, side, r) {
-            const now = Date.now();
-            const lit = leverSide() === (side === 'Driver' ? 'left' : 'right');
-            const z = flankZones(r);
-            const known = z.filter((q) => q !== null);
-            const min = known.length ? Math.min.apply(null, known) : null;
-            cv.roundRect(x, 170, 732, 330, 14, t.card);
-            cv.text(side, x + 24, 212, 34, lit ? t.accent : t.text, { font: 'bold' });
-            cv.text('min ' + str(min) + ' at zone ' + (min === null ? '--' : z.indexOf(min) + 1), x + 708, 212, 22, t.dim, { align: 'right' });
-            const barX = x + 150, barW = 540;
-            z.forEach((q, i) => {
-                const y = 246 + i * 40;
-                cv.text((i + 1) + ':', x + 24, y + 22, 22, t.dim);
-                cv.fillRect(barX, y + 4, barW, 18, t.track);
-                if (q !== null) {
-                    const f = Math.max(0, Math.min(1, (255 - q) / 255));   // assumed: 255 = no object, 0 = closest
-                    cv.fillRect(barX, y + 4, Math.round(barW * f), 18, f > 0.2 ? t.accent : t.dim);
-                }
-                cv.text(q === null ? '--' : String(q), barX + barW + 16, y + 22, 22, t.text);
-            });
-            cv.text(r && r.at ? 'arrivals ' + r.n + ', last ' + ago(r.at, now) : 'arrivals 0', x + 24, 488, 20, t.dim);
-        }
-        // ----- Live Lane: the lanes detection and the lane boundaries, decoded; each arrival is also written, at most once a second, to lane_detail.log -----
-        const LANE_LOG = path.join(ctx.dataDir, 'lane_detail.log');
-        const LANE_LOG_MAX = 4 * 1024 * 1024;
-        const laneLogAt = {};
-        function laneFileLog(line) {
-            try {
-                let size = 0;
-                try { size = fs.statSync(LANE_LOG).size; } catch (e) { size = 0; }
-                if (size > LANE_LOG_MAX) { try { fs.renameSync(LANE_LOG, LANE_LOG + '.1'); } catch (e) { /* keep going */ } }
-                fs.appendFileSync(LANE_LOG, new Date().toISOString() + ' ' + line + '\n');
-            } catch (e) {
-                log.warn('lane log: ' + e);
-            }
-        }
-        function laneDetail(name, v) {
-            const now = Date.now();
-            if (laneLogAt[name] && now - laneLogAt[name] < 1000) return;
-            laneLogAt[name] = now;
-            laneFileLog(name + ' #' + dg[name].n + ' ' + showSafe(v, 6000));
-        }
         // a field of a decoded struct, by its catalog name (exact, else the key that ends with it)
         const pk = (o, name) => {
             if (!o || typeof o !== 'object') return undefined;
@@ -542,6 +488,52 @@ mgu.run({
             if (!l || typeof l !== 'object') return label + ': --';
             return label + ': type ' + str(pk(l, 'laneType')) + ', p ' + num(pk(l, 'lane_existence_probability'), 2) + ', type p ' + num(pk(l, 'lane_type_existence_probability'), 2);
         }
+        // ----- Live Data: the object lists of the subscribed sensors, every field of the latest arrival, one row per object -----
+        function leafPairs(o, path, out) {
+            if (o === null || o === undefined || typeof o === 'function') return;
+            if (typeof o === 'object') { Object.keys(o).forEach((k) => leafPairs(o[k], path.concat([k]), out)); return; }
+            out.push(path.slice(-2).join('.') + '=' + String(o));
+        }
+        // the first array of objects in a payload (the object list), searched a few levels down
+        function firstObjectArray(o, depth) {
+            if (Array.isArray(o)) return o.length && typeof o[0] === 'object' ? o : null;
+            if (!o || typeof o !== 'object' || depth > 3) return null;
+            const ks = Object.keys(o);
+            for (let i = 0; i < ks.length; i++) { const a = firstObjectArray(o[ks[i]], depth + 1); if (a) return a; }
+            return null;
+        }
+        function objectRows(v) {
+            const top = Array.isArray(v) ? v[0] : v;
+            if (!top || typeof top !== 'object') return [];
+            const items = firstObjectArray(top, 0) || [top];
+            return items.map((el) => { const out = []; leafPairs(el, [], out); return out.join('  '); });
+        }
+        // the rows are made once per arrival, not at every draw
+        const rowCache = {};
+        function rowsOf(name, r) {
+            if (!r || !r.value) return [];
+            const c = rowCache[name];
+            if (c && c.at === r.at) return c.rows;
+            const rows = objectRows(r.value);
+            rowCache[name] = { at: r.at, rows: rows };
+            return rows;
+        }
+        function dataPanel(cv, t, x, title, name, r) {
+            const now = Date.now();
+            const rows = rowsOf(name, r);
+            cv.roundRect(x, 170, 732, 330, 14, t.card);
+            cv.text(title, x + 24, 212, 30, t.text, { font: 'bold' });
+            const head = r && r.ok === false ? 'NOT subscribed: ' + r.err
+                : 'arrivals ' + (r ? r.n : 0) + ', last ' + (r && r.at ? ago(r.at, now) : 'never') + ', objects ' + rows.length + (rows.length > 7 ? ' (7 shown)' : '');
+            cv.text(head, x + 24, 250, 20, t.dim);
+            rows.slice(0, 7).forEach((line, i) => cv.text(trim(line, 80), x + 24, 290 + i * 30, 18, t.text));
+        }
+        function drawData(cv, t) {
+            cv.text('Live data: the object lists of the sensors as they arrive (every field of the latest arrival, one row per object)', 48, 124, 24, t.dim);
+            dataPanel(cv, t, 48, 'Fused objects (FusedSensorDetectionData)', 'fusedObj', dg.fusedObj);
+            dataPanel(cv, t, 820, 'Merged objects (DAADataServer)', 'merged', dg.merged);
+        }
+
         function drawLane(cv, t) {
             const now = Date.now();
             const ld = one(dg.lanesDet && dg.lanesDet.value);
@@ -590,7 +582,7 @@ mgu.run({
         }
         function paintWarn(cv, t, inp) {
             const lever = inp.lever, near = inp.near;
-            const state = !lever ? 'idle' : (near ? 'warn' : 'clear');
+            const state = !lever ? 'idle' : (!inp.objectsKnown ? 'nodata' : (near ? 'warn' : 'clear'));
             const hot = state === 'warn' ? (inp.flashOn ? WARN_RED : WARN_DIM) : (state === 'clear' ? WARN_GREEN : t.text);
             const tint = state === 'warn' ? (inp.flashOn ? '#3a1412' : '#18181e') : (state === 'clear' ? '#0f2619' : null);
             const tgt = lever === 'left' ? [-520, -190] : (lever === 'right' ? [190, 520] : null);
@@ -619,20 +611,16 @@ mgu.run({
             cv.roundRect(836, 404, 40, 14, 6, '#ff3b30');
             // the text
             const head = state === 'warn' ? 'WARNING: vehicle on the ' + lever.toUpperCase() + ' side'
-                : state === 'clear' ? 'Clear to change ' + lever : 'No turn signal: lane change not requested';
+                : state === 'clear' ? 'Clear to change ' + lever
+                : state === 'nodata' ? 'Turn signal on: no side object data in this build'
+                : 'No turn signal: lane change not requested';
             cv.text(head, 48, 124, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text), { font: 'bold' });
-            const f = (o) => (o ? 'X ' + o.x + ', Y ' + o.y : '--');
-            cv.text('Left (Driver) object: ' + f(inp.nearL), 48, 470, 22, t.dim);
-            cv.text('Right (Passenger) object: ' + f(inp.nearR), 1552, 470, 22, t.dim, { align: 'right' });
+            cv.text('Side objects: no input since 0.1.62 (the parking side objects were removed; see Status, Object lists)', 48, 470, 22, t.dim);
             const n2 = (x) => (typeof x === 'number' ? x.toFixed(2) : '--');
             cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 48, 500, 22, t.dim);
             return state;
         }
 
-        function sideNearest(label) {
-            const r = label === 'Driver' ? dg.objD : dg.objP;
-            return nearestObject(sideObjects(r && r.value, label));
-        }
         function laneProb(name) {
             const ld = one(dg.lanesDet && dg.lanesDet.value);
             const l = one(pk(ld, name));
@@ -640,9 +628,8 @@ mgu.run({
         }
         function drawWarn(cv, t) {
             const lever = leverSide();
-            const nearL = sideNearest('Driver'), nearR = sideNearest('Passenger');
-            const near = lever === 'left' ? nearL : (lever === 'right' ? nearR : null);
-            const state = paintWarn(cv, t, { lever: lever, near: near, nearL: nearL, nearR: nearR, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), flashOn: (Date.now() % 1000) < 500 });
+            const near = null;   // no side object input since 0.1.62
+            const state = paintWarn(cv, t, { lever: lever, near: near, objectsKnown: false, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), flashOn: (Date.now() % 1000) < 500 });
             if (state !== warnState) {
                 warnState = state;
                 fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' near ' + (near ? 'X ' + near.x + ' Y ' + near.y : '-'));
@@ -659,12 +646,6 @@ mgu.run({
             if (b & 0x03) return 'right';
             return null;
         }
-        function drawLive(cv, t) {
-            cv.text('Side flank protection: six zones per side, bar = closeness (lower value = closer, assumed)', 48, 124, 24, t.dim);
-            flankPanel(cv, t, 48, 'Driver', dg.protL);
-            flankPanel(cv, t, 820, 'Passenger', dg.protR);
-        }
-
         function resetCounters() {
             stats.lcaEvents = 0; stats.lastLcaAt = 0; stats.lastPayload = '';
             stats.blinks = 0; stats.lastBlinkAt = 0;
@@ -702,7 +683,7 @@ mgu.run({
             return true;
         });
         // 4 ticks a second; the screen is drawn when 1 s has passed since the last draw (taps, scrolls and tabs draw at once)
-        // the loop is paced by the renderer (up to 60 fps); Live Flank and Lane Warning draw every 0.1 s (10 fps), the other pages every 0.5 s
+        // the loop is paced by the renderer (up to 60 fps); Live Data and Lane Warning draw every 0.1 s (10 fps), the other pages every 0.5 s
         ctx.loop('MAIN', 10, async () => {
             if (Date.now() - lastDrawAt < (page === 2 || page === 4 ? 100 : 500)) return;
             await render();

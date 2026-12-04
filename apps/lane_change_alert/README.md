@@ -2,6 +2,16 @@
 
 Separate from `traffic_guidance` on purpose: a fault in this app must never stop the navigation or the traffic route.
 
+## 0.1.62 changes
+* Removed: the side objects `objectDataSideDriver` / `objectDataSidePassenger` and the side protection `statusDistanceSideProtectionLeft` / `Right` (FASuS), and the `ParkingObjects` subscription. These are parking-assistant data (the side parking sensors), not lane-change data. They arrive sparsely while driving (about 5 to 16 per minute), with no ID that follows one car, and the protection values only move below about 16 km/h. The Live Flank page is removed.
+* Added: `FusedSensorDetectionData` event `objects` (fused object list, `predicted_objects`) and `DAADataServer` event `ObjectListMerged` (merged object list). Both are counted on the Status page (Object lists) and written to `drive_log.txt` with the speed. Not yet checked on the car: whether they carry side objects, and how often they arrive at speed.
+* The Lane Warning page has no object input now: with the turn signal on, it shows that no side object data is available instead of clear or warning.
+
+## 0.1.63 changes
+* Live Data page (tab 3): the fused and the merged object lists, every field of the latest arrival, one row per object.
+* The Log page shows only the signals subscribed now.
+* The lanes detection and the lane boundaries are no longer written to `lane_change_alert.log` or `lane_detail.log`; they still feed the Live Lane page.
+
 ## What it does now
 * Subscribes to `LateralCollisionAvoidance` event `requestWarningSteeringWheelExteriorMirror` (the blind-spot warning that lights the exterior mirror) and logs every payload (first 5 in full, then every 20th).
 * Sound: off. The setting "Warning sound" (off / CWA gong / WA gong) only takes effect once the payload is decoded: `isWarningActive()` returns `null` until then, so nothing plays.
