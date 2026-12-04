@@ -1,7 +1,13 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.50 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.54 (diagnostic)
  *
+ * 0.1.54: the Lane Warning page draws a road in perspective (lane lines, tinted target lane, chevron, our car from behind).
+ * 0.1.53: the app needs the GPU renderer (idrive7-renderd, app.json requires). The Lane Warning page draws every 0.1 s.
+ * 0.1.52: the Lane Warning page is drawn at 10 fps (every 0.1 s); the other pages every 0.5 s.
+ * 0.1.51: a 'Lane Warning' page. The turn lever picks the side (left = Driver side, right = Passenger side). A valid side
+ * object on that side is a warning (red); none is a clear lane change (green arrow). The lanes detection draws the lanes.
+ * The warning is a page for now, not a cluster or popup.
  * 0.1.50: the turn signal lever decides the highlight on the Live Ultrasound page: left (0x04, 0x08) lights the Driver
  * label, right (0x01, 0x02) lights the Passenger label. The raw lever byte line is gone.
  * 0.1.49: the 'Live Data' page is 'Live Ultrasound'; a new 'Live Lane' page decodes LanesDetection (ego, left, right lane)
@@ -145,7 +151,7 @@ mgu.run({
 
         // ----- counters (main screen) -----
         const events = [];
-        const PAGES = ['Status', 'Log', 'Live Ultrasound', 'Live Lane'];
+        const PAGES = ['Status', 'Log', 'Live Ultrasound', 'Live Lane', 'Lane Warning'];
         let page = 0;
         let logCache = null, logCacheAt = 0;
         let lastDrawAt = 0;   // when the screen was last drawn
@@ -389,6 +395,7 @@ mgu.run({
             if (page === 1) { drawLog(cv, t); return present(cv.raw); }
             if (page === 2) { drawLive(cv, t); return present(cv.raw); }
             if (page === 3) { drawLane(cv, t); return present(cv.raw); }
+            if (page === 4) { drawWarn(cv, t); return present(cv.raw); }
             cv.fillRect(48, 98, 1504, 2, t.track);
             const sound = settings.get('warnSound');
             // the last refusal's full text, in two lines of 110 characters
@@ -496,6 +503,88 @@ mgu.run({
             cv.text('arrivals ' + (dg.bounds ? dg.bounds.n : 0) + (dg.bounds && dg.bounds.at ? ', last ' + ago(dg.bounds.at, now) : ''), 848, 470, 22, t.dim);
         }
 
+        let warnState = '';
+        // ----- Lane Warning: a road in perspective; the shapes are the recorder's (quad, line, fill), so their y is offset by SHIFT_UP here -----
+        // shared drawing of the Lane Warning page: a road in perspective, the target lane tinted, a chevron, our car from behind
+        const WARN_GREEN = '#33d17a', WARN_RED = '#ff3b30', WARN_DIM = '#3a3a44';
+        const VY = 110, YB = 440, YT = 170;            // vanishing point height, road bottom, road top (page coordinates)
+        const roadX = (off, y) => 800 + off * (y - VY) / (YB - VY);   // a lateral offset at the bottom edge, at height y
+        function wquad(cv, a, b, c) {                  // the road strip between two lateral offsets
+            cv.raw.quad([[roadX(a, YB), YB - SHIFT_UP], [roadX(b, YB), YB - SHIFT_UP], [roadX(b, YT), YT - SHIFT_UP], [roadX(a, YT), YT - SHIFT_UP]], c);
+        }
+        function wline(cv, off, wB, wT, c) {           // a straight lane line, wide at the bottom, narrow at the top
+            const N = 14;
+            for (let i = 0; i < N; i++) {
+                const y0 = YB - (YB - YT) * i / N, y1 = YB - (YB - YT) * (i + 1) / N;
+                const w = wB + (wT - wB) * (i + 0.5) / N;
+                cv.raw.line(roadX(off, y0), y0 - SHIFT_UP, roadX(off, y1), y1 - SHIFT_UP, w, c);
+            }
+        }
+        function arrowPoly(cv, cx, cy, dir, c) {       // a chevron-style arrow pointing dir (-1 left, +1 right)
+            const p = (dx, dy) => [cx + dir * dx, cy + dy - SHIFT_UP];
+            cv.raw.fill([p(-60, -16), p(10, -16), p(10, -44), p(60, 0), p(10, 44), p(10, 16), p(-60, 16)], c);
+        }
+        function paintWarn(cv, t, inp) {
+            const lever = inp.lever, near = inp.near;
+            const state = !lever ? 'idle' : (near ? 'warn' : 'clear');
+            const hot = state === 'warn' ? (inp.flashOn ? WARN_RED : WARN_DIM) : (state === 'clear' ? WARN_GREEN : t.text);
+            const tint = state === 'warn' ? (inp.flashOn ? '#3a1412' : '#18181e') : (state === 'clear' ? '#0f2619' : null);
+            const tgt = lever === 'left' ? [-520, -190] : (lever === 'right' ? [190, 520] : null);
+            const lightL = inp.pl >= 0.5 ? t.text : WARN_DIM, lightR = inp.pr >= 0.5 ? t.text : WARN_DIM;
+            // the road, the target lane tinted, then the lines
+            wquad(cv, -520, 520, '#0d0d12');
+            if (tgt && tint) wquad(cv, tgt[0], tgt[1], tint);
+            wline(cv, -520, 9, 4, lever === 'left' ? hot : lightL);
+            wline(cv, -190, 8, 3, lever === 'left' ? hot : t.text);
+            wline(cv, 190, 8, 3, lever === 'right' ? hot : t.text);
+            wline(cv, 520, 9, 4, lever === 'right' ? hot : lightR);
+            // the chevron and, on a warning, the vehicle in the target lane
+            if (tgt) {
+                const mid = (tgt[0] + tgt[1]) / 2;
+                if (state !== 'idle') arrowPoly(cv, roadX(mid, 300), 300, lever === 'left' ? -1 : 1, hot);
+                if (state === 'warn') {
+                    const x = roadX(mid, 250);
+                    cv.roundRect(x - 30, 236, 60, 40, 10, WARN_RED);
+                    cv.roundRect(x - 24, 242, 48, 26, 8, '#0d0d12');
+                }
+            }
+            // our car from behind
+            cv.roundRect(716, 344, 168, 96, 28, '#2b2b33');
+            cv.roundRect(740, 356, 120, 36, 12, '#0b0b0e');
+            cv.roundRect(724, 404, 40, 14, 6, '#ff3b30');
+            cv.roundRect(836, 404, 40, 14, 6, '#ff3b30');
+            // the text
+            const head = state === 'warn' ? 'WARNING: vehicle on the ' + lever.toUpperCase() + ' side'
+                : state === 'clear' ? 'Clear to change ' + lever : 'No turn signal: lane change not requested';
+            cv.text(head, 48, 124, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text), { font: 'bold' });
+            const f = (o) => (o ? 'X ' + o.x + ', Y ' + o.y : '--');
+            cv.text('Left (Driver) object: ' + f(inp.nearL), 48, 470, 22, t.dim);
+            cv.text('Right (Passenger) object: ' + f(inp.nearR), 1552, 470, 22, t.dim, { align: 'right' });
+            const n2 = (x) => (typeof x === 'number' ? x.toFixed(2) : '--');
+            cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 48, 500, 22, t.dim);
+            return state;
+        }
+
+        function sideNearest(label) {
+            const r = label === 'Driver' ? dg.objD : dg.objP;
+            return nearestObject(sideObjects(r && r.value, label));
+        }
+        function laneProb(name) {
+            const ld = one(dg.lanesDet && dg.lanesDet.value);
+            const l = one(pk(ld, name));
+            return l ? pk(l, 'lane_existence_probability') : undefined;
+        }
+        function drawWarn(cv, t) {
+            const lever = leverSide();
+            const nearL = sideNearest('Driver'), nearR = sideNearest('Passenger');
+            const near = lever === 'left' ? nearL : (lever === 'right' ? nearR : null);
+            const state = paintWarn(cv, t, { lever: lever, near: near, nearL: nearL, nearR: nearR, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), flashOn: (Date.now() % 1000) < 500 });
+            if (state !== warnState) {
+                warnState = state;
+                fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' near ' + (near ? 'X ' + near.x + ' Y ' + near.y : '-'));
+            }
+        }
+
         // the turn signal lever byte: 0x04 and 0x08 are left, 0x01 and 0x02 are right (confirmed on the car)
         function leverSide() {
             const v = dg.stalk && dg.stalk.value;
@@ -549,8 +638,9 @@ mgu.run({
             return true;
         });
         // 4 ticks a second; the screen is drawn when 1 s has passed since the last draw (taps, scrolls and tabs draw at once)
-        ctx.loop('MAIN', 4, async () => {
-            if (Date.now() - lastDrawAt < 500) return;
+        // the loop is paced by the renderer (up to 60 fps); the Lane Warning page draws every 0.1 s (10 fps), the other pages every 0.5 s
+        ctx.loop('MAIN', 10, async () => {
+            if (Date.now() - lastDrawAt < (page === 4 ? 100 : 500)) return;
             await render();
         });
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
