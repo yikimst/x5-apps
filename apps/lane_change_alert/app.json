@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Plays the car's warning gong once when the blind-spot warning flashes (Warning sound CWA or WA); diagnostic: counts the blind-spot and lane-change signals on the main screen",
-  "version": "0.1.63",
+  "version": "0.1.64",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -113,10 +113,11 @@
       ]
     },
     "de.bmw.environmentalmodel.DAADataServer": {
-      "_optional": "diagnostic: the merged object list (event ObjectListMerged), counted and written to drive_log.txt",
+      "_optional": "diagnostic: the merged object list (ObjectListMerged) and the object assignment (ObjectAssignment), counted and written to drive_log.txt",
       "_instances": "1",
       "_broadcasts": [
-        "ObjectListMerged"
+        "ObjectListMerged",
+        "ObjectAssignment"
       ]
     }
   },

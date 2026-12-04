@@ -1,6 +1,10 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.63 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.64 (diagnostic)
+ *
+ * 0.1.64: the object assignment (DAADataServer event ObjectAssignment: lane assignment, distance to the boundaries, the
+ * lateral and longitudinal position and speed in the lane frame) is subscribed, written to drive_log.txt with the speed,
+ * and shown on the Live Data page as a third panel.
  *
  * 0.1.63: a Live Data page (page 2): the fused object list and the merged object list, every field of the latest arrival,
  * one row per object. The Log page shows only the signals that are subscribed now. The lanes detection and the lane
@@ -89,6 +93,7 @@ const SIG_FUSED = 'de.bmw.environmentalmodel.FusedSensorDetectionData';   // the
 const EV_OBJECTS = 'objects';
 const SIG_DAA = 'de.bmw.environmentalmodel.DAADataServer';   // the merged object list (event ObjectListMerged)
 const EV_MERGED = 'ObjectListMerged';
+const EV_ASSIGN = 'ObjectAssignment';
 const SIG_LIGHT = 'de.bmw.body.Light';   // the steering column levers (turn signal lever)
 const SIG_VEH = 'de.bmw.infotainment.vehicle.Vehicle2';   // the vehicle speed (statusCarSpeed2)
 const SIG_SDAF = 'de.bmw.dass.settingsdriverassistancefunctions.SettingsDriverAssistanceFunctions';
@@ -268,7 +273,7 @@ mgu.run({
         // ----- drive log: one text line per arrival of the fused and merged object lists, with the speed -----
         const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
         const DRIVE_MAX = 10 * 1024 * 1024;
-        const DRIVE_TAGS = { fusedObj: true, merged: true };
+        const DRIVE_TAGS = { fusedObj: true, merged: true, assign: true };
         let speedRaw = null, speedKmh = null;
         function driveLog(tag, v) {
             try {
@@ -281,7 +286,7 @@ mgu.run({
                 log.warn('drive log: ' + e);
             }
         }
-        driveLog('start', 'lane_change_alert 0.1.62');
+        driveLog('start', 'lane_change_alert 0.1.64');
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
@@ -291,6 +296,8 @@ mgu.run({
         dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
         dgEvent('fusedObj', SIG_FUSED, EV_OBJECTS);
         dgEvent('merged', SIG_DAA, EV_MERGED);
+        dgEvent('assign', SIG_DAA, EV_ASSIGN);
+        dg.assign.quiet = true;
         dg.fusedObj.quiet = true;
         dg.merged.quiet = true;
         dgField('sdaf', SIG_SDAF, 'settingSideCollisionWarning');
@@ -455,7 +462,7 @@ mgu.run({
                 ['Lane boundaries', 'arrived ' + dgCount('bounds') + (dg.bounds && dg.bounds.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')],
                 ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
                 ['Display', 'arrows ' + dgCount('arrows') + ', lane marks ' + dgCount('marks')],
-                ['Object lists', 'fused ' + dgCount('fusedObj') + (dg.fusedObj && dg.fusedObj.ok === false ? ' (NOT subscribed)' : '') + ', merged ' + dgCount('merged') + (dg.merged && dg.merged.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.fusedObj && dg.fusedObj.at ? ago(dg.fusedObj.at, now) : 'never')],
+                ['Object lists', 'assign ' + dgCount('assign') + (dg.assign && dg.assign.ok === false ? ' (NOT subscribed)' : '') + ', fused ' + dgCount('fusedObj') + (dg.fusedObj && dg.fusedObj.ok === false ? ' (NOT subscribed)' : '') + ', merged ' + dgCount('merged') + (dg.merged && dg.merged.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.fusedObj && dg.fusedObj.at ? ago(dg.fusedObj.at, now) : 'never')],
                 ['Side setting', (dg.sdaf && dg.sdaf.ok === false ? 'NOT subscribed; ' : '') + 'changes ' + dgCount('sdaf') + ', last ' + (dg.sdaf && dg.sdaf.last ? dg.sdaf.last : '-')],
                 ['Warning sound', sound + (sound === 'off' ? ' (no sound on blinks)' : '')],
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -518,20 +525,21 @@ mgu.run({
             rowCache[name] = { at: r.at, rows: rows };
             return rows;
         }
-        function dataPanel(cv, t, x, title, name, r) {
+        function dataPanel(cv, t, x, w, title, name, r) {
             const now = Date.now();
             const rows = rowsOf(name, r);
-            cv.roundRect(x, 170, 732, 330, 14, t.card);
-            cv.text(title, x + 24, 212, 30, t.text, { font: 'bold' });
+            cv.roundRect(x, 170, w, 330, 14, t.card);
+            cv.text(title, x + 20, 212, 28, t.text, { font: 'bold' });
             const head = r && r.ok === false ? 'NOT subscribed: ' + r.err
-                : 'arrivals ' + (r ? r.n : 0) + ', last ' + (r && r.at ? ago(r.at, now) : 'never') + ', objects ' + rows.length + (rows.length > 7 ? ' (7 shown)' : '');
-            cv.text(head, x + 24, 250, 20, t.dim);
-            rows.slice(0, 7).forEach((line, i) => cv.text(trim(line, 80), x + 24, 290 + i * 30, 18, t.text));
+                : 'n ' + (r ? r.n : 0) + ', last ' + (r && r.at ? ago(r.at, now) : 'never') + ', objects ' + rows.length;
+            cv.text(head, x + 20, 250, 18, t.dim);
+            rows.slice(0, 7).forEach((line, i) => cv.text(trim(line, 62), x + 20, 290 + i * 30, 17, t.text));
         }
         function drawData(cv, t) {
-            cv.text('Live data: the object lists of the sensors as they arrive (every field of the latest arrival, one row per object)', 48, 124, 24, t.dim);
-            dataPanel(cv, t, 48, 'Fused objects (FusedSensorDetectionData)', 'fusedObj', dg.fusedObj);
-            dataPanel(cv, t, 820, 'Merged objects (DAADataServer)', 'merged', dg.merged);
+            cv.text('Live data: the object lists as they arrive (every field of the latest arrival, one row per object)', 48, 124, 24, t.dim);
+            dataPanel(cv, t, 48, 484, 'Fused objects', 'fusedObj', dg.fusedObj);
+            dataPanel(cv, t, 558, 484, 'Merged objects', 'merged', dg.merged);
+            dataPanel(cv, t, 1068, 484, 'Object assignment', 'assign', dg.assign);
         }
 
         function drawLane(cv, t) {

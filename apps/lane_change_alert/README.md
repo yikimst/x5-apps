@@ -12,6 +12,11 @@ Separate from `traffic_guidance` on purpose: a fault in this app must never stop
 * The Log page shows only the signals subscribed now.
 * The lanes detection and the lane boundaries are no longer written to `lane_change_alert.log` or `lane_detail.log`; they still feed the Live Lane page.
 
+## 0.1.64 changes
+* `DAADataServer` event `ObjectAssignment` is subscribed: lane assignment, distance to the boundaries, and the lateral and longitudinal position and speed in the lane frame.
+* Written to `drive_log.txt` with the speed, and shown as the third panel of the Live Data page.
+* Not yet checked on the car: whether it arrives, and what the units and the frame are.
+
 ## What it does now
 * Subscribes to `LateralCollisionAvoidance` event `requestWarningSteeringWheelExteriorMirror` (the blind-spot warning that lights the exterior mirror) and logs every payload (first 5 in full, then every 20th).
 * Sound: off. The setting "Warning sound" (off / CWA gong / WA gong) only takes effect once the payload is decoded: `isWarningActive()` returns `null` until then, so nothing plays.
