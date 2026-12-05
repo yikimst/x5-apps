@@ -19,7 +19,9 @@ public:
     std::vector<StreamPicture> feed(const uint8_t *data, size_t n);
 private:
     void take_nal(const uint8_t *p, size_t len, std::vector<StreamPicture> &out);
-    std::vector<uint8_t> pending_;  // bytes from the last unfinished start code on
+    std::vector<uint8_t> pending_;  // bytes from the unfinished NAL unit's start code on (none before the first)
+    bool synced_ = false;           // pending_ starts with a start code
+    size_t scan_ = 0;               // where the next search for a start code resumes (nothing before it is searched again)
     StreamPicture cur_;
     bool open_ = false;
 };

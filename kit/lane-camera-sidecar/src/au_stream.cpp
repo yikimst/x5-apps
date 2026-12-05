@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "au_stream.h"
 
+#include <utility>
+
 #include "sei.h"
 
 namespace {
@@ -19,7 +21,7 @@ void AnnexBStream::take_nal(const uint8_t *p, size_t len, std::vector<StreamPict
     const bool first_slice = slice && len > 1 && (p[1] & 0x80);
     const bool new_pic = type == 9 || (cur_.slices > 0 && (type == 6 || type == 7 || type == 8 || first_slice));
     if (!open_ || new_pic) {
-        if (open_ && cur_.slices > 0) out.push_back(cur_);
+        if (open_ && cur_.slices > 0) out.push_back(std::move(cur_));
         cur_ = StreamPicture();
         open_ = true;
     }
@@ -38,28 +40,40 @@ std::vector<StreamPicture> AnnexBStream::feed(const uint8_t *data, size_t n) {
     std::vector<StreamPicture> out;
     pending_.insert(pending_.end(), data, data + n);
 
-    auto find_start = [this](size_t from) -> size_t {   // index of 00 00 01
+    auto find_start = [this](size_t from) -> size_t {   // index of 00 00 01 at or after from
         for (size_t k = from; k + 2 < pending_.size(); ++k)
             if (pending_[k] == 0 && pending_[k + 1] == 0 && pending_[k + 2] == 1) return k;
         return kNone;
     };
 
-    size_t sc = find_start(0);
-    if (sc == kNone) {   // no start code yet: keep the last two bytes (a start code may be split)
-        if (pending_.size() > 2) pending_.erase(pending_.begin(), pending_.end() - 2);
-        return out;
+    if (!synced_) {   // no start code yet: find the first one, keep only from there
+        const size_t k = find_start(0);
+        if (k == kNone) {
+            if (pending_.size() > 2) pending_.erase(pending_.begin(), pending_.end() - 2);   // a start code may be cut
+            return out;
+        }
+        pending_.erase(pending_.begin(), pending_.begin() + k);
+        synced_ = true;
+        scan_ = 3;
     }
-    if (sc > 0) pending_.erase(pending_.begin(), pending_.begin() + sc);
-    sc = 0;
+    // pending_[0..3) is the start code of the NAL unit being collected; each NAL unit is taken once, when
+    // the next start code arrives. Nothing before scan_ is searched again.
     for (;;) {
-        const size_t next = find_start(sc + 3);
-        if (next == kNone) break;   // the NAL unit from sc on is not finished yet
+        const size_t next = find_start(scan_);
+        if (next == kNone) {
+            scan_ = pending_.size() > 4 ? pending_.size() - 2 : 3;   // a start code may be cut at the end
+            break;
+        }
         size_t end = next;          // a zero before the next start code is part of it (4-byte start code)
-        while (end > sc + 3 && pending_[end - 1] == 0) --end;
-        take_nal(&pending_[sc + 3], end - (sc + 3), out);
-        sc = next;
+        while (end > 3 && pending_[end - 1] == 0) --end;
+        take_nal(&pending_[3], end - 3, out);
+        pending_.erase(pending_.begin(), pending_.begin() + next);   // the next NAL unit starts at 0 now
+        scan_ = 3;
     }
-    pending_.erase(pending_.begin(), pending_.begin() + sc);
-    if (pending_.size() > kMaxPending) pending_.clear();
+    if (pending_.size() > kMaxPending) {   // no start code for a long time: start again at the next one
+        pending_.clear();
+        synced_ = false;
+        scan_ = 0;
+    }
     return out;
 }
