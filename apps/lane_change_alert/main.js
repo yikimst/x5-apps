@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.68 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.69 (diagnostic)
+ * 0.1.69: the camera link of lane-camera-sidecar (status field 10: off, err, wait, ok, lost) is a Camera row on the
+ *       Status page, so a missing camera can be seen from the car.
  * 0.1.68: the lane-camera-sidecar status (state, receive, analyse, phase, mapped, score, warn) is shown on the
  *       Status page and at the bottom of the Lane Warning page, so it can be read without a PC.
  *
@@ -301,6 +303,21 @@ mgu.run({
             return 'state ' + f[2] + ', receive ' + f[3] + ', analyse ' + f[4] + ', phase ' + f[5] +
                 ', mapped ' + f[6] + ', score ' + f[7] + ', warn ' + f[8];
         }
+        // the camera link (status field 10, from sidecar 0.1.3): off, err, wait, ok, lost; an older sidecar has none
+        function cameraText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return 'no sidecar answer';
+            const c = sidecarSeen.f[9];
+            const names = {
+                off: 'off (not used)',
+                err: 'refused by the bridge (see the sidecar journal)',
+                wait: 'joined the stream, no picture data yet',
+                ok: 'receiving picture data',
+                lost: 'joined, but no picture data for over 1 s',
+                na: 'unknown',
+            };
+            return names[c] || 'unknown (sidecar too old?)';
+        }
         function readSidecarWarn() {
             return new Promise((resolve) => {
                 let buf = '';
@@ -445,6 +462,7 @@ mgu.run({
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
                 ['Sidecar', sidecarText()],
+                ['Camera', cameraText()],
                 ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
                 ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
@@ -452,11 +470,12 @@ mgu.run({
                 ['', reasonLines[1] || ''],
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
             ];
+            // 10 rows at most: 36 px apart, 26 px text, so the last one stays above the footer lines at 478
             rows.forEach((row, i) => {
-                const y = 130 + i * 44;
+                const y = 124 + i * 36;
                 const second = row[0] === '';   // the second line of the reason
-                if (!second) cv.text(row[0], 48, y, 28, t.dim);
-                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 80), second ? 48 : 330, y, 28, t.text);
+                if (!second) cv.text(row[0], 48, y, 26, t.dim);
+                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 80), second ? 48 : 330, y, 26, t.text);
             });
             cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
             cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
