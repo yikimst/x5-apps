@@ -111,6 +111,12 @@
       "label": "Reset status counters (then back to off)",
       "type": "bool",
       "default": false
+    },
+    {
+      "key": "warnSound",
+      "label": "Warning sound (CWA gong while the sidecar warns)",
+      "type": "bool",
+      "default": false
     }
   ],
   "config": {},

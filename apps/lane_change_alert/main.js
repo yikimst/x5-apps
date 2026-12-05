@@ -2,6 +2,8 @@
 /**
  * Lane Change Alert (lane_change_alert) 0.1.67 (diagnostic)
  *
+ * 0.1.67: the sidecar warning (status warn 1) starts the CWA gong, INTERMITTENT, until warn is 0 (stopGong);
+ * the Settings item warnSound (off by default) enables it. The gong identifier and handle are not confirmed on the car.
  * 0.1.67: the control for lane-camera-sidecar is sent every 0.5 s on its command socket ("set <0|1> <left|right|none>":
  * receive while the speed is at or above the Settings value speedThreshold (10..40 km/h, default 25), analyse the turn
  * signal side while receiving); stale after 1 s.
@@ -284,6 +286,45 @@ mgu.run({
             }
         }
         setInterval(sendSidecar, 500);
+
+        // ----- lane-camera-sidecar warning: read its status every 0.5 s; warn 1 starts the CWA gong
+        //       (INTERMITTENT, repeats until stopGong), warn 0 stops it. Off unless Settings "warnSound". -----
+        const STATUS_SOCK = '/dev/shm/lane-camera-sidecar/ctl.sock';
+        let sidecarWarn = false, gongPlaying = false;
+        function readSidecarWarn() {
+            return new Promise((resolve) => {
+                let buf = '';
+                const c = net.connect(STATUS_SOCK);
+                const done = (line) => { resolve(line); c.destroy(); };
+                c.setTimeout(400, () => done(null));
+                c.on('data', (d) => { buf += d.toString(); });
+                c.on('end', () => done(buf));
+                c.on('error', () => done(null));
+            }).then((line) => {
+                if (!line) return false;   // no sidecar, or no answer: no warning
+                const f = line.trim().split('\t');
+                return f.length >= 9 && f[0] === 'status' && f[8] === '1';
+            });
+        }
+        function updateGong(warn) {
+            const want = warn && settings.get('warnSound') === true;
+            if (want && !gongPlaying) {
+                gongPlaying = true;
+                sendGong('sidecar requestGong CWA INTERMITTENT', 'requestGong', {
+                    location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
+                    duration: 'INTERMITTENT', type: 'CWA', distance: 0, angle: 0 })
+                    .then(() => { if (stats.lastGongResult === 'REFUSED') gongPlaying = false; });   // sendGong reports its own errors
+            } else if (!want && gongPlaying) {
+                gongPlaying = false;
+                sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
+            }
+        }
+        let warnBusy = false;
+        setInterval(() => {
+            if (warnBusy) return;
+            warnBusy = true;
+            readSidecarWarn().then((w) => { sidecarWarn = w; updateGong(sidecarWarn); }).then(() => { warnBusy = false; }, () => { warnBusy = false; });
+        }, 500);
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
