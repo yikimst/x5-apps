@@ -15,8 +15,11 @@ struct SidecarStatus {
     bool has_score = false;
     double score = 0.0;
     bool warn = false;
+    // camera (bridge) link: na (not known), off (--no-avb), err (bridge refused), wait (joined, no packet yet),
+    // ok (packet within 1 s), lost (no packet for over 1 s)
+    std::string camera = "na";
 };
 
 // One line, tab-separated, ended by '\n':
-//   status \t 1 \t state \t receive 0|1|na \t analyse left|right|none|na \t phase|na \t mapped 0|1 \t score|na \t warn 0|1
+//   status \t 1 \t state \t receive 0|1|na \t analyse left|right|none|na \t phase|na \t mapped 0|1 \t score|na \t warn 0|1 \t camera off|err|wait|ok|lost|na
 std::string format_status(const SidecarStatus &s);

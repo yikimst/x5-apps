@@ -23,13 +23,14 @@
 
 클라이언트가 연결하면 서버가 한 줄을 보내고 닫습니다. 탭으로 구분합니다.
 
-    status \t 1 \t state \t receive 0|1|na \t analyse left|right|none|na \t phase|na \t mapped 0|1 \t score|na \t warn 0|1
+    status \t 1 \t state \t receive 0|1|na \t analyse left|right|none|na \t phase|na \t mapped 0|1 \t score|na \t warn 0|1 \t camera off|err|wait|ok|lost|na
 
 - `state`: `stub`(명령 없음), `ok`(명령 수신 중), `nodata`(1 s 넘게 명령 없음 → 중지). `error`는 추후
 - `receive`: 1이면 수신 중(속도가 기준 이상), 0이면 중지, 모르면 `na`
 - `analyse`: 분석 중인 쪽 `left`/`right`, 분석 안 함 `none`, 모르면 `na`
 - `phase`: 마지막 판정. `not_receiving`, `idle`, `unmapped`, `ready`, 없으면 `na`
 - `mapped`: 좌우 쌍 태그가 둘 다 정해졌으면 1
+- `camera`: 카메라 링크(AVB 브리지). `off`(`--no-avb`), `err`(브리지가 수신자 생성/등록을 거부), `wait`(등록됨, 아직 패킷 없음), `ok`(1 s 안에 패킷 있음), `lost`(1 s 넘게 패킷 없음), `na`(모름). 필드는 끝에 추가되어 이전 형식을 읽는 쪽은 9번째까지만 보면 됩니다.
 - `score`: 마지막 분석 점수(소수 둘째 자리), 없으면 `na`
 - `warn`: 마지막 분석이 경고였으면 1
 - 소켓 경로: `/dev/shm/lane-camera-sidecar/ctl.sock` (`--socket PATH`로 바꿀 수 있음)

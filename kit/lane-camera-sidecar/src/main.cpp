@@ -4,12 +4,16 @@
 //   lane-camera-sidecar [--socket PATH] [--cmd PATH]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
+#include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
+#include "au_stream.h"
+#include "avb_source.h"
 #include "input_state.h"
 #include "status.h"
 #include "status_server.h"
@@ -18,12 +22,51 @@ static double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// The camera's H.264 packets are split into pictures. A picture of a recorder pair (SEI tag 9 or 10) means the
+// camera is there (note_picture). Other pictures are not the recorder's view and count for nothing.
+struct CameraFeed {
+    AnnexBStream stream;
+    InputState *input = nullptr;
+    unsigned long packets = 0, pictures = 0, recorder = 0;
+    bool flowing = false;   // set on the first packet from the bridge
+};
+
+static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
+    CameraFeed *f = static_cast<CameraFeed *>(user);
+    ++f->packets;
+    f->input->note_packet(now_s());
+    if (!f->flowing) {
+        f->flowing = true;
+        std::fprintf(stderr, "avb: receiving, first packet %u bytes\n", (unsigned)size);
+    }
+    if (f->packets <= 8 || f->packets % 300 == 0) {
+        std::fprintf(stderr, "avb packet %lu: %u bytes, starts", f->packets, (unsigned)size);
+        for (uint32_t i = 0; i < size && i < 16; ++i) std::fprintf(stderr, " %02x", (unsigned)data[i]);
+        std::fprintf(stderr, "\n");
+    }
+    for (const StreamPicture &p : f->stream.feed(data, size)) {
+        ++f->pictures;
+        const bool pair = p.tag == 9 || p.tag == 10;
+        if (pair) {
+            ++f->recorder;
+            f->input->note_picture(now_s());
+        }
+        if (f->pictures <= 8 || f->pictures % 300 == 0)
+            std::fprintf(stderr, "camera picture %lu: tag %d (%s), %d slice(s), %zu bytes\n", f->pictures, p.tag,
+                         pair ? "recorder pair" : "not a recorder pair", p.slices, p.annexb.size());
+    }
+}
+
 int main(int argc, char **argv) {
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
+    std::string avb_stream = "media_transport.avb_streaming.1";
+    bool use_avb = true;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
+        else if (!std::strcmp(argv[i], "--avb") && i + 1 < argc) avb_stream = argv[++i];
+        else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else return 2;
     }
 
@@ -31,6 +74,21 @@ int main(int argc, char **argv) {
     std::signal(SIGPIPE, SIG_IGN);
 
     InputState input;
+    AvbSource avb;
+    CameraFeed feed;
+    feed.input = &input;
+    if (use_avb) {
+        std::string err;
+        if (avb.start(avb_stream, on_camera_bytes, &feed, &err)) {
+            input.set_camera_link(InputState::CamLink::Joined);
+            std::fprintf(stderr, "avb: joined %s, waiting for packets\n", avb_stream.c_str());
+        } else {
+            input.set_camera_link(InputState::CamLink::Failed);
+            std::fprintf(stderr, "avb: not receiving %s: %s\n", avb_stream.c_str(), err.c_str());
+        }
+    } else {
+        input.set_camera_link(InputState::CamLink::Off);
+    }
     // Both servers run for the life of the process. If either stops, exit at once so systemd restarts it
     // (the command thread cannot be joined: it never returns).
     std::thread cmd([&input, cmd_path]() {

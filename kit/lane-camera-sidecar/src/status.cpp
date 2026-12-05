@@ -23,6 +23,6 @@ std::string format_status(const SidecarStatus &s) {
     else std::snprintf(score, sizeof score, "na");
     std::string out = "status\t1\t" + s.state + "\t" + s.receive + "\t" + s.analyse + "\t";
     out += s.has_phase ? phase_name(s.phase) : "na";
-    out += "\t" + std::string(s.mapped ? "1" : "0") + "\t" + score + "\t" + (s.warn ? "1" : "0") + "\n";
+    out += "\t" + std::string(s.mapped ? "1" : "0") + "\t" + score + "\t" + (s.warn ? "1" : "0") + "\t" + s.camera + "\n";
     return out;
 }

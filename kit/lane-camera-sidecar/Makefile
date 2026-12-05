@@ -14,7 +14,7 @@ CR       ?= ../renderd
 PYTHON   ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -25,7 +25,7 @@ host: $(BUILD)/host/lane-camera-sidecar
 
 $(BUILD)/host/lane-camera-sidecar: $(SRC)
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ $(SRC) -pthread
+	$(CXX) $(CXXFLAGS) -o $@ $(SRC) -pthread -ldl
 
 target:
 	$(DOCKER_IMAGE)
@@ -39,7 +39,7 @@ target-in-docker: $(BUILD)/target/lane-camera-sidecar
 
 $(BUILD)/target/lane-camera-sidecar: $(SRC)
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) -pthread
+	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) -pthread -ldl
 	strip $@
 
 check:
@@ -53,9 +53,9 @@ INTERP = /lib/ld-linux-x86-64.so.2
 # Host-only offline tool: splits a recorder clip into pictures, reads the SEI tags.
 tool: $(BUILD)/host/clip_inspect
 
-$(BUILD)/host/clip_inspect: tools/clip_inspect.cpp src/ts_demux.cpp src/ts_demux.h
+$(BUILD)/host/clip_inspect: tools/clip_inspect.cpp src/ts_demux.cpp src/ts_demux.h src/sei.cpp src/sei.h
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/clip_inspect.cpp src/ts_demux.cpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/clip_inspect.cpp src/ts_demux.cpp src/sei.cpp
 
 # Trigger logic: scripted drives through LaneLogic (host only).
 logic-test: $(BUILD)/host/logic_test
@@ -82,9 +82,9 @@ $(BUILD)/host/au_prep_test: tools/au_prep_test.cpp src/au_prep.cpp src/au_prep.h
 # Pipeline check on dumped pictures: LaneLogic -> picks -> prepare_picture -> ffmpeg (host only).
 pipeline-test: $(BUILD)/host/pipeline_test
 
-$(BUILD)/host/pipeline_test: tools/pipeline_test.cpp src/pipeline.cpp src/pipeline.h src/ts_demux.cpp src/ts_demux.h src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/au_prep.h src/lane_logic.h src/frame_decoder.h src/inferencer.h src/motion_inferencer.h
+$(BUILD)/host/pipeline_test: tools/pipeline_test.cpp src/pipeline.cpp src/pipeline.h src/ts_demux.cpp src/ts_demux.h src/sei.cpp src/sei.h src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/au_prep.h src/lane_logic.h src/frame_decoder.h src/inferencer.h src/motion_inferencer.h
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/pipeline_test.cpp src/pipeline.cpp src/ts_demux.cpp src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/pipeline_test.cpp src/pipeline.cpp src/ts_demux.cpp src/sei.cpp src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp
 
 # Status line format check (host only).
 status-test: $(BUILD)/host/status_test
@@ -108,4 +108,12 @@ $(BUILD)/host/yolo_decode_test: tools/yolo_decode_test.cpp src/yolo_decode.cpp s
 	$@ build/ref/f_015_L_out.bin 2100 build/ref/f_015_L_expect.txt
 	$@ build/ref/f_015_R_out.bin 2100 build/ref/f_015_R_expect.txt
 
-.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test
+# Live stream splitter: synthetic pictures, fed in pieces of every size (host only).
+stream-test: $(BUILD)/host/stream_test
+
+$(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream.h src/sei.cpp src/sei.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp
+	$@
+
+.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test

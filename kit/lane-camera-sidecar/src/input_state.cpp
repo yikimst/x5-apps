@@ -19,8 +19,37 @@ void InputState::update(bool receive, Blinker analyse, double now_s) {
     t_s_ = now_s;
 }
 
+void InputState::note_picture(double now_s) {
+    std::lock_guard<std::mutex> g(m_);
+    pic_s_ = now_s;
+}
+
+void InputState::set_camera_link(CamLink link) {
+    std::lock_guard<std::mutex> g(m_);
+    link_ = link;
+}
+
+void InputState::note_packet(double now_s) {
+    std::lock_guard<std::mutex> g(m_);
+    pkt_s_ = now_s;
+}
+
 SidecarStatus InputState::status(double now_s) const {
     std::lock_guard<std::mutex> g(m_);
+    SidecarStatus s = status_locked(now_s);
+    switch (link_) {
+        case CamLink::Unset: s.camera = "na"; break;
+        case CamLink::Off: s.camera = "off"; break;
+        case CamLink::Failed: s.camera = "err"; break;
+        case CamLink::Joined:
+            if (pkt_s_ < 0.0) s.camera = "wait";
+            else s.camera = (now_s - pkt_s_ > kCamStaleS) ? "lost" : "ok";
+            break;
+    }
+    return s;
+}
+
+SidecarStatus InputState::status_locked(double now_s) const {
     SidecarStatus s;
     if (!has_) return s;   // stub, nothing known
     if (now_s - t_s_ > kStaleS) {
@@ -30,6 +59,8 @@ SidecarStatus InputState::status(double now_s) const {
     s.state = "ok";
     s.receive = receive_ ? "1" : "0";
     s.analyse = analyse_name(analyse_);
+    // receiving with no picture for over kCamStaleS (or none yet): the camera is not available
+    if (receive_ && (pic_s_ < 0.0 || now_s - pic_s_ > kCamStaleS)) s.state = "nocam";
     return s;
 }
 
