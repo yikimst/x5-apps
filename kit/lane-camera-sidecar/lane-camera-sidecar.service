@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Skeleton. User and group are NOT verified on the car yet. The real service
-# needs render-node access (/dev/dri/renderD128, video group) and read access
-# to /dev/shm/mgu-video-drplay (group mgu_driverec, per setup.sh).
+# Runs as root, like mgu-driverec-rx (iteriodev-driverec-rx.service): the AVB bridge's UFIPC socket
+# (/dev/shm/ufipc.IASMediaBus, sin_ufip:mgu_ufipc 0660) refuses hmi_5000, which is not in mgu_ufipc, so
+# create_receiver returned NULL on the car (0.1.3 with User=hmi_5000). Verified on the car 2026-12-05.
+# Narrowing this (a dedicated user in mgu_ufipc, or a SupplementaryGroups= entry) is open.
 [Unit]
 Description=lane-camera-sidecar: side-vehicle presence from recorder frames
 Requires=lane-camera-sidecar.socket
@@ -9,8 +10,8 @@ After=lane-camera-sidecar.socket
 
 [Service]
 ExecStart=/var/opt/lane-camera-sidecar/current/lane-camera-sidecar
-User=hmi_5000
-Group=hmi_5000
+User=root
+Group=root
 Restart=on-failure
 RestartSec=2
 
