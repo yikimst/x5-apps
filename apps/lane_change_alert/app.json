@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -90,6 +90,22 @@
     }
   ],
   "settings": [
+    {
+      "key": "speedThreshold",
+      "label": "Speed threshold for the lane sidecar (km/h)",
+      "type": "number",
+      "unit": "km/h",
+      "default": 25,
+      "steps": [
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40
+      ]
+    },
     {
       "key": "resetStatus",
       "label": "Reset status counters (then back to off)",

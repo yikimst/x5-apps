@@ -1,6 +1,13 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.66 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.67 (diagnostic)
+ *
+ * 0.1.67: the control for lane-camera-sidecar is sent every 0.5 s on its command socket ("set <0|1> <left|right|none>":
+ * receive while the speed is at or above the Settings value speedThreshold (10..40 km/h, default 25), analyse the turn
+ * signal side while receiving); stale after 1 s.
+ * 0.1.67: the drive log is written again (0.1.66 had no tags, so it wrote only the start line). It holds the speed
+ * (statusCarSpeed2), the turn signal lever byte (IndicatorSteeringColumn, left 0x0C, right 0x03; confirmed on the car)
+ * and the blinker side as blk=left|right|none. A state line is written twice a second, and every lever arrival too.
  *
  * 0.1.66: the fused object list, the merged object list and the object assignment (FusedSensorDetectionData objects,
  * DAADataServer ObjectListMerged and ObjectAssignment) are no longer subscribed: no signal arrived on the drive of 2026-12-04.
@@ -80,6 +87,7 @@
  */
 const mgu = require('./kit/mgu');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const G = require('./kit/gauges');
 
@@ -233,23 +241,49 @@ mgu.run({
         dgEvent('lanesDet', SIG_LANES, 'LanesDetection');
         dg.lanesDet.quiet = true;
         if (dg.bounds) dg.bounds.quiet = true;
-        // ----- drive log: one text line per arrival of the fused and merged object lists, with the speed -----
+        // ----- drive log: speed, turn signal lever and blinker side (blk), twice a second and at every lever arrival -----
         const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
         const DRIVE_MAX = 10 * 1024 * 1024;
-        const DRIVE_TAGS = {};
+        const DRIVE_TAGS = { stalk: true };
         let speedRaw = null, speedKmh = null;
         function driveLog(tag, v) {
+            const blk = leverSide() || 'none';
             try {
                 let size = 0;
                 try { size = fs.statSync(DRIVE_FILE).size; } catch (e) { size = 0; }
                 if (size > DRIVE_MAX) { try { fs.renameSync(DRIVE_FILE, DRIVE_FILE + '.1'); } catch (e) { /* keep going */ } }
                 const kmh = speedKmh === null ? 'na' : speedKmh.toFixed(1);
-                fs.appendFileSync(DRIVE_FILE, new Date().toISOString() + ' ' + tag + ' kmh=' + kmh + ' raw=' + speedRaw + ' ' + showSafe(v, 3000) + '\n');
+                fs.appendFileSync(DRIVE_FILE, new Date().toISOString() + ' ' + tag + ' kmh=' + kmh + ' raw=' + speedRaw + ' blk=' + blk + ' ' + showSafe(v, 3000) + '\n');
             } catch (e) {
                 log.warn('drive log: ' + e);
             }
         }
-        driveLog('start', 'lane_change_alert 0.1.64');
+        driveLog('start', 'lane_change_alert 0.1.67');
+        setInterval(() => driveLog('state', (dg.stalk && dg.stalk.value) || null), 500);
+
+        // ----- lane-camera-sidecar control, every 0.5 s on its command socket:
+        //   set <receive 0|1> <analyse left|right|none>
+        // receive = speed at or above the threshold; analyse = the turn signal side while receiving.
+        // Lever 0x04/0x01 (5 blinks, then off) and 0x08/0x02 (continuous) both count as on.
+        // Unknown speed, speed below the threshold, or lever off send 0 / none (stop).
+        const SIDECAR_CMD = '/dev/shm/lane-camera-sidecar/cmd.sock';
+        // the Settings value (10..40 km/h, step 5); anything else falls back to 25
+        function speedThreshold() {
+            const v = Number(settings.get('speedThreshold'));
+            return [10, 15, 20, 25, 30, 35, 40].indexOf(v) >= 0 ? v : 25;
+        }
+        function sendSidecar() {
+            const receive = speedKmh !== null && speedKmh >= speedThreshold();
+            const side = receive ? (leverSide() || 'none') : 'none';
+            try {
+                const c = net.connect(SIDECAR_CMD);
+                c.on('error', () => { /* sidecar not running: ignore */ });
+                c.end('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
+            } catch (e) {
+                log.warn('sidecar: ' + e);
+            }
+        }
+        setInterval(sendSidecar, 500);
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
