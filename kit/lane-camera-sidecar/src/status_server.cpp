@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -18,7 +19,27 @@ namespace {
 const struct timeval kClientTimeout = {0, 200000};   // 200 ms
 const size_t kCmdMax = 255;
 
+// A socket systemd created and passed in (socket activation, LISTEN_FDS): found by its path.
+// Returns -1 when this process was not passed one for path (e.g. run by hand).
+int inherited_socket(const std::string &path) {
+    const char *pid = std::getenv("LISTEN_PID");
+    const char *fds = std::getenv("LISTEN_FDS");
+    if (!pid || !fds || std::strtol(pid, nullptr, 10) != (long)getpid()) return -1;
+    long n = std::strtol(fds, nullptr, 10);
+    for (long i = 0; i < n; ++i) {
+        int fd = 3 + (int)i;
+        struct sockaddr_un addr;
+        socklen_t len = sizeof addr;
+        std::memset(&addr, 0, sizeof addr);
+        if (getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len) != 0) continue;
+        if (addr.sun_family == AF_UNIX && path == addr.sun_path) return fd;
+    }
+    return -1;
+}
+
 int listen_on(const std::string &path) {
+    int inherited = inherited_socket(path);
+    if (inherited >= 0) return inherited;   // systemd owns the file, its mode and group: do not touch it
     std::string dir = path.substr(0, path.find_last_of('/'));
     if (!dir.empty()) mkdir(dir.c_str(), 0755);
     unlink(path.c_str());
