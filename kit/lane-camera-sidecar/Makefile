@@ -32,9 +32,10 @@ target:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
 		-v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
+	# the ABI check runs on the host: the renderer image has no python3
+	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
 
 target-in-docker: $(BUILD)/target/lane-camera-sidecar
-	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
 
 $(BUILD)/target/lane-camera-sidecar: $(SRC)
 	@mkdir -p $(dir $@)
