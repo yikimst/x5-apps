@@ -15,6 +15,10 @@
 #include "au_stream.h"
 #include "rtp_h264.h"
 #include "sps.h"
+#ifdef LCS_DECODE
+#include <cstdio>
+#include "h264_decoder.h"
+#endif
 #include "avb_source.h"
 #include "input_state.h"
 #include "status.h"
@@ -34,7 +38,35 @@ struct CameraFeed {
     unsigned long packets = 0, pictures = 0, recorder = 0;
     bool flowing = false;   // set on the first packet from the bridge
     bool sps_logged = false;
+#ifdef LCS_DECODE
+    H264Decoder dec;
+    bool dec_ok = false;
+    unsigned long frames = 0;          // frames the decoder gave
+    bool dumped = false;               // the first frame is written to /tmp for a look
+    double dec_sum_ms = 0.0, dec_max_ms = 0.0;
+    unsigned long dec_pictures = 0;
+#endif
 };
+
+#ifdef LCS_DECODE
+static void dump_first_frame(const DecodedFrame &fr) {
+    FILE *fp = std::fopen("/tmp/lcs_frame0.pgm", "wb");
+    if (!fp) return;
+    std::fprintf(fp, "P5\n%d %d\n255\n", fr.width, fr.height);
+    for (int y = 0; y < fr.height; ++y) std::fwrite(fr.y + (size_t)y * fr.linesize, 1, (size_t)fr.width, fp);
+    std::fclose(fp);
+}
+
+static void on_decoded(void *user, const DecodedFrame &fr) {
+    CameraFeed *f = static_cast<CameraFeed *>(user);
+    ++f->frames;
+    if (!f->dumped) {
+        f->dumped = true;
+        std::fprintf(stderr, "decode: first frame %dx%d, linesize %d\n", fr.width, fr.height, fr.linesize);
+        dump_first_frame(fr);
+    }
+}
+#endif
 
 static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     CameraFeed *f = static_cast<CameraFeed *>(user);
@@ -72,6 +104,19 @@ static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
         if (f->pictures <= 8 || f->pictures % 300 == 0)
             std::fprintf(stderr, "camera picture %lu: tag %d (%s), %d slice(s), %zu bytes\n", f->pictures, p.tag,
                          pair ? "recorder pair" : "not a recorder pair", p.slices, p.annexb.size());
+#ifdef LCS_DECODE
+        if (f->dec_ok) {   // the cost of decoding each picture, logged every 300 pictures
+            const double t0 = now_s();
+            f->dec.decode(p.annexb.data(), p.annexb.size(), on_decoded, f);
+            const double ms = (now_s() - t0) * 1000.0;
+            f->dec_pictures++;
+            f->dec_sum_ms += ms;
+            if (ms > f->dec_max_ms) f->dec_max_ms = ms;
+            if (f->pictures % 300 == 0)
+                std::fprintf(stderr, "decode: %lu frames, %.2f ms per picture on average, max %.2f ms\n", f->frames,
+                             f->dec_sum_ms / (double)f->dec_pictures, f->dec_max_ms);
+        }
+#endif
     }
 }
 
@@ -95,6 +140,13 @@ int main(int argc, char **argv) {
     AvbSource avb;
     CameraFeed feed;
     feed.input = &input;
+#ifdef LCS_DECODE
+    {
+        std::string derr;
+        feed.dec_ok = feed.dec.open(&derr);
+        if (!feed.dec_ok) std::fprintf(stderr, "decoder: %s\n", derr.c_str());
+    }
+#endif
     if (use_avb) {
         std::string err;
         if (avb.start(avb_stream, on_camera_bytes, &feed, &err)) {

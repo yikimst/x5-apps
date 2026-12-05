@@ -35,11 +35,15 @@ target:
 	# the ABI check runs on the host: the renderer image has no python3
 	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
 
-target-in-docker: $(BUILD)/target/lane-camera-sidecar
+target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/va_probe
 
-$(BUILD)/target/lane-camera-sidecar: $(SRC)
+$(BUILD)/target/va_probe: tools/va_probe.cpp
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) -pthread -ldl
+	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ tools/va_probe.cpp -ldl
+
+$(BUILD)/target/lane-camera-sidecar: $(SRC) src/h264_decoder.cpp src/h264_decoder.h
+	@mkdir -p $(dir $@)
+	g++ $(CXXFLAGS) -DLCS_DECODE -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) src/h264_decoder.cpp -pthread -ldl
 	strip $@
 
 check:
