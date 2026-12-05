@@ -2,30 +2,77 @@
 #include "status_server.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
+#include <thread>
 #include <unistd.h>
 
 namespace {
+
+// Client sockets never block the server for long: a client that stalls is dropped after this.
+const struct timeval kClientTimeout = {0, 200000};   // 200 ms
+const size_t kCmdMax = 255;
 
 int listen_on(const std::string &path) {
     std::string dir = path.substr(0, path.find_last_of('/'));
     if (!dir.empty()) mkdir(dir.c_str(), 0755);
     unlink(path.c_str());
+    if (path.size() >= sizeof(sockaddr_un::sun_path)) { std::fprintf(stderr, "socket path too long\n"); return -1; }
     int srv = socket(AF_UNIX, SOCK_STREAM, 0);
     if (srv < 0) { std::perror("socket"); return -1; }
     struct sockaddr_un addr;
     std::memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    if (path.size() >= sizeof addr.sun_path) { std::fprintf(stderr, "socket path too long\n"); return -1; }
     std::strncpy(addr.sun_path, path.c_str(), sizeof addr.sun_path - 1);
-    if (bind(srv, reinterpret_cast<struct sockaddr *>(&addr), sizeof addr) != 0) { std::perror("bind"); return -1; }
+    if (bind(srv, reinterpret_cast<struct sockaddr *>(&addr), sizeof addr) != 0) {
+        std::perror("bind");
+        close(srv);
+        return -1;
+    }
     chmod(path.c_str(), 0660);
-    if (listen(srv, 4) != 0) { std::perror("listen"); return -1; }
+    if (listen(srv, 4) != 0) {
+        std::perror("listen");
+        close(srv);
+        return -1;
+    }
     return srv;
+}
+
+// accept() that survives transient failures. Returns -1 only for errors that will not clear.
+int accept_client(int srv) {
+    for (;;) {
+        int c = accept(srv, nullptr, nullptr);
+        if (c >= 0) {
+            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &kClientTimeout, sizeof kClientTimeout);
+            setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &kClientTimeout, sizeof kClientTimeout);
+            return c;
+        }
+        switch (errno) {
+            case EINTR: case ECONNABORTED: case EPROTO: case EAGAIN:
+                continue;
+            case EMFILE: case ENFILE: case ENOBUFS: case ENOMEM:
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));   // out of resources for now
+                continue;
+            default:
+                std::perror("accept");
+                return -1;
+        }
+    }
+}
+
+// send() without SIGPIPE (a client that already closed must not kill the sidecar).
+void send_all(int c, const char *data, size_t len) {
+    while (len > 0) {
+        ssize_t n = send(c, data, len, MSG_NOSIGNAL);
+        if (n <= 0) return;   // closed or timed out: drop the reply
+        data += n;
+        len -= (size_t)n;
+    }
 }
 
 }  // namespace
@@ -34,15 +81,13 @@ int serve_status(const std::string &path, const std::function<std::string()> &pr
     int srv = listen_on(path);
     if (srv < 0) return 1;
     for (;;) {
-        int c = accept(srv, nullptr, nullptr);
+        int c = accept_client(srv);
         if (c < 0) {
-            if (errno == EINTR) continue;
-            std::perror("accept");
+            close(srv);
             return 1;
         }
         std::string line = provider();
-        ssize_t n = write(c, line.data(), line.size());
-        (void)n;
+        send_all(c, line.data(), line.size());
         close(c);
     }
 }
@@ -51,19 +96,23 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
     int srv = listen_on(path);
     if (srv < 0) return 1;
     for (;;) {
-        int c = accept(srv, nullptr, nullptr);
+        int c = accept_client(srv);
         if (c < 0) {
-            if (errno == EINTR) continue;
-            std::perror("accept");
+            close(srv);
             return 1;
         }
-        char buf[256];
-        ssize_t n = read(c, buf, sizeof buf - 1);
-        if (n > 0) {
-            buf[n] = '\0';
-            std::string reply = handler(std::string(buf, (size_t)n));
-            ssize_t w = write(c, reply.data(), reply.size());
-            (void)w;
+        // one line, up to kCmdMax bytes; a read may return part of it, so read until the newline
+        char buf[kCmdMax + 1];
+        size_t got = 0;
+        while (got < kCmdMax) {
+            ssize_t n = read(c, buf + got, kCmdMax - got);
+            if (n <= 0) break;   // EOF, timeout or error
+            got += (size_t)n;
+            if (std::memchr(buf, '\n', got)) break;
+        }
+        if (got > 0) {
+            std::string reply = handler(std::string(buf, got));
+            send_all(c, reply.data(), reply.size());
         }
         close(c);
     }

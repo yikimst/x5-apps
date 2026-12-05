@@ -5,6 +5,8 @@
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 #include <chrono>
+#include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -25,17 +27,23 @@ int main(int argc, char **argv) {
         else return 2;
     }
 
+    // a write to a closed client must return EPIPE, not kill the process
+    std::signal(SIGPIPE, SIG_IGN);
+
     InputState input;
+    // Both servers run for the life of the process. If either stops, exit at once so systemd restarts it
+    // (the command thread cannot be joined: it never returns).
     std::thread cmd([&input, cmd_path]() {
-        serve_commands(cmd_path, [&input](const std::string &line) {
+        int rc = serve_commands(cmd_path, [&input](const std::string &line) {
             bool receive = false;
             Blinker analyse = Blinker::None;
             if (!parse_set(line, receive, analyse)) return std::string("err\tbad command\n");
             input.update(receive, analyse, now_s());
             return std::string("ok\n");
         });
+        std::_Exit(rc ? rc : 1);
     });
+    cmd.detach();
     int rc = serve_status(status_path, [&input]() { return format_status(input.status(now_s())); });
-    cmd.join();
-    return rc;
+    std::_Exit(rc ? rc : 1);
 }
