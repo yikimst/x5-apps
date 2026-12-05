@@ -166,3 +166,10 @@
 4. 차에서 받기만 하는 단계의 CPU, 메모리 측정
 5. 차에서 MSDK 디코드 확인 후 추론 연결
 6. `lane_change_alert` Status 화면에 사이드카 상태 표시
+
+## 카메라 입력 (AVB 브리지)
+
+- 사이드카는 `libias-media_transport-avb_ufipc_bridge.so.1`을 `dlopen`으로 열고, `mgu-driverec-rx`와 같은 호출(`ias_avbbridge_create_receiver`, `ias_avbbridge_register_H264_cb`, `ias_avbbridge_destroy_receiver`)로 `media_transport.avb_streaming.1`을 받습니다.
+- 차에서 확인한 것(2026-12-05): 리시버 생성은 `hmi_5000`으로는 실패했고(UFIPC 소켓 `sin_ufip:mgu_ufipc 0660`에 접근 불가), root로는 됩니다. `mgu-driverec-rx`도 root로 실행됩니다. 그래서 서비스를 root로 두었습니다.
+- 패킷은 Annex B가 아니라 RTP(버전 2, 페이로드 타입 96)이고, 페이로드는 H.264 RFC 6184(단일 NAL, STAP-A, FU-A)입니다. 사이드카는 RTP 헤더를 떼고 NAL을 복원해 Annex B로 만든 뒤 픽처로 자릅니다. 픽처는 AUD가 없으면 파라미터셋/SEI/첫 슬라이스(`first_mb_in_slice == 0`)에서 나눕니다.
+- 호스트 검사: `make stream-test`(RTP 분할, STAP-A, 손실 조각, 비RTP 거부 포함).

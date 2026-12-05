@@ -12,7 +12,13 @@ const size_t kMaxPending = 1u << 20;   // input without a usable start code is d
 void AnnexBStream::take_nal(const uint8_t *p, size_t len, std::vector<StreamPicture> &out) {
     if (len == 0) return;
     const int type = p[0] & 0x1f;
-    if (type == 9 || !open_) {   // AUD: the picture before it is complete
+    const bool slice = type == 1 || type == 5;
+    // a new picture starts at an AUD, or, in a stream without AUDs (the camera's RTP stream), at a parameter
+    // set, a SEI or a first slice (first_mb_in_slice == 0: the first bit of the slice header is 1) once the
+    // picture has a slice: the picture before it is complete
+    const bool first_slice = slice && len > 1 && (p[1] & 0x80);
+    const bool new_pic = type == 9 || (cur_.slices > 0 && (type == 6 || type == 7 || type == 8 || first_slice));
+    if (!open_ || new_pic) {
         if (open_ && cur_.slices > 0) out.push_back(cur_);
         cur_ = StreamPicture();
         open_ = true;
@@ -24,7 +30,7 @@ void AnnexBStream::take_nal(const uint8_t *p, size_t len, std::vector<StreamPict
     }
     cur_.annexb.insert(cur_.annexb.end(), {0, 0, 0, 1});
     cur_.annexb.insert(cur_.annexb.end(), p, p + len);
-    if (type == 1 || type == 5) cur_.slices++;
+    if (slice) cur_.slices++;
     if (type == 6 && cur_.tag < 0) cur_.tag = sei_tag(p, len);
 }
 

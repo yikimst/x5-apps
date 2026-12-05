@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 #include "au_stream.h"
+#include "rtp_h264.h"
 #include "avb_source.h"
 #include "input_state.h"
 #include "status.h"
@@ -25,6 +26,8 @@ static double now_s() {
 // The camera's H.264 packets are split into pictures. A picture of a recorder pair (SEI tag 9 or 10) means the
 // camera is there (note_picture). Other pictures are not the recorder's view and count for nothing.
 struct CameraFeed {
+    RtpH264 rtp;                        // the AVB packets are RTP (H.264, RFC 6184)
+    std::vector<uint8_t> annexb;        // their NAL units, Annex B, for the splitter
     AnnexBStream stream;
     InputState *input = nullptr;
     unsigned long packets = 0, pictures = 0, recorder = 0;
@@ -44,7 +47,11 @@ static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
         for (uint32_t i = 0; i < size && i < 16; ++i) std::fprintf(stderr, " %02x", (unsigned)data[i]);
         std::fprintf(stderr, "\n");
     }
-    for (const StreamPicture &p : f->stream.feed(data, size)) {
+    f->annexb.clear();
+    const bool rtp = f->rtp.feed(data, size, f->annexb);
+    const uint8_t *in = rtp ? f->annexb.data() : data;   // a packet that is not RTP is taken as Annex B
+    const size_t inn = rtp ? f->annexb.size() : size;
+    for (const StreamPicture &p : f->stream.feed(in, inn)) {
         ++f->pictures;
         const bool pair = p.tag == 9 || p.tag == 10;
         if (pair) {
