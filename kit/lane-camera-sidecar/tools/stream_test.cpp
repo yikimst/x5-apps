@@ -5,6 +5,7 @@
 #include <vector>
 #include "../src/au_stream.h"
 #include "../src/rtp_h264.h"
+#include "../src/sps.h"
 
 static int failures = 0;
 static void check(bool ok, const char *what) {
@@ -154,7 +155,24 @@ static void rtp_tests() {
     check(!r.feed(junk.data(), junk.size(), sink), "RTP: not version 2 is refused");
 }
 
+static void sps_tests() {
+    // a 1920x1080 High profile SPS (cropped from 1088 lines), with a VUI frame rate
+    const uint8_t sps[] = {0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0, 0x44, 0x00, 0x00,
+                           0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc6, 0x58};
+    SpsInfo s;
+    check(parse_sps(sps, sizeof sps, s), "SPS: parses");
+    check(s.profile == 100 && s.level == 40, "SPS: High profile, level 4.0");
+    check(s.width == 1920 && s.height == 1080, "SPS: 1920x1080 after cropping");
+    // the same SPS behind an AUD, as find_sps sees it in the Annex B bytes
+    Bytes annexb = {0, 0, 0, 1, 0x09, 0xf0};
+    put_nal(annexb, Bytes(sps, sps + sizeof sps));
+    SpsInfo f;
+    check(find_sps(annexb.data(), annexb.size(), f) && f.width == 1920, "SPS: found in Annex B after an AUD");
+    check(!parse_sps(sps, 3, f), "SPS: a cut NAL unit is refused");
+}
+
 int main() {
+    sps_tests();
     rtp_tests();
     std::vector<uint8_t> s = build(6);
     std::vector<StreamPicture> whole = run(s, s.size());

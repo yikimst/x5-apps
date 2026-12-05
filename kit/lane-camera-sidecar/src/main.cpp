@@ -14,6 +14,7 @@
 #include <thread>
 #include "au_stream.h"
 #include "rtp_h264.h"
+#include "sps.h"
 #include "avb_source.h"
 #include "input_state.h"
 #include "status.h"
@@ -32,6 +33,7 @@ struct CameraFeed {
     InputState *input = nullptr;
     unsigned long packets = 0, pictures = 0, recorder = 0;
     bool flowing = false;   // set on the first packet from the bridge
+    bool sps_logged = false;
 };
 
 static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
@@ -51,6 +53,15 @@ static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     const bool rtp = f->rtp.feed(data, size, f->annexb);
     const uint8_t *in = rtp ? f->annexb.data() : data;   // a packet that is not RTP is taken as Annex B
     const size_t inn = rtp ? f->annexb.size() : size;
+    if (!f->sps_logged) {   // the stream's size and rate, once, from its SPS (not a decoder: only the log)
+        SpsInfo s;
+        if (find_sps(in, inn, s)) {
+            f->sps_logged = true;
+            std::fprintf(stderr, "camera stream: H.264 profile %d, level %d.%d, %dx%d, chroma %d, %s\n", s.profile,
+                         s.level / 10, s.level % 10, s.width, s.height, s.chroma,
+                         s.fps > 0 ? (std::to_string(s.fps).substr(0, 5) + " fps (VUI)").c_str() : "no frame rate in VUI");
+        }
+    }
     for (const StreamPicture &p : f->stream.feed(in, inn)) {
         ++f->pictures;
         const bool pair = p.tag == 9 || p.tag == 10;

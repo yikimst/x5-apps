@@ -14,7 +14,7 @@ CR       ?= ../renderd
 PYTHON   ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -111,9 +111,9 @@ $(BUILD)/host/yolo_decode_test: tools/yolo_decode_test.cpp src/yolo_decode.cpp s
 # Live stream splitter: synthetic pictures, fed in pieces of every size (host only).
 stream-test: $(BUILD)/host/stream_test
 
-$(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream.h src/sei.cpp src/sei.h src/rtp_h264.cpp src/rtp_h264.h
+$(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream.h src/sei.cpp src/sei.h src/rtp_h264.cpp src/rtp_h264.h src/sps.cpp src/sps.h
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
 	$@
 
 .PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test
