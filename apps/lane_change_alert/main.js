@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.67 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.68 (diagnostic)
+ * 0.1.68: the lane-camera-sidecar status (state, receive, analyse, phase, mapped, score, warn) is shown on the
+ *       Status page and at the bottom of the Lane Warning page, so it can be read without a PC.
  *
  * 0.1.67: the sidecar warning (status warn 1) starts the CWA gong, INTERMITTENT, until warn is 0 (stopGong);
  * the Settings item warnSound (off by default) enables it. The gong identifier and handle are not confirmed on the car.
@@ -260,7 +262,7 @@ mgu.run({
                 log.warn('drive log: ' + e);
             }
         }
-        driveLog('start', 'lane_change_alert 0.1.67');
+        driveLog('start', 'lane_change_alert 0.1.68');
         setInterval(() => driveLog('state', (dg.stalk && dg.stalk.value) || null), 500);
 
         // ----- lane-camera-sidecar control, every 0.5 s on its command socket:
@@ -291,6 +293,14 @@ mgu.run({
         //       (INTERMITTENT, repeats until stopGong), warn 0 stops it. Off unless Settings "warnSound". -----
         const STATUS_SOCK = '/dev/shm/lane-camera-sidecar/ctl.sock';
         let sidecarWarn = false, gongPlaying = false;
+        let sidecarSeen = null;   // { at, f }: the last read; f = the fields of the status line, or null when no answer
+        function sidecarText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return 'no answer (not running?), last try ' + ago(sidecarSeen.at, Date.now());
+            const f = sidecarSeen.f;
+            return 'state ' + f[2] + ', receive ' + f[3] + ', analyse ' + f[4] + ', phase ' + f[5] +
+                ', mapped ' + f[6] + ', score ' + f[7] + ', warn ' + f[8];
+        }
         function readSidecarWarn() {
             return new Promise((resolve) => {
                 let buf = '';
@@ -301,9 +311,10 @@ mgu.run({
                 c.on('end', () => done(buf));
                 c.on('error', () => done(null));
             }).then((line) => {
-                if (!line) return false;   // no sidecar, or no answer: no warning
-                const f = line.trim().split('\t');
-                return f.length >= 9 && f[0] === 'status' && f[8] === '1';
+                const f = line && line.trim() ? line.trim().split('\t') : null;
+                const ok = !!f && f.length >= 9 && f[0] === 'status';
+                sidecarSeen = { at: Date.now(), f: ok ? f : null };
+                return ok && f[8] === '1';   // no sidecar, or no answer: no warning
             });
         }
         function updateGong(warn) {
@@ -367,6 +378,15 @@ mgu.run({
                 .then(() => dgDone(name, true), (e) => dgDone(name, false, e));
         }
         function dgCount(name) { return dg[name] ? dg[name].n : 0; }
+        // the diagnostic signals on the Status page: only the ones that arrive (a signal that never came is not shown)
+        function receivedRows(now) {
+            const out = [];
+            if (dgCount('bounds') > 0) out.push(['Lane boundaries', 'arrived ' + dgCount('bounds') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')]);
+            const lc = [['laneChange', 'info'], ['fused', 'fused'], ['lanes', 'lanes'], ['bound', 'bound']]
+                .filter((q) => dgCount(q[1]) > 0).map((q) => q[0] + ' ' + dgCount(q[1]));
+            if (lc.length) out.push(['LC info', lc.join(', ')]);
+            return out;
+        }
         // the power state, logged when it changes: the reads above can be compared with the car's state
         let powerState = '';
         ctx.signals.watch(SIG_LIFECYCLE, 'Front', {
@@ -421,11 +441,11 @@ mgu.run({
             cv.fillRect(48, 98, 1504, 2, t.track);
             // the last refusal's full text, in two lines of 110 characters
             const reason = stats.lastGongError || '';
-            const reasonLines = [reason.slice(0, 110), reason.slice(110, 220)];
+            const reasonLines = [reason.slice(0, 90), reason.slice(90, 180)];
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
-                ['Lane boundaries', 'arrived ' + dgCount('bounds') + (dg.bounds && dg.bounds.ok === false ? ' (NOT subscribed)' : '') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')],
-                ['LC info', 'laneChange ' + dgCount('info') + ', fused ' + dgCount('fused') + ', lanes ' + dgCount('lanes') + ', bound ' + dgCount('bound')],
+                ['Sidecar', sidecarText()],
+                ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
                 ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
                 ['Reason', reasonLines[0] || '-'],
@@ -433,9 +453,10 @@ mgu.run({
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
             ];
             rows.forEach((row, i) => {
-                const y = 124 + i * 22;
-                cv.text(row[0], 48, y, 20, t.dim);
-                cv.text(row[0] === 'Reason' || row[0] === '' ? row[1] : trim(row[1], 92), row[0] === '' ? 48 : 380, y, row[0] === '' ? 20 : 22, t.text);
+                const y = 130 + i * 44;
+                const second = row[0] === '';   // the second line of the reason
+                if (!second) cv.text(row[0], 48, y, 28, t.dim);
+                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 80), second ? 48 : 330, y, 28, t.text);
             });
             cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
             cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
@@ -552,6 +573,7 @@ mgu.run({
             const lever = leverSide();
             const near = null;   // no side object input since 0.1.62
             const state = paintWarn(cv, t, { lever: lever, near: near, objectsKnown: false, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), flashOn: (Date.now() % 1000) < 500 });
+            cv.text('Sidecar: ' + trim(sidecarText(), 110), 48, 504, 20, t.dim);
             if (state !== warnState) {
                 warnState = state;
                 fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' near ' + (near ? 'X ' + near.x + ' Y ' + near.y : '-'));
