@@ -8,7 +8,7 @@ Requires=lane-camera-sidecar.socket
 After=lane-camera-sidecar.socket
 
 [Service]
-ExecStart=/var/opt/lane-camera-sidecar/lane-camera-sidecar
+ExecStart=/var/opt/lane-camera-sidecar/current/lane-camera-sidecar
 User=hmi_5000
 Group=hmi_5000
 Restart=on-failure
