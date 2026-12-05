@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Skeleton. User and group are NOT verified on the car yet. The real service
+# needs render-node access (/dev/dri/renderD128, video group) and read access
+# to /dev/shm/mgu-video-drplay (group mgu_driverec, per setup.sh).
+[Unit]
+Description=lane-camera-sidecar: side-vehicle presence from recorder frames
+Requires=lane-camera-sidecar.socket
+After=lane-camera-sidecar.socket
+
+[Service]
+ExecStart=/var/opt/lane-camera-sidecar/lane-camera-sidecar
+User=hmi_5000
+Group=hmi_5000
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

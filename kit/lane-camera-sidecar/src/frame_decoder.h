@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Decoder interface for the sidecar. The caller gives one access unit (one picture:
+// SPS, PPS, SEI and the slice, as Annex B) and gets back the decoded frame as NV12.
+// Implementations: host (PC) and the head unit (MSDK/VA-API, to be written).
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+struct Frame {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> nv12;   // Y plane, then interleaved UV; width * height * 3 / 2 bytes
+};
+
+class FrameDecoder {
+public:
+    virtual ~FrameDecoder() {}
+    // Returns false if the picture could not be decoded.
+    virtual bool decode(const std::vector<uint8_t> &annexb, Frame &out) = 0;
+};

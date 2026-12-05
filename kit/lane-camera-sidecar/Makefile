@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# lane-camera-sidecar: skeleton.
+#
+#   make host     quick build on this machine (WSL Ubuntu 22.04 is fine for this)
+#   make target   head-unit build inside the Ubuntu 18.04 image that
+#                 waze-on-cluster and cluster-render use (gcc 7.5, glibc 2.27),
+#                 then tools/check_unit_abi.py. Needs Docker in WSL.
+#   make check BIN=path   the unit ABI check alone
+
+CXX      ?= c++
+CXXFLAGS  = -std=c++14 -O2 -Wall -Wextra -Werror
+BUILD    ?= build
+CR       ?= ../renderd
+PYTHON   ?= python3
+JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
+
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp
+
+# The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
+IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
+DOCKER_IMAGE = docker image inspect $(IMAGE) >/dev/null 2>&1 || \
+	docker build --platform linux/amd64 -t $(IMAGE) $(CR)/docker
+
+host: $(BUILD)/host/lane-camera-sidecar
+
+$(BUILD)/host/lane-camera-sidecar: $(SRC)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ $(SRC) -pthread
+
+target:
+	$(DOCKER_IMAGE)
+	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
+		-v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
+		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
+
+target-in-docker: $(BUILD)/target/lane-camera-sidecar
+	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
+
+$(BUILD)/target/lane-camera-sidecar: $(SRC)
+	@mkdir -p $(dir $@)
+	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) -pthread
+	strip $@
+
+check:
+	$(PYTHON) tools/check_unit_abi.py $(BIN)
+
+clean:
+	rm -rf $(BUILD)
+
+INTERP = /lib/ld-linux-x86-64.so.2
+
+# Host-only offline tool: splits a recorder clip into pictures, reads the SEI tags.
+tool: $(BUILD)/host/clip_inspect
+
+$(BUILD)/host/clip_inspect: tools/clip_inspect.cpp src/ts_demux.cpp src/ts_demux.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/clip_inspect.cpp src/ts_demux.cpp
+
+# Trigger logic: scripted drives through LaneLogic (host only).
+logic-test: $(BUILD)/host/logic_test
+
+$(BUILD)/host/logic_test: tools/logic_test.cpp src/lane_logic.cpp src/lane_logic.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/logic_test.cpp src/lane_logic.cpp
+	$@
+
+# Host decoder test: decodes the pictures written by clip_inspect --dump (needs ffmpeg).
+decode-test: $(BUILD)/host/decode_test
+
+$(BUILD)/host/decode_test: tools/decode_test.cpp src/frame_decoder.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/decode_test.cpp
+
+# Recovery point SEI for intra pictures, checked by decoding the dumped pictures (needs ffmpeg).
+au-prep-test: $(BUILD)/host/au_prep_test
+
+$(BUILD)/host/au_prep_test: tools/au_prep_test.cpp src/au_prep.cpp src/au_prep.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/au_prep_test.cpp src/au_prep.cpp
+
+# Pipeline check on dumped pictures: LaneLogic -> picks -> prepare_picture -> ffmpeg (host only).
+pipeline-test: $(BUILD)/host/pipeline_test
+
+$(BUILD)/host/pipeline_test: tools/pipeline_test.cpp src/pipeline.cpp src/pipeline.h src/ts_demux.cpp src/ts_demux.h src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/au_prep.h src/lane_logic.h src/frame_decoder.h src/inferencer.h src/motion_inferencer.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/pipeline_test.cpp src/pipeline.cpp src/ts_demux.cpp src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp
+
+# Status line format check (host only).
+status-test: $(BUILD)/host/status_test
+
+$(BUILD)/host/status_test: tools/status_test.cpp src/status.cpp src/status.h src/input_state.cpp src/input_state.h src/lane_logic.cpp src/lane_logic.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/status_test.cpp src/status.cpp src/input_state.cpp src/lane_logic.cpp
+	$@
+
+# Detect wiring and postprocess checks (host only); reference tensors are in build/ref (see README).
+detect-test: $(BUILD)/host/detect_test $(BUILD)/host/yolo_decode_test
+
+$(BUILD)/host/detect_test: tools/detect_test.cpp src/detect_inferencer.cpp src/detect_inferencer.h src/detector.h src/nv12.cpp src/nv12.h src/yolo_decode.cpp src/yolo_decode.h src/inferencer.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/detect_test.cpp src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp
+	$@ build/ref/f_015_L_out.bin build/ref/f_015_R_out.bin
+
+$(BUILD)/host/yolo_decode_test: tools/yolo_decode_test.cpp src/yolo_decode.cpp src/yolo_decode.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ tools/yolo_decode_test.cpp src/yolo_decode.cpp
+	$@ build/ref/f_015_L_out.bin 2100 build/ref/f_015_L_expect.txt
+	$@ build/ref/f_015_R_out.bin 2100 build/ref/f_015_R_expect.txt
+
+.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test

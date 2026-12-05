@@ -1,0 +1,41 @@
+{
+  "id": "lane-camera-sidecar",
+  "kind": "tool",
+  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "title": "Lane camera sidecar",
+  "description": "Reads the drive recorder's camera frames from RAM and reports side-vehicle presence for the lane change alert app. Installed with that app; the app reads its status over a local socket.",
+  "requires": {
+    "mgu-deploy": "0.8.35"
+  },
+  "uninstallable": true,
+  "mguHmi": [
+    "ID7"
+  ],
+  "files": [
+    {
+      "path": "lane-camera-sidecar",
+      "mode": "0755"
+    }
+  ],
+  "units": [
+    {
+      "name": "lane-camera-sidecar.socket"
+    },
+    {
+      "name": "lane-camera-sidecar.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "lane-camera-sidecar.socket",
+      "target": "sockets.target"
+    }
+  ],
+  "recmgr": [
+    "lane-camera-sidecar"
+  ],
+  "restart": [
+    "lane-camera-sidecar.service"
+  ]
+}

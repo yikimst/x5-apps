@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Status line of the sidecar, protocol v1 (see README). Pure formatting, no I/O.
+#pragma once
+
+#include <string>
+#include "lane_logic.h"
+
+struct SidecarStatus {
+    std::string state = "stub";   // stub (no source yet), ok (pipeline running)
+    std::string receive = "na";   // 0, 1 or na
+    std::string analyse = "na";   // left, right, none or na
+    bool has_phase = false;
+    Phase phase = Phase::NotReceiving;
+    bool mapped = false;          // both pair tags are set
+    bool has_score = false;
+    double score = 0.0;
+    bool warn = false;
+};
+
+// One line, tab-separated, ended by '\n':
+//   status \t 1 \t state \t receive 0|1|na \t analyse left|right|none|na \t phase|na \t mapped 0|1 \t score|na \t warn 0|1
+std::string format_status(const SidecarStatus &s);
