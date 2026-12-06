@@ -319,5 +319,12 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 변경한 소스는 `-std=c++14 -Wall -Wextra -Werror`로 호스트 컴파일을 통과했습니다(`ff_h264.cpp`는 빌드용 FFmpeg 4.4.2 헤더로).
 
 미완료(차에서 해야 함):
-- 배포 바이너리(`kit/lane-camera-sidecar/lane-camera-sidecar`)는 아직 0.1.12 빌드입니다. WSL에서 `make target`으로 0.1.13을 빌드하고 같은 경로로 복사해 커밋해야 0.1.13이 배포됩니다.
+- 배포 바이너리는 0.1.13 빌드로 교체했습니다(아래 「배포 바이너리 (0.1.13)」 항목).
 - 차 로그에서 `decoded`가 0이 아닌지 확인하고, 디코드 시간과 추론 시간을 측정합니다.
+
+## 배포 바이너리 (0.1.13, 2026-12-06)
+
+- WSL에서 `make target`으로 빌드한 0.1.13 바이너리를 `kit/lane-camera-sidecar/lane-camera-sidecar`로 복사해 커밋했습니다. 이전 0.1.12 바이너리를 대체합니다.
+- 검사: `tools/check_unit_abi.py` 통과. 바이너리에 `current/yolo11n_640_ncnn` 기본 경로와 새 디코드 경로 문자열이 들어 있는 것을 확인했습니다.
+- sha256: b405f9d7e53639629f144588673e5ab3b19c2228933c7e42adbd6134d6c73516
+- 차에서 확인할 것: `decoded` 값이 0이 아닌지, `decoder: FFmpeg H.264 ready` 로그가 나오는지, 디코드와 추론 시간.
