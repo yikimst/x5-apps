@@ -13,6 +13,7 @@ struct Verdict {
     double score = 0.0;         // score of the chosen region; engine-specific
     double score_left = 0.0;    // mosaic left half (x 0..639), for logs and tuning
     double score_right = 0.0;   // mosaic right half (x 640..1279)
+    int skipped = 0;            // motion check: samples in the window with too little overlap to compare (0.1.22)
     std::vector<Detection> detections;   // detector engines: rear picture boxes in mosaic pixels (logs)
     std::vector<Detection> side_detections;   // side picture boxes in mosaic pixels (logs; not in the decision)
 };

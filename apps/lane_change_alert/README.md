@@ -97,3 +97,19 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - Status 페이지에서 `Lane boundaries` 줄과 LaneBoundaries 구독을 없앴습니다.
 - `Sidecar` 줄 아래에 `Analysis` 줄을 넣었습니다. 사이드카의 마지막 분석 줄(상태 소켓 11번째 필드, 사이드카 0.1.14)을 줄여 쓰지 않고 보여 줍니다. 분석은 깜박이를 켠 때 0.3 s마다 나오므로, 화면에는 가장 최근 분석이 보이고 전체 기록은 사이드카 journal에 있습니다.
 - 값 열을 x 280으로 옮기고 글자 크기를 22로 줄였으며, 자르는 길이를 100자로 늘렸습니다. 차 화면에서 줄 길이가 맞는지 확인해야 합니다.
+
+## 0.1.73 (2026-12-06): Log 탭에 사이드카 로그 표시
+
+- Log 탭은 이제 사이드카의 로그를 보여 줍니다. 1초마다 `ctl.sock`에 `log` 요청을 보내 사이드카의 최근 줄을 받습니다(사이드카 0.1.21 이상).
+- 앱 로그(`lane_change_alert.log`)의 구독 신호 줄은 Log 탭에서 빠졌습니다. 앱 로그 파일 자체는 그대로 쌓입니다.
+- 사이드카가 응답하지 않으면 제목에 "(no answer from the sidecar)"가 붙습니다. 0.1.21보다 오래된 사이드카는 `log` 요청에 상태 줄로 답하므로 그 줄이 그대로 보입니다.
+- 스크롤(드래그)은 사이드카 줄 기준으로 동작합니다.
+
+## 0.1.74 (2026-12-06): 차량 속도를 사이드카로 전달
+
+- 목적: 사이드카 0.1.22의 속도 적응형 검사가 기대 이동량을 쓰려면 차량 속도가 필요합니다. 기존 `set` 줄과 같은 주기(0.5 s)로 명령 소켓에 한 줄씩 보냅니다.
+- 전송: `speed\t<km/h, 소수 한 자리 | na>\n`. 속도는 기존 `speedKmh`(Vehicle2 `statusCarSpeed2`, `speedVehicleCentreOfGravity`)입니다. 속도를 모르면 `na`를 보냅니다.
+- 구조: `sendSidecarLine()`이 한 줄을 한 연결로 보내고, `sendSidecar()`가 `set`과 `speed` 두 줄을 보냅니다. 기존 `set` 줄의 내용과 주기는 바뀌지 않았습니다.
+- CPU: 0.5 s마다 연결 두 개를 여는 비용뿐입니다. 차에서 부하는 아직 측정하지 않았습니다.
+- 호환: 0.1.22보다 오래된 사이드카는 `speed` 줄에 `err`로 답하지만 앱은 이를 쓰지 않습니다.
+- 버전: `app.json`과 `main.js` 0.1.74. 설치 후 Log 탭에서 사이드카 `analysis` 줄의 `speed` 값이 앱 속도와 맞는지 확인합니다. 빌드는 `python3 kit/tools/build.py lane_change_alert`입니다. 커밋과 푸시는 하지 않았습니다.

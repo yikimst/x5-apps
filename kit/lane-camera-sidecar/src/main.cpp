@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.19: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
-// The UI app sends the control (receive on/off, side to analyse) on a command socket; the status socket
-// answers the state (protocol v1). Pictures go to a worker thread, so the AVB callback never waits for
-// decoding or inference.
-//   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--avb STREAM] [--no-avb] [--model DIR]
+// lane-camera-sidecar 0.1.26: camera (AVB) -> pictures -> pipeline (motion check, 5 fps per pair, 2 s) -> warning.
+// The UI app sends the control on a command socket: "set" (receive on/off, side to analyse) and "speed"
+// (the car speed, km/h or na). The status socket answers the state (protocol v1). Pictures go to a worker
+// thread, so the AVB callback never waits for decoding or the check. 0.1.22 removed the YOLO detector from
+// the run path (the files stay; --model is accepted and ignored).
+//   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--avb STREAM] [--no-avb] [--keep-loop-filter] [--model DIR]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
-//     model   default /var/opt/lane-camera-sidecar/current/yolo11n_320_int8_ncnn (YOLO11n 320 int8 ncnn, installed by component.json)
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -31,12 +31,9 @@
 #include "sps.h"
 #include "status.h"
 #include "status_server.h"
+#include "log_tap.h"
 #ifdef LCS_FFMPEG
 #include "ff_frame_decoder.h"
-#endif
-#ifdef LCS_NCNN
-#include "detect_inferencer.h"
-#include "ncnn_detector.h"
 #endif
 
 namespace {
@@ -90,16 +87,18 @@ public:
                 q_.pop_front();
             }
             apply_control();
-            PipelineResult r = pipe_.on_picture(job.tag, job.t_s, job.index, std::move(job.annexb));
+            const double job_speed = input_.speed(now_s());
+            PipelineResult r = pipe_.on_picture(job.tag, job.t_s, job.index, std::move(job.annexb), job_speed);
             const double t = now_s();
             input_.set_result(r.phase, r.analysed, r.analysed && r.verdict.warn, r.analysed, r.verdict.score, t);
             if (!r.analysed) continue;
             ++analysed_;
             // every analysis, for the UI's Status page (the journal gets the same text, not every one)
-            char text[200];
-            std::snprintf(text, sizeof text, "analysis %lu: %s, score %.2f, picks %zu, decoded %zu, decode %.0f ms, infer %.0f ms",
-                          analysed_, r.verdict.warn ? "WARN" : "clear", r.verdict.score, r.picks, r.decoded,
-                          r.decode_ms, r.infer_ms);
+            char text[240];
+            std::snprintf(text, sizeof text,
+                          "analysis %lu: %s, share %.2f, skip %d, speed %.0f km/h, %.1f fps, picks %zu, decoded %zu, decode %.0f ms, check %.1f ms",
+                          analysed_, r.verdict.warn ? "WARN" : "clear", r.verdict.score, r.verdict.skipped, job_speed,
+                          r.fps, r.picks, r.decoded, r.decode_ms, r.infer_ms);
             input_.set_analysis(text);
             if (r.verdict.warn != last_warn_ || analysed_ % 300 == 1) {
                 std::fprintf(stderr, "%s (left %.2f right %.2f)\n", text, r.verdict.score_left, r.verdict.score_right);
@@ -195,41 +194,34 @@ int main(int argc, char **argv) {
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string avb_stream = "media_transport.avb_streaming.1";
-    std::string model_dir = "/var/opt/lane-camera-sidecar/current/yolo11n_320_int8_ncnn";
+    std::string model_dir;   // 0.1.22: not used (the detector is off); accepted for old service files
     bool use_avb = true;
+    bool keep_loop_filter = false;   // 0.1.23: --keep-loop-filter decodes with the deblocking filter (A/B)
+    (void)keep_loop_filter;          // used by the FFmpeg decoder (LCS_FFMPEG) only
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
         else if (!std::strcmp(argv[i], "--avb") && i + 1 < argc) avb_stream = argv[++i];
         else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) model_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
+        else if (!std::strcmp(argv[i], "--keep-loop-filter")) keep_loop_filter = true;
         else return 2;
     }
+
+    // the sidecar's log lines are kept for the status socket's "log" request, from the first line on (0.1.21)
+    log_tap().start();
 
     // a write to a closed client must return EPIPE, not kill the process
     std::signal(SIGPIPE, SIG_IGN);
 
     std::unique_ptr<FrameDecoder> decoder(new NullFrameDecoder());
-    std::unique_ptr<Inferencer> engine(new NullInferencer());
+    std::unique_ptr<Inferencer> engine(new NullInferencer());   // 0.1.22: the motion check does not use it
 #ifdef LCS_FFMPEG
     {
         std::unique_ptr<FfFrameDecoder> ff(new FfFrameDecoder());
         std::string err;
-        if (ff->open(&err)) decoder = std::move(ff);
+        if (ff->open(&err, !keep_loop_filter, true)) decoder = std::move(ff);
         else std::fprintf(stderr, "decoder: %s\n", err.c_str());
-    }
-#endif
-#ifdef LCS_NCNN
-    // the detector lives as long as the process (the sidecar exits with _Exit)
-    std::unique_ptr<NcnnDetector> detector(new NcnnDetector());
-    {
-        std::string err;
-        if (detector->open(model_dir, 320, 0.25f, 0.45f, 1, &err)) {
-            engine.reset(new DetectInferencer(*detector, 320, 0.25f, 0.45f, DetectRule()));
-            std::fprintf(stderr, "detector: ncnn, model %s\n", model_dir.c_str());
-        } else {
-            std::fprintf(stderr, "detector: %s\n", err.c_str());
-        }
     }
 #endif
 
@@ -239,7 +231,7 @@ int main(int argc, char **argv) {
     feed.input = &input;
 
     LogicConfig cfg;   // the pair tags are fixed: rear 9, side 10 (lane_logic.h)
-    Pipeline pipe(cfg, *decoder, *engine);
+    Pipeline pipe(cfg, *decoder, *engine, true);   // motion check (0.1.22)
     PictureWorker worker(pipe, input);
     feed.worker = &worker;
     std::thread wt([&worker]() { worker.run(); });
@@ -261,6 +253,12 @@ int main(int argc, char **argv) {
     // (the command thread cannot be joined: it never returns).
     std::thread cmd([&input, cmd_path]() {
         int rc = serve_commands(cmd_path, [&input](const std::string &line) {
+            if (line.compare(0, 6, "speed\t") == 0) {   // the car speed from the UI app (0.1.22)
+                double kmh = -1.0;
+                parse_speed(line, kmh);
+                input.set_speed(kmh, now_s());
+                return std::string("ok\n");
+            }
             bool receive = false;
             Blinker analyse = Blinker::None;
             if (!parse_set(line, receive, analyse)) return std::string("err\tbad command\n");
@@ -270,6 +268,9 @@ int main(int argc, char **argv) {
         std::_Exit(rc ? rc : 1);
     });
     cmd.detach();
-    int rc = serve_status(status_path, [&input]() { return format_status(input.status(now_s())); });
+    int rc = serve_status(status_path, [&input](const std::string &request) {
+        if (request.compare(0, 3, "log") == 0) return log_tap().dump(200);
+        return format_status(input.status(now_s()));
+    });
     std::_Exit(rc ? rc : 1);
 }

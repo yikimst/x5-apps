@@ -1,6 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.72 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.74
+ * 0.1.74: the car speed goes to the sidecar every 0.5 s (command socket line "speed\t<km/h|na>", sidecar 0.1.22),
+ *       for the sidecar's speed-adaptive motion check.
+ * 0.1.72 (diagnostic)
+ * 0.1.73: the Log page shows the sidecar's own log (its newest lines, from its status socket "log" request, sidecar 0.1.21),
+ *       not the app log lines of the subscribed signals.
  * 0.1.72: the Status page: the Lane boundaries row and its LaneBoundaries subscription are removed; a new Analysis row under
  *       Sidecar shows the sidecar's last analysis (status field 11, sidecar 0.1.14) in full; the value column is wider (smaller font).
  * 0.1.71: the Live Lane page is removed; the pages are Status, Log, Lane Warning. The lanes and boundary
@@ -170,24 +175,10 @@ mgu.run({
         const events = [];
         const PAGES = ['Status', 'Log', 'Lane Warning'];
         let page = 0;
-        let logCache = null, logCacheAt = 0;
+        let sidecarLines = [], sidecarLinesAt = 0;   // the sidecar's log lines and when they were last read
         let lastDrawAt = 0;   // when the screen was last drawn
         const LOG_ROWS = 18, LOG_LINE_H = 19;
         let logY = 0, logDrag = null;   // lines scrolled back from the newest; the drag in progress
-
-        // the last n lines of the app log (reads only the end of the file, at most 32 KB)
-        function tailLog(file, n) {
-            try {
-                const fd = fs.openSync(file, 'r');
-                const size = fs.fstatSync(fd).size, len = Math.min(size, 32768);
-                const buf = Buffer.alloc(len);
-                fs.readSync(fd, buf, 0, len, size - len);
-                fs.closeSync(fd);
-                return buf.toString('utf8').split('\n').filter(Boolean).slice(-n);
-            } catch (e) {
-                return ['(no log file yet: ' + (e && e.code ? e.code : e) + ')'];
-            }
-        }
 
         // page tabs in the car's header (only the HMI header takes them)
         function tabs(cv, t) {
@@ -195,20 +186,15 @@ mgu.run({
             G.frame(cv.raw || cv, t, PAGES, page, []);
         }
 
-        // the Log page: only the DG lines of the signals that are subscribed now (NO_LOG signals are never written)
-        function loggedLine(l) {
-            const tags = Object.keys(dg).filter((k) => dg[k].ok === true && !NO_LOG[k]);
-            return tags.length > 0 && new RegExp('DG (' + tags.join('|') + ') ').test(l);
-        }
-        // the Log page: the app log's last lines, re-read at most every 2 s
+        // the Log page: the sidecar's own log lines (its newest, read every second over the status socket, 0.1.73)
         function drawLog(cv, t) {
-            const now = Date.now();
-            if (!logCache || now - logCacheAt > 2000) { logCache = tailLog(LOG_FILE, 400).filter(loggedLine); logCacheAt = now; }
-            const n = logCache.length, max = Math.max(0, n - LOG_ROWS);
+            const lines = sidecarLines;
+            const n = lines.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
-            cv.text('App log, lines ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest'), 48, 124, 20, t.dim);
-            logCache.slice(start, end).forEach((l, i) => cv.text(trim(l, 150), 48, 150 + i * LOG_LINE_H, 16, t.text));
+            const state = sidecarLinesAt ? '' : ' (no answer from the sidecar)';
+            cv.text('Sidecar log, lines ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 48, 124, 20, t.dim);
+            lines.slice(start, end).forEach((l, i) => cv.text(trim(l, 150), 48, 150 + i * LOG_LINE_H, 16, t.text));
         }
         const stats = {
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
@@ -282,16 +268,22 @@ mgu.run({
             const v = Number(settings.get('speedThreshold'));
             return [10, 15, 20, 25, 30, 35, 40].indexOf(v) >= 0 ? v : 25;
         }
-        function sendSidecar() {
-            const receive = speedKmh !== null && speedKmh >= speedThreshold();
-            const side = receive ? (leverSide() || 'none') : 'none';
+        // one line per connection to the sidecar's command socket (0.1.74: the speed goes with the control)
+        function sendSidecarLine(line) {
             try {
                 const c = net.connect(SIDECAR_CMD);
                 c.on('error', () => { /* sidecar not running: ignore */ });
-                c.end('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
+                c.end(line);
             } catch (e) {
                 log.warn('sidecar: ' + e);
             }
+        }
+        function sendSidecar() {
+            const receive = speedKmh !== null && speedKmh >= speedThreshold();
+            const side = receive ? (leverSide() || 'none') : 'none';
+            sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
+            // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
+            sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');
         }
         setInterval(sendSidecar, 500);
 
@@ -359,6 +351,25 @@ mgu.run({
                 sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
             }
         }
+        // the sidecar's log: the status socket answers a "log" request with its newest lines (sidecar 0.1.21)
+        function readSidecarLog() {
+            return new Promise((resolve) => {
+                let buf = '';
+                const c = net.connect(STATUS_SOCK);
+                const done = (text) => { resolve(text); c.destroy(); };
+                c.setTimeout(1000, () => done(null));
+                c.on('connect', () => c.write('log\n'));
+                c.on('data', (d) => { buf += d.toString(); });
+                c.on('end', () => done(buf));
+                c.on('error', () => done(null));
+            }).then((text) => {
+                if (text === null) return;
+                sidecarLines = text.split('\n').filter(Boolean);
+                sidecarLinesAt = Date.now();
+            });
+        }
+        setInterval(() => { readSidecarLog().catch(() => {}); }, 1000);
+
         let warnBusy = false;
         setInterval(() => {
             if (warnBusy) return;
@@ -610,7 +621,7 @@ mgu.run({
             if (page !== 1) return false;
             if (phase === 1) { logDrag = { y: y, start: logY }; return true; }
             if (phase === 2 && logDrag) {
-                const max = Math.max(0, (logCache ? logCache.length : 0) - LOG_ROWS);
+                const max = Math.max(0, sidecarLines.length - LOG_ROWS);
                 logY = Math.max(0, Math.min(max, logDrag.start + Math.round((y - logDrag.y) / LOG_LINE_H)));
                 render();
                 return true;

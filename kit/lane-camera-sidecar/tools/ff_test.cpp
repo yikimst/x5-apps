@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ff_test: decodes an Annex B H.264 file on the unit with the sidecar's FFmpeg decoder. The file is cut into access
-// units at each AUD (NAL type 9). Usage: ff_test <file.h264> [sw]   (sw: software decoding, no VA-API)
+// units at each AUD (NAL type 9). Usage: ff_test <file.h264>   (software decoding)
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -30,7 +30,6 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "usage: ff_test <file.h264> [sw]\n");
         return 2;
     }
-    const bool vaapi = !(argc > 2 && std::strcmp(argv[2], "sw") == 0);
     FILE *fp = std::fopen(argv[1], "rb");
     if (!fp) {
         std::fprintf(stderr, "ff_test: cannot open %s\n", argv[1]);
@@ -46,11 +45,11 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i + 4 <= all.size(); ++i)
         if (all[i] == 0 && all[i + 1] == 0 && all[i + 2] == 1 && (all[i + 3] & 0x1f) == 9) aud.push_back(i);
     std::fprintf(stderr, "ff_test: %zu bytes, %zu access units, %s\n", all.size(), aud.size(),
-                 vaapi ? "VA-API" : "software");
+                 "software");
 
     FfH264Decoder dec;
     std::string err;
-    if (!dec.open(&err, vaapi)) {
+    if (!dec.open(&err)) {
         std::fprintf(stderr, "ff_test: open failed: %s\n", err.c_str());
         return 1;
     }

@@ -9,12 +9,16 @@
 
 CXX      ?= c++
 CXXFLAGS  = -std=c++14 -O2 -Wall -Wextra -Werror
+# 0.1.23: the unit's own code (the target build only; the host build and the tools keep CXXFLAGS).
+# -march=silvermont: the Atom x7-A3960 is Goldmont Plus; gcc 7.5 (the unit's build image) does not know goldmont,
+# silvermont is its predecessor (SSE4.2, no AVX) and is accepted. -O3: vectorises; -flto: link-time optimisation.
+TARGET_OPT = -march=silvermont -O3 -flto
 BUILD    ?= build
 CR       ?= ../renderd
 PYTHON   ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/pipeline.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/pipeline.cpp src/motion_flow.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -35,35 +39,21 @@ target:
 	# the ABI check runs on the host: the renderer image has no python3
 	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
 
-target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/va_probe $(BUILD)/target/gpu_test $(BUILD)/target/ff_test $(BUILD)/target/ort_bench
+target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/ff_test
 
-$(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h src/h264_decoder.h
+$(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h
 	@mkdir -p $(dir $@)
 	g++ $(CXXFLAGS) $(FF_CXX) -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ tools/ff_test.cpp src/ff_h264.cpp $(FF_LD) -pthread -ldl
 
-$(BUILD)/target/gpu_test: tools/gpu_test.cpp src/h264_decoder.cpp src/h264_decoder.h src/au_prep.cpp src/au_prep.h
-	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) -DLCS_DECODE -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ tools/gpu_test.cpp src/h264_decoder.cpp src/au_prep.cpp -pthread -ldl
-
-$(BUILD)/target/va_probe: tools/va_probe.cpp
-	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ tools/va_probe.cpp -ldl
-
-# The unit build: FFmpeg (software H.264), ncnn (YOLO11n, CPU) and the detector. Needs the ncnn library first
-# (tools/build_ncnn.sh into $(NCNN_INSTALL)) and the FFmpeg libraries (make ffmpeg).
+# The unit build: FFmpeg (software H.264) only. 0.1.25: ncnn and the YOLO detector are no longer in the run path
+# (motion check, 0.1.22); their sources stay in src/ and the ncnn bench target below, but the unit build does not
+# compile or link them, so it needs no ncnn library. Needs the FFmpeg libraries (make ffmpeg).
 NCNN_INSTALL ?= $(BUILD)/ncnn-target
-DET_SRC = src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp src/ncnn_detector.cpp src/ff_frame_decoder.cpp
+DET_SRC = src/ff_frame_decoder.cpp
 
 $(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/ff_h264.cpp src/ff_h264.h src/ff_frame_decoder.h
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(EXTRA_CXXFLAGS) $(FF_CXX) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/ff_h264.cpp $(NCNN_INSTALL)/lib/libncnn.a $(FF_LD) -pthread -ldl
-	strip $@
-
-# ONNX Runtime 1.20.1 (third_party/onnxruntime/lib, dlopen at run time). The 1.31 C API header
-# needs C++17 for its noexcept typedefs; the runtime API version is pinned to 20 in ort_detector.cpp.
-$(BUILD)/target/ort_bench: tools/ort_bench.cpp src/ort_detector.cpp src/ort_detector.h src/detector.h src/yolo_decode.cpp src/yolo_decode.h
-	@mkdir -p $(dir $@)
-	g++ -std=c++17 -O2 -Wall -Wextra -Werror -isystem third_party/onnxruntime/include -Isrc -Wl,--dynamic-linker=$(INTERP) -o $@ tools/ort_bench.cpp src/ort_detector.cpp src/yolo_decode.cpp -pthread -ldl
+	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(FF_CXX) -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/ff_h264.cpp $(FF_LD) -pthread -ldl
 	strip $@
 
 # ncnn (CPU, the head unit's SSE4.2 path). The library is built once by tools/build_ncnn.sh into
@@ -84,7 +74,7 @@ clean:
 
 INTERP = /lib/ld-linux-x86-64.so.2
 
-# FFmpeg for the unit (make ffmpeg): static libavcodec and libavutil, linked into the binary (no VA-API)
+# FFmpeg for the unit (make ffmpeg): static libavcodec and libavutil, linked into the binary (software decode)
 FFMPEG_ROOT ?= build/ffmpeg-root
 FF_CXX = -DLCS_FFMPEG -I$(FFMPEG_ROOT)/include
 FF_LD = -L$(FFMPEG_ROOT)/lib -Wl,-Bstatic -lavcodec -lavutil -Wl,-Bdynamic -lm -lpthread
@@ -121,9 +111,9 @@ $(BUILD)/host/au_prep_test: tools/au_prep_test.cpp src/au_prep.cpp src/au_prep.h
 # Pipeline check on dumped pictures: LaneLogic -> picks -> prepare_picture -> ffmpeg (host only).
 pipeline-test: $(BUILD)/host/pipeline_test
 
-$(BUILD)/host/pipeline_test: tools/pipeline_test.cpp src/pipeline.cpp src/pipeline.h src/ts_demux.cpp src/ts_demux.h src/sei.cpp src/sei.h src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/au_prep.h src/lane_logic.h src/frame_decoder.h src/inferencer.h src/motion_inferencer.h
+$(BUILD)/host/pipeline_test: tools/pipeline_test.cpp src/pipeline.cpp src/pipeline.h src/ts_demux.cpp src/ts_demux.h src/sei.cpp src/sei.h src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/motion_flow.cpp src/motion_flow.h src/au_prep.h src/lane_logic.h src/frame_decoder.h src/inferencer.h src/motion_inferencer.h
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/pipeline_test.cpp src/pipeline.cpp src/ts_demux.cpp src/sei.cpp src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/pipeline_test.cpp src/pipeline.cpp src/ts_demux.cpp src/sei.cpp src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/motion_flow.cpp
 
 # Status line format check (host only).
 status-test: $(BUILD)/host/status_test
@@ -155,13 +145,10 @@ $(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream
 	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
 	$@
 
-.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test ffmpeg ffmpeg-stub
+.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test ffmpeg
 
-# FFmpeg (libavcodec H.264 with VA-API) for the unit, built in ffmpeg/Dockerfile's Ubuntu 18.04 image.
+# FFmpeg (libavcodec H.264, software) for the unit, built in ffmpeg/Dockerfile's Ubuntu 18.04 image.
 ffmpeg:
 	docker build --platform linux/amd64 -t lane-camera-ffmpeg ffmpeg
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -w /w lane-camera-ffmpeg sh ffmpeg/build.sh
 
-# Stub library for the libva 2.x entry points the unit lacks; run after make ffmpeg.
-ffmpeg-stub:
-	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -w /w lane-camera-ffmpeg sh ffmpeg/stub.sh

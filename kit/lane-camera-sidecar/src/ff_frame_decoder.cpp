@@ -18,12 +18,15 @@ void on_frame(void *user, const DecodedFrame &f) {
     const int w = f.width, h = f.height;
     o.width = w;
     o.height = h;
-    o.nv12.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 3 / 2);
+    // luma only (0.1.23): w x h bytes, no chroma (f.uv is null)
+    o.nv12.resize(f.uv ? static_cast<size_t>(w) * static_cast<size_t>(h) * 3 / 2 : static_cast<size_t>(w) * static_cast<size_t>(h));
     for (int y = 0; y < h; ++y)
         std::memcpy(&o.nv12[static_cast<size_t>(y) * w], f.y + static_cast<size_t>(y) * f.linesize, static_cast<size_t>(w));
-    uint8_t *uv = &o.nv12[static_cast<size_t>(w) * h];
-    for (int y = 0; y < h / 2; ++y)
-        std::memcpy(uv + static_cast<size_t>(y) * w, f.uv + static_cast<size_t>(y) * f.uv_linesize, static_cast<size_t>(w));
+    if (f.uv) {
+        uint8_t *uv = &o.nv12[static_cast<size_t>(w) * h];
+        for (int y = 0; y < h / 2; ++y)
+            std::memcpy(uv + static_cast<size_t>(y) * w, f.uv + static_cast<size_t>(y) * f.uv_linesize, static_cast<size_t>(w));
+    }
     g->got = true;
 }
 

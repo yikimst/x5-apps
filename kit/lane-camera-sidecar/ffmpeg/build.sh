@@ -14,7 +14,12 @@ cd ffmpeg-$VER
   --enable-static --disable-shared --enable-pic \
   --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect \
   --disable-everything --enable-avcodec --enable-avutil \
-  --enable-decoder=h264 --enable-parser=h264
+  --enable-decoder=h264 --enable-parser=h264 \
+  --enable-asm --cpu=silvermont \
+  --disable-avx --disable-fma3 --disable-fma4 --disable-avx2 --disable-avx512
+# 0.1.23: --enable-asm (nasm/yasm are installed in the image) keeps the SSE x86 routines; --cpu=silvermont (gcc 7.5 has no
+# goldmont; silvermont is its predecessor, SSE4.2 and no AVX, like the car's Atom x7-A3960); the AVX/FMA switches keep
+# those routines out of the build as well.
 make -j"$(nproc)"
 make install
 ls -l ../ffmpeg-root/lib

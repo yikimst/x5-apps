@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The control the sidecar gets from the UI app over the command socket (receive on/off and the
-// side to analyse), and the pipeline's result (phase, warning, score). Each update is time-stamped;
-// a control older than kStaleS is "nodata" (stop). A warning is shown for kWarnHoldS after its analysis.
+// side to analyse), the car speed (sidecar 0.1.22), and the pipeline's result (phase, warning, score).
+// Each update is time-stamped; a control older than kStaleS is "nodata" (stop). A warning is shown for
+// kWarnHoldS after its analysis. A speed older than kSpeedStaleS is unknown (the motion check does not flag).
 #pragma once
 
 #include <mutex>
@@ -12,11 +13,16 @@
 constexpr double kStaleS = 1.0;      // no control for this long: nodata (stop)
 constexpr double kCamStaleS = 1.0;   // receive on but no picture for this long: nocam
 constexpr double kWarnHoldS = 1.0;   // a warning from the last analysis stays on for this long
+constexpr double kSpeedStaleS = 1.0; // no speed from the UI app for this long: unknown
 
 class InputState {
 public:
     enum class CamLink { Unset, Off, Failed, Joined };   // Joined: the bridge accepted the receiver
     void update(bool receive, Blinker analyse, double now_s);
+    // the car speed from the UI app (km/h, < 0 = unknown); time-stamped
+    void set_speed(double kmh, double now_s);
+    // the speed for the check now: km/h, or -1 when unknown or older than kSpeedStaleS
+    double speed(double now_s) const;
     // the last control from the UI app (false / none before the first one)
     void control(bool &receive, Blinker &analyse) const;
     void set_camera_link(CamLink link);
@@ -35,6 +41,8 @@ private:
     mutable std::mutex m_;
     bool has_ = false;
     bool receive_ = false;
+    double speed_kmh_ = -1.0;
+    double speed_s_ = -1.0;   // time of the last speed line, -1 = none yet
     Blinker analyse_ = Blinker::None;
     double t_s_ = 0.0;
     double pic_s_ = -1.0;   // last picture, -1 = none yet
@@ -51,3 +59,5 @@ private:
 
 // Command line from the UI app: "set \t <0|1> \t <left|right|none>" (receive, analyse side).
 bool parse_set(const std::string &line, bool &receive, Blinker &analyse);
+// Speed line from the UI app: "speed \t <km/h | na>". Returns true for a speed line (kmh = -1 when na or invalid).
+bool parse_speed(const std::string &line, double &kmh);

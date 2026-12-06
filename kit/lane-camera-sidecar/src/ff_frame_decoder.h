@@ -10,9 +10,13 @@
 
 class FfFrameDecoder : public FrameDecoder {
 public:
-    // software decode on the CPU (the VA-API route does not map on the unit)
-    bool open(std::string *err) { return dec_.open(err, false); }
+    // software decode on the CPU (0.1.26: the VA-API path was removed; it did not map on the unit)
+    // software decode on the CPU; skip_loop_filter and luma_only as in FfH264Decoder::open (0.1.23: on by default)
+    bool open(std::string *err, bool skip_loop_filter = true, bool luma_only = true) {
+        return dec_.open(err, skip_loop_filter, luma_only);
+    }
     bool decode(const std::vector<uint8_t> &annexb, Frame &out) override;
+    void reset() override { dec_.flush(); }
 
 private:
     FfH264Decoder dec_;

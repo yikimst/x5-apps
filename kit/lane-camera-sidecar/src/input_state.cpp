@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "input_state.h"
 
+#include <cstdlib>
+
 namespace {
 const char *analyse_name(Blinker b) {
     switch (b) {
@@ -17,6 +19,18 @@ void InputState::update(bool receive, Blinker analyse, double now_s) {
     receive_ = receive;
     analyse_ = analyse;
     t_s_ = now_s;
+}
+
+void InputState::set_speed(double kmh, double now_s) {
+    std::lock_guard<std::mutex> g(m_);
+    speed_kmh_ = kmh;
+    speed_s_ = now_s;
+}
+
+double InputState::speed(double now_s) const {
+    std::lock_guard<std::mutex> g(m_);
+    if (speed_s_ < 0.0 || now_s - speed_s_ > kSpeedStaleS || speed_kmh_ < 0.0) return -1.0;
+    return speed_kmh_;
 }
 
 void InputState::control(bool &receive, Blinker &analyse) const {
@@ -112,5 +126,20 @@ bool parse_set(const std::string &line, bool &receive, Blinker &analyse) {
     else if (an == "right") analyse = Blinker::Right;
     else if (an == "none") analyse = Blinker::None;
     else return false;
+    return true;
+}
+
+bool parse_speed(const std::string &line, double &kmh) {
+    kmh = -1.0;
+    std::string l = line;
+    while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+    size_t t1 = l.find('\t');
+    if (t1 == std::string::npos || l.compare(0, t1, "speed") != 0) return false;
+    const std::string v = l.substr(t1 + 1);
+    if (v == "na") return true;
+    char *end = nullptr;
+    const double x = std::strtod(v.c_str(), &end);
+    if (end == v.c_str() || *end != '\0' || !(x >= 0.0) || x > 300.0) return true;   // invalid: unknown
+    kmh = x;
     return true;
 }

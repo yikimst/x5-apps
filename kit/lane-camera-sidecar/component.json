@@ -1,7 +1,7 @@
 {
   "id": "lane-camera-sidecar",
   "kind": "tool",
-  "version": "0.1.19",
+  "version": "0.1.26",
   "license": "GPL-3.0-or-later",
   "title": "Lane camera sidecar",
   "description": "Reads the drive recorder's camera frames from RAM and reports side-vehicle presence for the lane change alert app. Installed with that app; the app reads its status over a local socket.",
@@ -16,16 +16,6 @@
     {
       "path": "lane-camera-sidecar",
       "mode": "0755"
-    },
-    {
-      "path": "yolo11n_320_int8_ncnn/model.ncnn.param",
-      "from": "models/yolo11n_320_int8_ncnn/model.ncnn.param",
-      "mode": "0644"
-    },
-    {
-      "path": "yolo11n_320_int8_ncnn/model.ncnn.bin",
-      "from": "models/yolo11n_320_int8_ncnn/model.ncnn.bin",
-      "mode": "0644"
     }
   ],
   "units": [

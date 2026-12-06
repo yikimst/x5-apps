@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -98,7 +99,7 @@ void send_all(int c, const char *data, size_t len) {
 
 }  // namespace
 
-int serve_status(const std::string &path, const std::function<std::string()> &provider) {
+int serve_status(const std::string &path, const std::function<std::string(const std::string &)> &provider) {
     int srv = listen_on(path);
     if (srv < 0) return 1;
     for (;;) {
@@ -107,7 +108,15 @@ int serve_status(const std::string &path, const std::function<std::string()> &pr
             close(srv);
             return 1;
         }
-        std::string line = provider();
+        // a client may send one request line at once ("log"); a client that sends nothing gets its answer after 50 ms
+        std::string request;
+        struct pollfd pfd = {c, POLLIN, 0};
+        if (poll(&pfd, 1, 50) > 0 && (pfd.revents & POLLIN)) {
+            char rbuf[64];
+            ssize_t n = read(c, rbuf, sizeof rbuf);
+            if (n > 0) request.assign(rbuf, (size_t)n);
+        }
+        std::string line = provider(request);
         send_all(c, line.data(), line.size());
         close(c);
     }

@@ -19,4 +19,6 @@ public:
     virtual ~FrameDecoder() {}
     // Returns false if the picture could not be decoded.
     virtual bool decode(const std::vector<uint8_t> &annexb, Frame &out) = 0;
+    // Drops the decoder's state after a failed picture, so the next picture starts clean (0.1.20).
+    virtual void reset() {}
 };

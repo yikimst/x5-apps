@@ -23,7 +23,7 @@ struct PictureRef {
 
 struct LogicConfig {
     int speed_threshold_kmh = 25;   // valid: 10..40 in steps of 5; anything else becomes 25
-    double window_s = 1.0;          // rolling window per arrival
+    double window_s = 2.0;          // rolling window per arrival (0.1.22: 2 s; the motion check backfills it)
     size_t pick_every = 3;          // every Nth picture of one pair (about 0.2 s apart at 15 pictures/s per pair)
     size_t max_pick = 1;            // pictures per pair to decode per trigger (0.1.16: the newest one, 2 inferences)
     double infer_period_s = 0.3;    // minimum time between two Ready decisions

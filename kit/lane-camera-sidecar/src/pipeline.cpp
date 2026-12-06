@@ -4,24 +4,52 @@
 #include "au_prep.h"
 
 #include <chrono>
+#include <cstdio>
 
 namespace {
+// 0.1.24: the motion check's sampling by car speed, per recorder pair (the pair has 15 pictures/s):
+//   below 69 km/h (43 mph): every 3rd picture (5 fps); 69..103 km/h (43..64 mph): every 2nd (7.5 fps);
+//   103 km/h and up (64 mph): every picture (15 fps). Speed unknown: 5 fps (the check does not flag without speed).
+size_t sample_period(double kmh) {
+    if (kmh < 0.0 || kmh < 69.0) return 3;
+    if (kmh < 103.0) return 2;
+    return 1;
+}
+// the backfill at the signal's start takes at most this many pictures per pair (newest first), so the burst stays
+// at about 20 decodes whatever the rate
+const size_t kMaxBackfillPerPair = 10;
+// the backfill covers the whole window (2 s, see lane_logic.h)
+const int kMotionPairRear = 9, kMotionPairSide = 10;
+
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+
+// Decode failures are logged (the first few, then every 100th) so the cause shows in the journal (0.1.20).
+void note_failure(const char *what, int tag, size_t index, size_t bytes) {
+    static unsigned long count = 0;
+    ++count;
+    if (count <= 5 || count % 100 == 0)
+        std::fprintf(stderr, "pipeline: %s (tag %d, picture %zu, %zu bytes), failure %lu\n", what, tag, index, bytes, count);
+}
 }  // namespace
 
-Pipeline::Pipeline(const LogicConfig &cfg, FrameDecoder &decoder, Inferencer &engine)
-    : logic_(cfg), decoder_(decoder), engine_(engine), window_s_(cfg.window_s) {}
+Pipeline::Pipeline(const LogicConfig &cfg, FrameDecoder &decoder, Inferencer &engine, bool motion)
+    : logic_(cfg), decoder_(decoder), engine_(engine), window_s_(cfg.window_s), motion_(motion) {}
 
 void Pipeline::set_control(bool receive, Blinker analyse) {
+    if (analyse != Blinker::None && analyse != side_) activated_ = true;   // signal on, or changed side
+    if (analyse == Blinker::None || !receive) activated_ = false;
     side_ = analyse;
+    receive_ = receive;
     logic_.set_receive(receive, analyse);
 }
 
-PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vector<uint8_t> annexb) {
+PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vector<uint8_t> annexb, double speed_kmh) {
+    if (motion_) return motion_on_picture(tag, t_s, index, std::move(annexb), speed_kmh);
+
     PipelineResult r;
-    store_.push_back({{tag, t_s, index}, std::move(annexb)});
+    store_.push_back({{tag, t_s, index}, std::move(annexb), speed_kmh});
     while (!store_.empty() && t_s - store_.front().ref.t_s > window_s_) store_.pop_front();
 
     Decision d = logic_.on_picture(tag, t_s, index);
@@ -38,21 +66,110 @@ PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vect
         if (limit && decoded_newest >= limit) break;   // the engine only needs the newest pictures
         decoded_newest++;
         r.picks++;
+        bool found = false;
         for (const Stored &s : store_) {
             if (s.ref.index != p->index) continue;
+            found = true;
             Frame fr;
             if (decoder_.decode(prepare_picture(s.annexb), fr)) {
                 fr.tag = s.ref.tag;
                 r.decoded++;
                 frames.push_back(fr);
+            } else {
+                decoder_.reset();   // a failed picture must not leave the decoder in a bad state
+                note_failure("decode failed", s.ref.tag, s.ref.index, s.annexb.size());
             }
             break;
         }
+        if (!found) note_failure("picture not in store", p->tag, p->index, 0);
     }
     const double t_infer = now_ms();
     r.decode_ms = t_infer - t_decode;
     r.verdict = engine_.infer(frames, side_);
     r.infer_ms = now_ms() - t_infer;
     r.analysed = true;
+    return r;
+}
+
+bool Pipeline::motion_sample(const Stored &s, PipelineResult &r) {
+    r.picks++;
+    Frame fr;
+    if (!decoder_.decode(prepare_picture(s.annexb), fr)) {
+        decoder_.reset();   // a failed picture must not leave the decoder in a bad state
+        note_failure("decode failed", s.ref.tag, s.ref.index, s.annexb.size());
+        return false;
+    }
+    r.decoded++;
+    const size_t luma = static_cast<size_t>(fr.width) * static_cast<size_t>(fr.height);
+    if (fr.width != 1280 || fr.height != 480 || fr.nv12.size() < luma) {
+        note_failure("unexpected picture size", s.ref.tag, s.ref.index, fr.nv12.size());
+        return false;
+    }
+    motion_engine_.on_picture(s.ref.tag, fr.nv12.data(), static_cast<size_t>(fr.width), s.ref.t_s, s.speed_kmh, side_);
+    return true;
+}
+
+PipelineResult Pipeline::motion_on_picture(int tag, double t_s, size_t index, std::vector<uint8_t> annexb, double speed_kmh) {
+    PipelineResult r;
+    const bool pair = tag == kMotionPairRear || tag == kMotionPairSide;
+    if (!pair) return r;   // not a recorder picture: nothing to do
+    const size_t period = sample_period(speed_kmh);
+
+    store_.push_back({{tag, t_s, index}, std::move(annexb), speed_kmh});
+    while (!store_.empty() && t_s - store_.front().ref.t_s > window_s_) store_.pop_front();
+
+    if (!receive_) {   // no receive: no window, no history (same rule as the detector mode)
+        store_.clear();
+        motion_engine_.reset();
+        activated_ = false;
+        pair_count_[0] = pair_count_[1] = 0;
+        r.phase = Phase::NotReceiving;
+        return r;
+    }
+    if (side_ == Blinker::None) {
+        r.phase = Phase::Idle;
+        return r;
+    }
+    r.phase = Phase::Ready;
+
+    const double t_start = now_ms();
+    if (activated_) {
+        // the signal came on: the history starts again and the last 2 s are backfilled at 5 fps per pair
+        // (every 3rd picture of each pair, counted back from the newest). The newest picture is among them.
+        activated_ = false;
+        motion_engine_.reset();
+        pair_count_[0] = pair_count_[1] = 0;
+        std::vector<size_t> picks[2];   // store positions, newest first
+        for (size_t q = 0; q < 2; ++q) {
+            const int want = q == 0 ? kMotionPairRear : kMotionPairSide;
+            size_t k = 0;
+            for (size_t i = store_.size(); i-- > 0;) {
+                if (store_[i].ref.tag != want) continue;
+                if (k++ % period == 0 && picks[q].size() < kMaxBackfillPerPair) picks[q].push_back(i);
+            }
+        }
+        // oldest first per pair (the two tracks are independent)
+        for (size_t q = 0; q < 2; ++q)
+            for (size_t j = picks[q].size(); j-- > 0;)
+                if (motion_sample(store_[picks[q][j]], r)) {}
+        r.analysed = true;
+    } else {
+        const size_t p = tag == kMotionPairRear ? 0 : 1;
+        if (++pair_count_[p] % period != 0) return r;   // not a sample at this speed: no analysis this picture
+        if (motion_sample(store_.back(), r)) r.analysed = true;
+    }
+    const double t_check = now_ms();
+    r.decode_ms = t_check - t_start;
+    if (r.analysed) {
+        r.verdict = Verdict();
+        const MotionVerdict mv = motion_engine_.verdict(side_);
+        r.verdict.warn = mv.warn;
+        r.verdict.score = mv.score;
+        r.verdict.score_left = mv.score_left;
+        r.verdict.score_right = mv.score_right;
+        r.verdict.skipped = mv.no_compare;
+    }
+    r.infer_ms = now_ms() - t_check;
+    r.fps = 15.0 / static_cast<double>(period);
     return r;
 }
