@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds FFmpeg's H.264 decoder with VA-API hardware acceleration (h264_vaapi) into build/ffmpeg-root, inside the
-# ffmpeg image. Only libavutil and libavcodec are built: the sidecar gets its frames from the decoder directly.
-# Their RUNPATH is $ORIGIN, so the libraries load from the directory they sit in on the unit.
+# Builds FFmpeg's H.264 software decoder as static libraries (libavcodec.a, libavutil.a) into build/ffmpeg-root,
+# inside the ffmpeg image. The sidecar decodes on the CPU (no VA-API: it does not map on the unit), so no libva or
+# libdrm is needed on the unit, and the decoder is linked into the sidecar binary.
 set -eu
 VER=4.4.2
 mkdir -p build
@@ -11,16 +11,10 @@ rm -rf ffmpeg-$VER
 tar xf ffmpeg-$VER.tar.xz
 cd ffmpeg-$VER
 ./configure --prefix="$PWD/../ffmpeg-root" \
-  --enable-shared --disable-static \
+  --enable-static --disable-shared --enable-pic \
   --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect \
   --disable-everything --enable-avcodec --enable-avutil \
-  --enable-decoder=h264 --enable-hwaccel=h264_vaapi --enable-parser=h264 \
-  --enable-vaapi --enable-libdrm
+  --enable-decoder=h264 --enable-parser=h264
 make -j"$(nproc)"
 make install
-cd ../ffmpeg-root/lib
-# The unit has libva 1.99 (libva.so.1, libva-drm.so.1), not the build image's libva 2 (.so.2): point the libraries at it.
-patchelf --replace-needed libva.so.2 libva.so.1 --set-rpath '$ORIGIN' libavcodec.so.58.134.100
-patchelf --replace-needed libva.so.2 libva.so.1 --replace-needed libva-drm.so.2 libva-drm.so.1 \
-  --set-rpath '$ORIGIN' libavutil.so.56.70.100
-ls -l ../lib
+ls -l ../ffmpeg-root/lib

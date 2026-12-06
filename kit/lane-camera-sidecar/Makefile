@@ -84,11 +84,10 @@ clean:
 
 INTERP = /lib/ld-linux-x86-64.so.2
 
-# FFmpeg for the unit (make ffmpeg): headers and libraries; the libraries load from the binary's directory
+# FFmpeg for the unit (make ffmpeg): static libavcodec and libavutil, linked into the binary (no VA-API)
 FFMPEG_ROOT ?= build/ffmpeg-root
 FF_CXX = -DLCS_FFMPEG -I$(FFMPEG_ROOT)/include
-# libva.so.1 and libva-drm.so.1 are on the unit only: link with them left open, resolved at run time there
-FF_LD = -L$(FFMPEG_ROOT)/lib -lavcodec -lavutil -Wl,--allow-shlib-undefined -Wl,-rpath,'$$ORIGIN'
+FF_LD = -L$(FFMPEG_ROOT)/lib -Wl,-Bstatic -lavcodec -lavutil -Wl,-Bdynamic -lm -lpthread
 
 # Host-only offline tool: splits a recorder clip into pictures, reads the SEI tags.
 tool: $(BUILD)/host/clip_inspect

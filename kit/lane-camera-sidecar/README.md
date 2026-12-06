@@ -266,6 +266,13 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 
 아직 확인하지 않은 것: 차용 빌드의 링크(WSL Docker에서 `make target`), 차에서 디코드 시간(Atom)과 추론 시간, 큐 버림 비율, 실제 차 영상에서의 경고 정확도, `--model` 기본 경로.
 
+## FFmpeg 정적 링크 (0.1.11)
+
+- `ffmpeg/build.sh`: `--enable-static --disable-shared`, VA-API와 libdrm을 뺐습니다. 디코더는 h264와 h264 파서만 있습니다.
+- 결과: `libavcodec.a`, `libavutil.a`가 바이너리에 들어가므로 차에는 실행 파일 하나만 올리면 됩니다. `$ORIGIN` RUNPATH와 libva 패치는 필요 없습니다.
+- 이유: 차의 libva(1.9900)는 VA-API 경로에서 맞지 않았고, 소프트웨어 디코드에는 libva가 필요 없습니다.
+- 확인 필요: 정적 빌드를 WSL에서 다시 만들고(`make ffmpeg`, `make target`) 링크가 되는지, `libavcodec.so.58`에 대한 `NEEDED`가 사라졌는지 확인.
+
 ## 도구
 
 - `make host`: 사이드카 호스트 빌드
