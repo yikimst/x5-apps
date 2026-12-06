@@ -33,6 +33,7 @@ PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vect
             if (s.ref.index != p->index) continue;
             Frame fr;
             if (decoder_.decode(prepare_picture(s.annexb), fr)) {
+                fr.tag = s.ref.tag;
                 r.decoded++;
                 frames.push_back(fr);
             }

@@ -17,7 +17,13 @@
 #include "sps.h"
 #ifdef LCS_DECODE
 #include <cstdio>
+#ifdef LCS_FFMPEG
+#include "ff_h264.h"
+using PictureDecoder = FfH264Decoder;   // FFmpeg with VA-API (the unit build)
+#else
 #include "h264_decoder.h"
+using PictureDecoder = H264Decoder;   // Media SDK
+#endif
 #endif
 #include "avb_source.h"
 #include "input_state.h"
@@ -39,7 +45,7 @@ struct CameraFeed {
     bool flowing = false;   // set on the first packet from the bridge
     bool sps_logged = false;
 #ifdef LCS_DECODE
-    H264Decoder dec;
+    PictureDecoder dec;
     bool dec_ok = false;
     unsigned long frames = 0;          // frames the decoder gave
     bool dumped = false;               // the first frame is written to /tmp for a look
@@ -143,7 +149,7 @@ int main(int argc, char **argv) {
 #ifdef LCS_DECODE
     {
         std::string derr;
-        feed.dec_ok = feed.dec.open(&derr);
+        feed.dec_ok = feed.dec.open(&derr, false);   // software: FFmpeg's H.264 on the CPU (the VA-API copy does not map here)
         if (!feed.dec_ok) std::fprintf(stderr, "decoder: %s\n", derr.c_str());
     }
 #endif

@@ -35,10 +35,16 @@ public:
 
 private:
     bool init_decoder(void *bs, std::string *err);
+    int decode_once(const uint8_t *data, size_t n, FrameFn fn, void *user);
+    void reopen();                // closes the session and opens it again with the next settings variant
     void *session_ = nullptr;     // mfxSession
     void *lib_ = nullptr;         // dlopen handle of the runtime
     bool inited_ = false;         // MFXVideoDECODE_Init done
     bool failed_ = false;         // unrecoverable: the decoder is not used any more
     unsigned long errors_ = 0;    // pictures the runtime refused
+    void *pool_ = nullptr;        // the frames: VaAllocator * (GPU) or SysPool * (software), see the .cpp
+    int variant_ = 0;             // the GPU session's settings variant (see kVariants in the .cpp)
+    bool refused_last_ = false;   // the last picture was refused by the runtime
+    bool any_frame_ = false;      // a frame has been delivered: the first picture decoded
     std::vector<uint8_t> buf_;
 };

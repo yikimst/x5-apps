@@ -13,7 +13,8 @@ struct Verdict {
     double score = 0.0;         // score of the chosen region; engine-specific
     double score_left = 0.0;    // mosaic left half (x 0..639), for logs and tuning
     double score_right = 0.0;   // mosaic right half (x 640..1279)
-    std::vector<Detection> detections;   // detector engines: boxes in mosaic pixels
+    std::vector<Detection> detections;   // detector engines: rear picture boxes in mosaic pixels (logs)
+    std::vector<Detection> side_detections;   // side picture boxes in mosaic pixels (logs; not in the decision)
 };
 
 class Inferencer {

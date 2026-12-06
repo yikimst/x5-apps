@@ -14,7 +14,7 @@ CR       ?= ../renderd
 PYTHON   ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -31,19 +31,34 @@ target:
 	$(DOCKER_IMAGE)
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
 		-v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
-		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
+		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr EXTRA_CXXFLAGS='$(EXTRA_CXXFLAGS)' target-in-docker
 	# the ABI check runs on the host: the renderer image has no python3
 	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
 
-target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/va_probe
+target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/va_probe $(BUILD)/target/gpu_test $(BUILD)/target/ff_test $(BUILD)/target/ort_bench
+
+$(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h src/h264_decoder.h
+	@mkdir -p $(dir $@)
+	g++ $(CXXFLAGS) $(FF_CXX) -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ tools/ff_test.cpp src/ff_h264.cpp $(FF_LD) -pthread -ldl
+
+$(BUILD)/target/gpu_test: tools/gpu_test.cpp src/h264_decoder.cpp src/h264_decoder.h src/au_prep.cpp src/au_prep.h
+	@mkdir -p $(dir $@)
+	g++ $(CXXFLAGS) -DLCS_DECODE -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ tools/gpu_test.cpp src/h264_decoder.cpp src/au_prep.cpp -pthread -ldl
 
 $(BUILD)/target/va_probe: tools/va_probe.cpp
 	@mkdir -p $(dir $@)
 	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ tools/va_probe.cpp -ldl
 
-$(BUILD)/target/lane-camera-sidecar: $(SRC) src/h264_decoder.cpp src/h264_decoder.h
+$(BUILD)/target/lane-camera-sidecar: $(SRC) src/h264_decoder.cpp src/h264_decoder.h src/ff_h264.cpp src/ff_h264.h
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) -DLCS_DECODE -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) src/h264_decoder.cpp -pthread -ldl
+	g++ $(CXXFLAGS) $(EXTRA_CXXFLAGS) $(FF_CXX) -DLCS_DECODE -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) src/h264_decoder.cpp src/ff_h264.cpp $(FF_LD) -pthread -ldl
+	strip $@
+
+# ONNX Runtime 1.20.1 (third_party/onnxruntime/lib, dlopen at run time). The 1.31 C API header
+# needs C++17 for its noexcept typedefs; the runtime API version is pinned to 20 in ort_detector.cpp.
+$(BUILD)/target/ort_bench: tools/ort_bench.cpp src/ort_detector.cpp src/ort_detector.h src/detector.h src/yolo_decode.cpp src/yolo_decode.h
+	@mkdir -p $(dir $@)
+	g++ -std=c++17 -O2 -Wall -Wextra -Werror -isystem third_party/onnxruntime/include -Isrc -Wl,--dynamic-linker=$(INTERP) -o $@ tools/ort_bench.cpp src/ort_detector.cpp src/yolo_decode.cpp -pthread -ldl
 	strip $@
 
 check:
@@ -53,6 +68,12 @@ clean:
 	rm -rf $(BUILD)
 
 INTERP = /lib/ld-linux-x86-64.so.2
+
+# FFmpeg for the unit (make ffmpeg): headers and libraries; the libraries load from the binary's directory
+FFMPEG_ROOT ?= build/ffmpeg-root
+FF_CXX = -DLCS_FFMPEG -I$(FFMPEG_ROOT)/include
+# libva.so.1 and libva-drm.so.1 are on the unit only: link with them left open, resolved at run time there
+FF_LD = -L$(FFMPEG_ROOT)/lib -lavcodec -lavutil -Wl,--allow-shlib-undefined -Wl,-rpath,'$$ORIGIN'
 
 # Host-only offline tool: splits a recorder clip into pictures, reads the SEI tags.
 tool: $(BUILD)/host/clip_inspect
@@ -120,4 +141,13 @@ $(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream
 	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
 	$@
 
-.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test
+.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test ffmpeg ffmpeg-stub
+
+# FFmpeg (libavcodec H.264 with VA-API) for the unit, built in ffmpeg/Dockerfile's Ubuntu 18.04 image.
+ffmpeg:
+	docker build --platform linux/amd64 -t lane-camera-ffmpeg ffmpeg
+	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -w /w lane-camera-ffmpeg sh ffmpeg/build.sh
+
+# Stub library for the libva 2.x entry points the unit lacks; run after make ffmpeg.
+ffmpeg-stub:
+	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -w /w lane-camera-ffmpeg sh ffmpeg/stub.sh

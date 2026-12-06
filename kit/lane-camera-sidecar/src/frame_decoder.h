@@ -11,6 +11,7 @@ struct Frame {
     int width = 0;
     int height = 0;
     std::vector<uint8_t> nv12;   // Y plane, then interleaved UV; width * height * 3 / 2 bytes
+    int tag = -1;                // pair tag of the picture (9 or 10 on the clips); -1 = unknown
 };
 
 class FrameDecoder {
