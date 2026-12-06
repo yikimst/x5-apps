@@ -296,3 +296,12 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 차에서 확인한 것(2026-12-05): 리시버 생성은 `hmi_5000`으로는 실패했고(UFIPC 소켓 `sin_ufip:mgu_ufipc 0660`에 접근 불가), root로는 됩니다. `mgu-driverec-rx`도 root로 실행됩니다. 그래서 서비스를 root로 두었습니다.
 - 패킷은 Annex B가 아니라 RTP(버전 2, 페이로드 타입 96)이고, 페이로드는 H.264 RFC 6184(단일 NAL, STAP-A, FU-A)입니다. 사이드카는 RTP 헤더를 떼고 NAL을 복원해 Annex B로 만든 뒤 픽처로 자릅니다. 픽처는 AUD가 없으면 파라미터셋/SEI/첫 슬라이스(`first_mb_in_slice == 0`)에서 나눕니다.
 - 호스트 검사: `make stream-test`(RTP 분할, STAP-A, 손실 조각, 비RTP 거부 포함).
+
+## 배포 바이너리 (0.1.12, 2026-12-06)
+
+- `build/target/lane-camera-sidecar`(WSL에서 `make target`으로 빌드)를 component.json이 설치하는 경로 `kit/lane-camera-sidecar/lane-camera-sidecar`로 복사해 커밋했습니다. 빌드 결과가 `build/`에 남는 것은 `.gitignore` 때문이므로, 배포되는 파일은 이 경로의 파일입니다.
+- 이전에 추적되던 `lane-camera-sidecar`(47 KB)는 예전 스텁이었고, 이번에 11 MB 실행 파일로 바뀝니다.
+- 검사: `tools/check_unit_abi.py` 통과(인터프리터, GLIBC ≤ 2.27, GLIBCXX ≤ 3.4.24, CXXABI ≤ 1.3.11). 바이너리에 `current/yolo11n_640_ncnn` 기본 경로가 들어 있는지 확인했습니다.
+- sha256: 70af8a1199d05266e04f9943b8b45a7704a25e33991ee7152522f60b3750492e
+- 소스는 바뀌지 않았으므로 버전은 0.1.12를 유지합니다.
+- 배포: 푸시 후 mgu-deploy가 component.json의 `files`(바이너리와 모델 두 파일)를 `/var/opt/lane-camera-sidecar/current/` 아래에 설치합니다. 차에서 `systemctl cat lane-camera-sidecar`로 ExecStart가 `current/`를 쓰는지 확인해야 합니다.
