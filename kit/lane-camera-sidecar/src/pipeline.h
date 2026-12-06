@@ -18,6 +18,8 @@ struct PipelineResult {
     size_t decoded = 0;   // of those, decoded successfully
     bool analysed = false;
     Verdict verdict;      // valid when analysed
+    double decode_ms = 0.0;   // time to decode the picks (prepare_picture + decoder), when analysed
+    double infer_ms = 0.0;    // time of the engine's infer(), when analysed
 };
 
 class Pipeline {

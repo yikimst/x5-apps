@@ -3,6 +3,14 @@
 
 #include "au_prep.h"
 
+#include <chrono>
+
+namespace {
+double now_ms() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
 Pipeline::Pipeline(const LogicConfig &cfg, FrameDecoder &decoder, Inferencer &engine)
     : logic_(cfg), decoder_(decoder), engine_(engine), window_s_(cfg.window_s) {}
 
@@ -23,6 +31,7 @@ PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vect
 
     // picks are newest first; the engine gets the decoded pictures oldest first
     std::vector<Frame> frames;
+    const double t_decode = now_ms();
     size_t limit = engine_.frames_needed();
     size_t decoded_newest = 0;
     for (auto p = d.picks.rbegin(); p != d.picks.rend(); ++p) {
@@ -40,7 +49,10 @@ PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vect
             break;
         }
     }
+    const double t_infer = now_ms();
+    r.decode_ms = t_infer - t_decode;
     r.verdict = engine_.infer(frames, side_);
+    r.infer_ms = now_ms() - t_infer;
     r.analysed = true;
     return r;
 }

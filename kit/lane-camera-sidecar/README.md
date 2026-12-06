@@ -336,3 +336,11 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 상태 줄 형식 설명(`status.h`)과 `tools/status_test.cpp`를 맞췄습니다. `status_test`, `logic_test`를 `-Werror`로 통과했고, 호스트 빌드도 통과했습니다.
 - UI 0.1.72의 Analysis 줄이 이 필드를 읽습니다. 0.1.13 바이너리가 설치된 차에서는 `sidecar too old (no analysis field)`로 나옵니다.
 - 배포 바이너리는 아직 0.1.13입니다. WSL에서 `make target`으로 0.1.14를 다시 빌드해 같은 경로에 복사해야 합니다.
+
+## 0.1.15 (2026-12-06): 분석 줄에 추론 시간
+
+- 분석 줄(상태 소켓 11번째 필드)에 `decode N ms, infer M ms`를 붙였습니다. decode는 고른 픽처의 준비와 디코드 시간, infer는 검출기 추론 시간입니다. 시간은 `Pipeline::on_picture`에서 `steady_clock`으로 잽니다.
+- 상태 줄 예: `analysis 12: WARN, score 0.83, picks 4, decoded 4, decode 12 ms, infer 46 ms`
+- 사이드카 journal의 줄에는 좌우 점수를 뒤에 덧붙였습니다. 상태 줄에서는 좌우 점수를 뺐습니다(화면 길이 때문).
+- 호스트 빌드와 `status_test`, `logic_test`를 `-Werror`로 확인했습니다. 실제 시간은 차에서만 나옵니다.
+- 배포 바이너리는 아직 0.1.13입니다. WSL에서 `make target`으로 0.1.15를 다시 빌드해 같은 경로에 복사해야 합니다.
