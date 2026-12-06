@@ -344,3 +344,10 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 사이드카 journal의 줄에는 좌우 점수를 뒤에 덧붙였습니다. 상태 줄에서는 좌우 점수를 뺐습니다(화면 길이 때문).
 - 호스트 빌드와 `status_test`, `logic_test`를 `-Werror`로 확인했습니다. 실제 시간은 차에서만 나옵니다.
 - 배포 바이너리는 아직 0.1.13입니다. WSL에서 `make target`으로 0.1.15를 다시 빌드해 같은 경로에 복사해야 합니다.
+
+## 배포 바이너리 (0.1.15, 2026-12-06)
+
+- WSL에서 `make target`으로 빌드한 0.1.15 바이너리를 `kit/lane-camera-sidecar/lane-camera-sidecar`로 복사해 커밋했습니다. 이전 0.1.13 바이너리를 대체합니다.
+- 검사: `tools/check_unit_abi.py` 통과. 바이너리에 `decode %.0f ms`, `infer %.0f ms` 문자열이 들어 있는 것을 확인했습니다.
+- sha256: 1648d0421bc451fba84464aa379fff9d16f2171e867d3be99c965efb8d6b3a5f
+- 차에서 확인할 것: 깜박이를 켠 상태에서 Analysis 줄에 `decode N ms, infer M ms`가 나오는지, 그 값이 몇 ms인지.
