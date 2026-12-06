@@ -2,8 +2,9 @@
 // Trigger logic for the lane camera sidecar (pure logic, no I/O).
 //   - receive only while the car speed is at or above the threshold (10..40, step 5, default 25)
 //   - keep a rolling window of the last window_s seconds of pictures, per arrival
-//   - analyse only when a turn signal is on, and only the pair mapped to that side
-//   - the left/right pair tags are not known yet (-1): no analysis until they are set
+//   - analyse only when a turn signal is on; the picks are the newest pictures of both recorder pairs
+//     (rear pair 9: right half = rear camera; side pair 10: left half = left, right half = right side camera)
+//   - the pair tags are fixed (verified on the clips, 2026-12-05); Unmapped is not produced any more
 #pragma once
 
 #include <cstddef>
@@ -15,7 +16,7 @@ enum class Blinker { None, Left, Right };
 enum class Phase { NotReceiving, Idle, Unmapped, Ready };
 
 struct PictureRef {
-    int tag;        // pair tag from the SEI (9 or 10 in the all-cameras view)
+    int tag;        // pair tag from the SEI (9 or 10)
     double t_s;     // arrival time, seconds
     size_t index;   // picture index in the stream
 };
@@ -23,11 +24,11 @@ struct PictureRef {
 struct LogicConfig {
     int speed_threshold_kmh = 25;   // valid: 10..40 in steps of 5; anything else becomes 25
     double window_s = 1.0;          // rolling window per arrival
-    size_t pick_every = 3;          // every Nth picture of the side's pair
-    size_t max_pick = 5;            // pictures to decode per trigger
+    size_t pick_every = 3;          // every Nth picture of one pair (about 0.2 s apart at 15 pictures/s per pair)
+    size_t max_pick = 2;            // pictures per pair to decode per trigger
     double infer_period_s = 0.3;    // minimum time between two Ready decisions
-    int left_pair_tag = -1;         // -1: not mapped yet
-    int right_pair_tag = -1;
+    int rear_tag = 9;               // pair 9: front (left half), rear (right half)
+    int side_tag = 10;              // pair 10: left side (left half), right side (right half)
 };
 
 struct Decision {

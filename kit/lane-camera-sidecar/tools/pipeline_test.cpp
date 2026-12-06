@@ -85,9 +85,7 @@ int main(int argc, char **argv) {
     }
     if (items.empty()) { std::fprintf(stderr, "no pictures\n"); return 1; }
 
-    LogicConfig cfg;
-    cfg.left_pair_tag = 10;
-    cfg.right_pair_tag = 9;
+    LogicConfig cfg;   // rear 9, side 10 (fixed)
     FfmpegPrepDecoder dec(1280, 480);
     MotionInferencer eng(4.0, -1);
     Pipeline pipe(cfg, dec, eng);

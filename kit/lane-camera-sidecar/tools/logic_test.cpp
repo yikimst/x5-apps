@@ -72,65 +72,64 @@ int main() {
         for (const Decision &x : all) if (x.phase != Phase::Idle) { CHECK(false, "B: no analysis when blinker off"); break; }
     }
 
-    // C: blinker on, pair not mapped yet: unmapped, nothing picked
+    // C: pairs are fixed (rear 9, side 10): blinker on is Ready, with picks from both pairs
     {
         LaneLogic lg(LogicConfig{});
         Step st[] = {{2.0, 30, Blinker::Left}};
         std::vector<Decision> all;
         run(lg, st, 1, &t_end, &max_ring, &all);
-        bool any_ready = false;
-        for (const Decision &x : all) if (x.phase == Phase::Ready) any_ready = true;
-        CHECK(!any_ready, "C: no analysis while the pairs are unmapped");
-        CHECK(all.back().phase == Phase::Unmapped, "C: unmapped phase");
+        bool any_ready = false, both = false;
+        for (const Decision &x : all) {
+            if (x.phase != Phase::Ready) continue;
+            any_ready = true;
+            bool has9 = false, has10 = false;
+            for (const PictureRef &p : x.picks) { if (p.tag == 9) has9 = true; if (p.tag == 10) has10 = true; }
+            if (has9 && has10) both = true;
+        }
+        CHECK(any_ready, "C: ready with the blinker on");
+        CHECK(both, "C: picks come from both pairs");
+        for (const Decision &x : all) if (x.phase == Phase::Unmapped) { CHECK(false, "C: no unmapped phase"); break; }
     }
 
-    // D: left mapped to pair 10, left on for 2 s: picks only pair 10, at most 5, within 1 s
+    // D: blinker on for 2 s: at most max_pick (2) pictures per pair, within 1 s, pick_every 3 apart per pair
     {
-        LogicConfig cfg;
-        cfg.left_pair_tag = 10;
-        cfg.right_pair_tag = 9;
-        LaneLogic lg(cfg);
+        LaneLogic lg(LogicConfig{});
         Step st[] = {{2.0, 30, Blinker::Left}};
         std::vector<Decision> all;
         run(lg, st, 1, &t_end, &max_ring, &all);
         Decision last;
         for (const Decision &x : all) if (x.phase == Phase::Ready) last = x;   // last Ready (period may idle the final picture)
-        CHECK(last.phase == Phase::Ready, "D: ready once mapped");
-        CHECK(last.picks.size() == 5, "D: five pictures picked");
-        bool all10 = true, fresh = true;
-        for (const PictureRef &p : last.picks) {
-            if (p.tag != 10) all10 = false;
-            if (t_end - p.t_s > 1.05) fresh = false;
-        }
-        CHECK(all10, "D: picks come from the left pair only");
+        CHECK(last.phase == Phase::Ready, "D: ready");
+        size_t n9 = 0, n10 = 0;
+        for (const PictureRef &p : last.picks) { if (p.tag == 9) n9++; if (p.tag == 10) n10++; }
+        CHECK(n9 == 2 && n10 == 2, "D: two pictures per pair");
+        bool fresh = true;
+        for (const PictureRef &p : last.picks) if (t_end - p.t_s > 1.05) fresh = false;
         CHECK(fresh, "D: picks are within the last 1 s");
-        // picks are every 3rd picture of pair 10 (6 pictures apart in the stream)
-        for (size_t i = 1; i < last.picks.size(); ++i)
-            CHECK(last.picks[i - 1].index - last.picks[i].index == 6, "D: picks 6 stream pictures apart");
+        // same pair: every 3rd picture of that pair, i.e. 6 stream pictures apart (pairs alternate)
+        for (size_t i = 0; i < last.picks.size(); ++i)
+            for (size_t j = i + 1; j < last.picks.size(); ++j)
+                if (last.picks[i].tag == last.picks[j].tag)
+                    CHECK(last.picks[i].index - last.picks[j].index == 6, "D: same-pair picks 6 stream pictures apart");
     }
 
-    // E: right side uses the right pair
+    // E: right blinker uses the same pairs (the side half is chosen by the inferencer, not here)
     {
-        LogicConfig cfg;
-        cfg.left_pair_tag = 10;
-        cfg.right_pair_tag = 9;
-        LaneLogic lg(cfg);
+        LaneLogic lg(LogicConfig{});
         Step st[] = {{1.0, 30, Blinker::Right}};
         std::vector<Decision> all;
         run(lg, st, 1, &t_end, &max_ring, &all);
         Decision last;
         for (const Decision &x : all) if (x.phase == Phase::Ready) last = x;
         CHECK(last.phase == Phase::Ready, "E: right ready");
-        bool all9 = !last.picks.empty();
-        for (const PictureRef &p : last.picks) if (p.tag != 9) all9 = false;
-        CHECK(all9, "E: right picks from pair 9");
+        size_t n9 = 0, n10 = 0;
+        for (const PictureRef &p : last.picks) { if (p.tag == 9) n9++; if (p.tag == 10) n10++; }
+        CHECK(n9 > 0 && n10 > 0, "E: right picks from both pairs");
     }
 
     // F: speed drops below the threshold while the blinker is on: not receiving, ring cleared
     {
-        LogicConfig cfg;
-        cfg.left_pair_tag = 10;
-        LaneLogic lg(cfg);
+        LaneLogic lg(LogicConfig{});
         Step st[] = {{1.0, 30, Blinker::Left}, {1.5, 20, Blinker::Left}};
         Decision d = run(lg, st, 2, &t_end, &max_ring, nullptr);
         CHECK(d.phase == Phase::NotReceiving, "F: below threshold again");
@@ -139,10 +138,7 @@ int main() {
 
     // G: inference period 0.3 s: 2 s of pictures at 30/s gives about 6-7 Ready decisions, not 60
     {
-        LogicConfig cfg;
-        cfg.left_pair_tag = 10;
-        cfg.right_pair_tag = 9;
-        LaneLogic lg(cfg);
+        LaneLogic lg(LogicConfig{});
         Step st[] = {{2.0, 30, Blinker::Left}};
         std::vector<Decision> all;
         run(lg, st, 1, &t_end, &max_ring, &all);

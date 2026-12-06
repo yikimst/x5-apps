@@ -43,22 +43,29 @@ Decision LaneLogic::on_picture(int tag, double t_s, size_t index) {
         d.phase = Phase::Idle;
         return d;
     }
-    int pair = blinker_ == Blinker::Left ? cfg_.left_pair_tag : cfg_.right_pair_tag;
-    if (pair < 0) {
-        d.phase = Phase::Unmapped;
-        return d;
-    }
     if (has_last_ready_ && t_s - last_ready_t_ < cfg_.infer_period_s) {
         d.phase = Phase::Idle;   // inference period not over yet
         return d;
     }
+
+    // the newest pictures of each pair: up to max_pick per pair, pick_every apart within that pair
+    const int tags[2] = {cfg_.rear_tag, cfg_.side_tag};
+    size_t seen[2] = {0, 0};
+    size_t picked[2] = {0, 0};
+    for (auto it = ring_.rbegin(); it != ring_.rend(); ++it) {
+        const int k = it->tag == tags[0] ? 0 : (it->tag == tags[1] ? 1 : -1);
+        if (k < 0 || picked[k] >= cfg_.max_pick) continue;
+        if (seen[k]++ % cfg_.pick_every == 0) {
+            d.picks.push_back(*it);
+            picked[k]++;
+        }
+    }
+    if (d.picks.empty()) {
+        d.phase = Phase::Idle;
+        return d;
+    }
     has_last_ready_ = true;
     last_ready_t_ = t_s;
-    size_t seen = 0;
-    for (auto it = ring_.rbegin(); it != ring_.rend() && d.picks.size() < cfg_.max_pick; ++it) {
-        if (it->tag != pair) continue;
-        if (seen++ % cfg_.pick_every == 0) d.picks.push_back(*it);
-    }
     d.phase = Phase::Ready;
     return d;
 }

@@ -19,9 +19,27 @@ void InputState::update(bool receive, Blinker analyse, double now_s) {
     t_s_ = now_s;
 }
 
+void InputState::control(bool &receive, Blinker &analyse) const {
+    std::lock_guard<std::mutex> g(m_);
+    receive = has_ && receive_;
+    analyse = has_ ? analyse_ : Blinker::None;
+}
+
 void InputState::note_picture(double now_s) {
     std::lock_guard<std::mutex> g(m_);
     pic_s_ = now_s;
+}
+
+void InputState::set_result(Phase phase, bool analysed, bool warn, bool has_score, double score, double now_s) {
+    std::lock_guard<std::mutex> g(m_);
+    has_phase_ = true;
+    phase_ = phase;
+    if (analysed) {
+        warn_ = warn;
+        warn_s_ = now_s;
+        has_score_ = has_score;
+        score_ = score;
+    }
 }
 
 void InputState::set_camera_link(CamLink link) {
@@ -59,6 +77,15 @@ SidecarStatus InputState::status_locked(double now_s) const {
     s.state = "ok";
     s.receive = receive_ ? "1" : "0";
     s.analyse = analyse_name(analyse_);
+    // the fixed pair tags are always mapped (see lane_logic.h)
+    s.mapped = true;
+    if (has_phase_) {
+        s.has_phase = true;
+        s.phase = phase_;
+    }
+    s.has_score = has_score_;
+    s.score = score_;
+    s.warn = warn_ && warn_s_ >= 0.0 && now_s - warn_s_ <= kWarnHoldS;
     // receiving with no picture for over kCamStaleS (or none yet): the camera is not available
     if (receive_ && (pic_s_ < 0.0 || now_s - pic_s_ > kCamStaleS)) s.state = "nocam";
     return s;

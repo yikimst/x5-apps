@@ -1,80 +1,151 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar: status (protocol v1) on a read socket; the UI app sends the control
-// (receive on/off, side to analyse) on a command socket. No camera input yet.
-//   lane-camera-sidecar [--socket PATH] [--cmd PATH]
+// lane-camera-sidecar 0.1.10: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
+// The UI app sends the control (receive on/off, side to analyse) on a command socket; the status socket
+// answers the state (protocol v1). Pictures go to a worker thread, so the AVB callback never waits for
+// decoding or inference.
+//   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--avb STREAM] [--no-avb] [--model DIR]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
-#include <atomic>
+//     model   default /var/opt/lane-camera-sidecar/yolo11n_640_ncnn (YOLO11n ncnn folder; to confirm on the car)
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
+
 #include "au_stream.h"
+#include "avb_source.h"
+#include "frame_decoder.h"
+#include "inferencer.h"
+#include "input_state.h"
+#include "lane_logic.h"
+#include "pipeline.h"
 #include "rtp_h264.h"
 #include "sps.h"
-#ifdef LCS_DECODE
-#include <cstdio>
-#ifdef LCS_FFMPEG
-#include "ff_h264.h"
-using PictureDecoder = FfH264Decoder;   // FFmpeg with VA-API (the unit build)
-#else
-#include "h264_decoder.h"
-using PictureDecoder = H264Decoder;   // Media SDK
-#endif
-#endif
-#include "avb_source.h"
-#include "input_state.h"
 #include "status.h"
 #include "status_server.h"
+#ifdef LCS_FFMPEG
+#include "ff_frame_decoder.h"
+#endif
+#ifdef LCS_NCNN
+#include "detect_inferencer.h"
+#include "ncnn_detector.h"
+#endif
 
-static double now_s() {
+namespace {
+
+double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// The camera's H.264 packets are split into pictures. A picture of a recorder pair (SEI tag 9 or 10) means the
-// camera is there (note_picture). Other pictures are not the recorder's view and count for nothing.
+// Used where the unit's decoder or detector is not built (host build): nothing decodes, nothing warns.
+class NullFrameDecoder : public FrameDecoder {
+public:
+    bool decode(const std::vector<uint8_t> &, Frame &) override { return false; }
+};
+
+class NullInferencer : public Inferencer {
+public:
+    Verdict infer(const std::vector<Frame> &, Blinker) override { return Verdict(); }
+};
+
+// One picture for the worker: its pair tag (9 or 10), arrival time, stream index and Annex B bytes.
+struct PictureJob {
+    int tag;
+    double t_s;
+    size_t index;
+    std::vector<uint8_t> annexb;
+};
+
+// Runs the pipeline on its own thread. The queue keeps the newest pictures: when decoding and inference
+// are slower than the camera, the oldest waiting picture is dropped (and counted).
+class PictureWorker {
+public:
+    PictureWorker(Pipeline &pipe, InputState &input) : pipe_(pipe), input_(input) {}
+
+    void push(PictureJob &&job) {
+        std::lock_guard<std::mutex> g(m_);
+        if (q_.size() >= kMaxQueue) {
+            q_.pop_front();
+            if (++dropped_ % 100 == 1) std::fprintf(stderr, "worker: queue full, %lu picture(s) dropped\n", dropped_);
+        }
+        q_.push_back(std::move(job));
+        cv_.notify_one();
+    }
+
+    void run() {
+        for (;;) {
+            PictureJob job;
+            {
+                std::unique_lock<std::mutex> l(m_);
+                cv_.wait(l, [this]() { return !q_.empty(); });
+                job = std::move(q_.front());
+                q_.pop_front();
+            }
+            apply_control();
+            PipelineResult r = pipe_.on_picture(job.tag, job.t_s, job.index, std::move(job.annexb));
+            const double t = now_s();
+            input_.set_result(r.phase, r.analysed, r.analysed && r.verdict.warn, r.analysed, r.verdict.score, t);
+            if (!r.analysed) continue;
+            ++analysed_;
+            if (r.verdict.warn != last_warn_ || analysed_ % 300 == 1) {
+                std::fprintf(stderr, "analysis %lu: %s, score %.2f (left %.2f right %.2f), picks %zu, decoded %zu\n",
+                             analysed_, r.verdict.warn ? "WARN" : "clear", r.verdict.score, r.verdict.score_left,
+                             r.verdict.score_right, r.picks, r.decoded);
+                last_warn_ = r.verdict.warn;
+            }
+        }
+    }
+
+private:
+    static const size_t kMaxQueue = 8;
+
+    // The worker is the only user of the pipeline, so the control is applied here, when it changes.
+    void apply_control() {
+        bool receive = false;
+        Blinker analyse = Blinker::None;
+        input_.control(receive, analyse);
+        if (have_control_ && receive == receive_ && analyse == analyse_) return;
+        have_control_ = true;
+        receive_ = receive;
+        analyse_ = analyse;
+        pipe_.set_control(receive, analyse);
+    }
+
+    Pipeline &pipe_;
+    InputState &input_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<PictureJob> q_;
+    unsigned long dropped_ = 0;
+    unsigned long analysed_ = 0;
+    bool last_warn_ = false;
+    bool have_control_ = false;
+    bool receive_ = false;
+    Blinker analyse_ = Blinker::None;
+};
+
+// The camera's H.264 packets are split into pictures. A picture of a recorder pair (SEI tag 9 or 10) means
+// the camera is there and goes to the worker. Other pictures are not the recorder's view and count for nothing.
 struct CameraFeed {
     RtpH264 rtp;                        // the AVB packets are RTP (H.264, RFC 6184)
     std::vector<uint8_t> annexb;        // their NAL units, Annex B, for the splitter
     AnnexBStream stream;
     InputState *input = nullptr;
+    PictureWorker *worker = nullptr;
     unsigned long packets = 0, pictures = 0, recorder = 0;
     bool flowing = false;   // set on the first packet from the bridge
     bool sps_logged = false;
-#ifdef LCS_DECODE
-    PictureDecoder dec;
-    bool dec_ok = false;
-    unsigned long frames = 0;          // frames the decoder gave
-    bool dumped = false;               // the first frame is written to /tmp for a look
-    double dec_sum_ms = 0.0, dec_max_ms = 0.0;
-    unsigned long dec_pictures = 0;
-#endif
 };
 
-#ifdef LCS_DECODE
-static void dump_first_frame(const DecodedFrame &fr) {
-    FILE *fp = std::fopen("/tmp/lcs_frame0.pgm", "wb");
-    if (!fp) return;
-    std::fprintf(fp, "P5\n%d %d\n255\n", fr.width, fr.height);
-    for (int y = 0; y < fr.height; ++y) std::fwrite(fr.y + (size_t)y * fr.linesize, 1, (size_t)fr.width, fp);
-    std::fclose(fp);
-}
-
-static void on_decoded(void *user, const DecodedFrame &fr) {
-    CameraFeed *f = static_cast<CameraFeed *>(user);
-    ++f->frames;
-    if (!f->dumped) {
-        f->dumped = true;
-        std::fprintf(stderr, "decode: first frame %dx%d, linesize %d\n", fr.width, fr.height, fr.linesize);
-        dump_first_frame(fr);
-    }
-}
-#endif
-
-static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
+void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     CameraFeed *f = static_cast<CameraFeed *>(user);
     ++f->packets;
     f->input->note_packet(now_s());
@@ -91,7 +162,7 @@ static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     const bool rtp = f->rtp.feed(data, size, f->annexb);
     const uint8_t *in = rtp ? f->annexb.data() : data;   // a packet that is not RTP is taken as Annex B
     const size_t inn = rtp ? f->annexb.size() : size;
-    if (!f->sps_logged) {   // the stream's size and rate, once, from its SPS (not a decoder: only the log)
+    if (!f->sps_logged) {   // the stream's size and rate, once, from its SPS (log only)
         SpsInfo s;
         if (find_sps(in, inn, s)) {
             f->sps_logged = true;
@@ -103,38 +174,30 @@ static void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     for (const StreamPicture &p : f->stream.feed(in, inn)) {
         ++f->pictures;
         const bool pair = p.tag == 9 || p.tag == 10;
-        if (pair) {
-            ++f->recorder;
-            f->input->note_picture(now_s());
-        }
         if (f->pictures <= 8 || f->pictures % 300 == 0)
             std::fprintf(stderr, "camera picture %lu: tag %d (%s), %d slice(s), %zu bytes\n", f->pictures, p.tag,
                          pair ? "recorder pair" : "not a recorder pair", p.slices, p.annexb.size());
-#ifdef LCS_DECODE
-        if (f->dec_ok) {   // the cost of decoding each picture, logged every 300 pictures
-            const double t0 = now_s();
-            f->dec.decode(p.annexb.data(), p.annexb.size(), on_decoded, f);
-            const double ms = (now_s() - t0) * 1000.0;
-            f->dec_pictures++;
-            f->dec_sum_ms += ms;
-            if (ms > f->dec_max_ms) f->dec_max_ms = ms;
-            if (f->pictures % 300 == 0)
-                std::fprintf(stderr, "decode: %lu frames, %.2f ms per picture on average, max %.2f ms\n", f->frames,
-                             f->dec_sum_ms / (double)f->dec_pictures, f->dec_max_ms);
-        }
-#endif
+        if (!pair) continue;
+        ++f->recorder;
+        const double t = now_s();
+        f->input->note_picture(t);
+        f->worker->push({p.tag, t, static_cast<size_t>(f->pictures), std::vector<uint8_t>(p.annexb)});
     }
 }
+
+}  // namespace
 
 int main(int argc, char **argv) {
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string avb_stream = "media_transport.avb_streaming.1";
+    std::string model_dir = "/var/opt/lane-camera-sidecar/yolo11n_640_ncnn";
     bool use_avb = true;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
         else if (!std::strcmp(argv[i], "--avb") && i + 1 < argc) avb_stream = argv[++i];
+        else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) model_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else return 2;
     }
@@ -142,17 +205,42 @@ int main(int argc, char **argv) {
     // a write to a closed client must return EPIPE, not kill the process
     std::signal(SIGPIPE, SIG_IGN);
 
+    std::unique_ptr<FrameDecoder> decoder(new NullFrameDecoder());
+    std::unique_ptr<Inferencer> engine(new NullInferencer());
+#ifdef LCS_FFMPEG
+    {
+        std::unique_ptr<FfFrameDecoder> ff(new FfFrameDecoder());
+        std::string err;
+        if (ff->open(&err)) decoder = std::move(ff);
+        else std::fprintf(stderr, "decoder: %s\n", err.c_str());
+    }
+#endif
+#ifdef LCS_NCNN
+    // the detector lives as long as the process (the sidecar exits with _Exit)
+    std::unique_ptr<NcnnDetector> detector(new NcnnDetector());
+    {
+        std::string err;
+        if (detector->open(model_dir, 640, 0.25f, 0.45f, 1, &err)) {
+            engine.reset(new DetectInferencer(*detector, 640, 0.25f, 0.45f, DetectRule()));
+            std::fprintf(stderr, "detector: ncnn, model %s\n", model_dir.c_str());
+        } else {
+            std::fprintf(stderr, "detector: %s\n", err.c_str());
+        }
+    }
+#endif
+
     InputState input;
     AvbSource avb;
     CameraFeed feed;
     feed.input = &input;
-#ifdef LCS_DECODE
-    {
-        std::string derr;
-        feed.dec_ok = feed.dec.open(&derr, false);   // software: FFmpeg's H.264 on the CPU (the VA-API copy does not map here)
-        if (!feed.dec_ok) std::fprintf(stderr, "decoder: %s\n", derr.c_str());
-    }
-#endif
+
+    LogicConfig cfg;   // the pair tags are fixed: rear 9, side 10 (lane_logic.h)
+    Pipeline pipe(cfg, *decoder, *engine);
+    PictureWorker worker(pipe, input);
+    feed.worker = &worker;
+    std::thread wt([&worker]() { worker.run(); });
+    wt.detach();
+
     if (use_avb) {
         std::string err;
         if (avb.start(avb_stream, on_camera_bytes, &feed, &err)) {

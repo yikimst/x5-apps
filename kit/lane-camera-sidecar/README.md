@@ -8,7 +8,7 @@
 
 - 명령 소켓, 상태 소켓, AVB 카메라 입력(RTP/H.264 복원과 픽처 분할), ffmpeg 소프트웨어 디코드, 파이프라인, 후방 구역 판정 코드가 있습니다.
 - 감지 런타임(ONNX Runtime, ncnn)은 PC에서 검증 중이며, 차에서 실행한 적은 없습니다.
-- 상태 소켓은 아직 파이프라인 상태를 연결하지 않아 `stub` 줄을 보냅니다.
+- 0.1.10: 카메라 → 파이프라인 → 감지기 → 상태 줄까지 하나의 바이너리로 연결했습니다(아래 '통합 (0.1.10)').
 - 호스트 빌드(`make host`)와 소켓 응답은 확인했습니다.
 - 차량 빌드(`make target`)는 waze-on-cluster와 같은 Ubuntu 18.04 빌드 이미지
   (gcc 7.5, glibc 2.27)에서 돌고, 그 뒤 `tools/check_unit_abi.py`로 차에서 실행
@@ -37,7 +37,7 @@
 - 소켓 경로: `/dev/shm/lane-camera-sidecar/ctl.sock` (`--socket PATH`로 바꿀 수 있음)
 - 형식 검사: `make status-test`. 실행 예: `lane-camera-sidecar --socket /tmp/s.sock` 후 `socat - UNIX-CONNECT:/tmp/s.sock`
 
-현재 `main`은 파이프라인을 아직 연결하지 않아서 `stub` 줄만 보냅니다. 파이프라인 상태를 넣는 작업은 수신부와 함께 진행합니다.
+0.1.10부터 `main`은 파이프라인 상태를 보냅니다. 감지기가 없으면(모델 열기 실패, 호스트 빌드) `phase`는 나오지만 `warn`은 항상 0입니다.
 
 ## 명령 소켓 (입력: UI 앱 → 사이드카)
 
@@ -247,6 +247,24 @@
 
 - `x5-apps` 저장소(origin `yikimst/x5-apps`)에서 `apps/lane_change_alert`의 `main.js`, `app.json`, `README.md`가 수정된 상태로 커밋되지 않았습니다.
 - 사이드카의 `component.json` 버전은 아직 0.1.6이고, 이번 코드 변경에 맞춰 올리지 않았습니다.
+
+## 통합 (0.1.10)
+
+하나의 바이너리 안에서 다음 순서로 동작합니다.
+
+1. AVB 수신(`avb_source`) → RTP/H.264 복원 → 픽처 분할. 태그 9 또는 10인 픽처만 처리합니다.
+2. 픽처는 `PictureWorker`(별도 스레드) 큐로 넘깁니다. 큐는 8개까지이고, 가득 차면 가장 오래된 픽처를 버리고 로그에 셉니다. AVB 콜백은 디코드나 추론을 기다리지 않습니다.
+3. 워커는 UI 제어(`set <receive> <side>`)가 바뀌었을 때만 `Pipeline::set_control`을 호출합니다.
+4. `Pipeline` → `LaneLogic`: 깜박이가 켜지면 최근 1 s의 창에서 태그 9 두 장과 태그 10 두 장(3장 간격)을 고르고, 추론 주기는 0.3 s입니다. 쌍 태그는 고정입니다(9 = 후방, 10 = 측면).
+5. 고른 픽처는 `prepare_picture`(I 픽처에 복구 지점 SEI 추가) 후 `FfFrameDecoder`(FFmpeg 소프트웨어)로 NV12가 됩니다.
+6. `DetectInferencer`(후방 구역 9, 측면 띠 10, 신뢰도 0.25, IoU 0.45, 640x640)가 `NcnnDetector`(ncnn, CPU)로 판정합니다. 경고 조건은 위 '후방 경고 구역과 판정'과 같습니다.
+7. 결과는 `InputState::set_result`로 들어가 상태 줄에 나옵니다. 경고는 마지막 분석 후 1 s까지 `warn 1`로 유지됩니다.
+
+옵션: `--model DIR`(기본 `/var/opt/lane-camera-sidecar/yolo11n_640_ncnn`, 설치 위치는 차에서 확인). 빌드: 호스트는 `make host`(감지기와 디코더 없음), 차용은 `make target`(ncnn 정적 라이브러리와 FFmpeg 필요, `NCNN_INSTALL`로 위치 지정).
+
+PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-test`, `make detect-test` 통과. 호스트 바이너리를 `--no-avb`로 띄워 소켓 확인(`set 1 left` → `ok`, 상태 줄 `nocam`: 카메라 없음). 차용 소스 중 감지기와 FFmpeg를 제외한 파일은 `-Werror`로 문법 검사 통과.
+
+아직 확인하지 않은 것: 차용 빌드의 링크(WSL Docker에서 `make target`), 차에서 디코드 시간(Atom)과 추론 시간, 큐 버림 비율, 실제 차 영상에서의 경고 정확도, `--model` 기본 경로.
 
 ## 도구
 

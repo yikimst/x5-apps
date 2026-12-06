@@ -14,7 +14,7 @@ CR       ?= ../renderd
 PYTHON   ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/input_state.cpp src/lane_logic.cpp src/pipeline.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -49,9 +49,14 @@ $(BUILD)/target/va_probe: tools/va_probe.cpp
 	@mkdir -p $(dir $@)
 	g++ $(CXXFLAGS) -Wl,--dynamic-linker=$(INTERP) -o $@ tools/va_probe.cpp -ldl
 
-$(BUILD)/target/lane-camera-sidecar: $(SRC) src/h264_decoder.cpp src/h264_decoder.h src/ff_h264.cpp src/ff_h264.h
+# The unit build: FFmpeg (software H.264), ncnn (YOLO11n, CPU) and the detector. Needs the ncnn library first
+# (tools/build_ncnn.sh into $(NCNN_INSTALL)) and the FFmpeg libraries (make ffmpeg).
+NCNN_INSTALL ?= $(BUILD)/ncnn-target
+DET_SRC = src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp src/ncnn_detector.cpp src/ff_frame_decoder.cpp
+
+$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/ff_h264.cpp src/ff_h264.h src/ff_frame_decoder.h
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(EXTRA_CXXFLAGS) $(FF_CXX) -DLCS_DECODE -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) src/h264_decoder.cpp src/ff_h264.cpp $(FF_LD) -pthread -ldl
+	g++ $(CXXFLAGS) $(EXTRA_CXXFLAGS) $(FF_CXX) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/ff_h264.cpp $(NCNN_INSTALL)/lib/libncnn.a $(FF_LD) -pthread -ldl
 	strip $@
 
 # ONNX Runtime 1.20.1 (third_party/onnxruntime/lib, dlopen at run time). The 1.31 C API header
