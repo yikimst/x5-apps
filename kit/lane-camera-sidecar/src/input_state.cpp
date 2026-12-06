@@ -42,6 +42,11 @@ void InputState::set_result(Phase phase, bool analysed, bool warn, bool has_scor
     }
 }
 
+void InputState::set_analysis(const std::string &text) {
+    std::lock_guard<std::mutex> g(m_);
+    analysis_ = text;
+}
+
 void InputState::set_camera_link(CamLink link) {
     std::lock_guard<std::mutex> g(m_);
     link_ = link;
@@ -70,6 +75,7 @@ SidecarStatus InputState::status(double now_s) const {
 SidecarStatus InputState::status_locked(double now_s) const {
     SidecarStatus s;
     if (!has_) return s;   // stub, nothing known
+    s.analysis = analysis_;
     if (now_s - t_s_ > kStaleS) {
         s.state = "nodata";
         return s;          // no control for over 1 s: the UI app is gone, so receive and analysis stop

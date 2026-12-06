@@ -26,6 +26,8 @@ public:
     void note_picture(double now_s);
     // the pipeline's result: its phase; when analysed, the warning and the score of that analysis
     void set_result(Phase phase, bool analysed, bool warn, bool has_score, double score, double now_s);
+    // the text of the last analysis (shown on the UI's Status page)
+    void set_analysis(const std::string &text);
     // state: stub (never updated), ok, nocam (receive on, no picture for kCamStaleS), nodata (no control for kStaleS)
     SidecarStatus status(double now_s) const;
 private:
@@ -44,6 +46,7 @@ private:
     double warn_s_ = -1.0;  // time of the last analysis, -1 = none yet
     bool has_score_ = false;
     double score_ = 0.0;
+    std::string analysis_ = "na";
 };
 
 // Command line from the UI app: "set \t <0|1> \t <left|right|none>" (receive, analyse side).

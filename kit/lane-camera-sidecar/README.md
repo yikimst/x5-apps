@@ -328,3 +328,11 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 검사: `tools/check_unit_abi.py` 통과. 바이너리에 `current/yolo11n_640_ncnn` 기본 경로와 새 디코드 경로 문자열이 들어 있는 것을 확인했습니다.
 - sha256: b405f9d7e53639629f144588673e5ab3b19c2228933c7e42adbd6134d6c73516
 - 차에서 확인할 것: `decoded` 값이 0이 아닌지, `decoder: FFmpeg H.264 ready` 로그가 나오는지, 디코드와 추론 시간.
+
+## 0.1.14 (2026-12-06): 분석 줄을 상태 소켓으로
+
+- 분석 한 번마다 `analysis N: WARN|clear, score S (left L right R), picks P, decoded D` 줄을 만들어 상태 소켓의 11번째 필드(`analysis`)로 보냅니다. 상태 줄의 앞 10개 필드는 바뀌지 않아서 이전 UI도 그대로 읽습니다. 분석이 없으면 `na`입니다.
+- 사이드카 journal에는 기존처럼 경고가 바뀔 때와 300번마다만 찍습니다.
+- 상태 줄 형식 설명(`status.h`)과 `tools/status_test.cpp`를 맞췄습니다. `status_test`, `logic_test`를 `-Werror`로 통과했고, 호스트 빌드도 통과했습니다.
+- UI 0.1.72의 Analysis 줄이 이 필드를 읽습니다. 0.1.13 바이너리가 설치된 차에서는 `sidecar too old (no analysis field)`로 나옵니다.
+- 배포 바이너리는 아직 0.1.13입니다. WSL에서 `make target`으로 0.1.14를 다시 빌드해 같은 경로에 복사해야 합니다.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.13: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
+// lane-camera-sidecar 0.1.14: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
 // The UI app sends the control (receive on/off, side to analyse) on a command socket; the status socket
 // answers the state (protocol v1). Pictures go to a worker thread, so the AVB callback never waits for
 // decoding or inference.
@@ -95,10 +95,14 @@ public:
             input_.set_result(r.phase, r.analysed, r.analysed && r.verdict.warn, r.analysed, r.verdict.score, t);
             if (!r.analysed) continue;
             ++analysed_;
+            // every analysis, for the UI's Status page (the journal gets the same text, not every one)
+            char text[200];
+            std::snprintf(text, sizeof text, "analysis %lu: %s, score %.2f (left %.2f right %.2f), picks %zu, decoded %zu",
+                          analysed_, r.verdict.warn ? "WARN" : "clear", r.verdict.score, r.verdict.score_left,
+                          r.verdict.score_right, r.picks, r.decoded);
+            input_.set_analysis(text);
             if (r.verdict.warn != last_warn_ || analysed_ % 300 == 1) {
-                std::fprintf(stderr, "analysis %lu: %s, score %.2f (left %.2f right %.2f), picks %zu, decoded %zu\n",
-                             analysed_, r.verdict.warn ? "WARN" : "clear", r.verdict.score, r.verdict.score_left,
-                             r.verdict.score_right, r.picks, r.decoded);
+                std::fprintf(stderr, "%s\n", text);
                 last_warn_ = r.verdict.warn;
             }
         }
