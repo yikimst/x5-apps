@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.74
+ * Lane Change Alert (lane_change_alert) 0.1.75
+ * 0.1.75: the speed unit is km/h end to end: the car signal is km/h (premise), the Settings threshold is km/h, the sidecar
+ *       speed line is km/h. The raw-to-km/h scale is one named constant (CAR_SPEED_KMH_PER_RAW); no unit conversion is applied.
  * 0.1.74: the car speed goes to the sidecar every 0.5 s (command socket line "speed\t<km/h|na>", sidecar 0.1.22),
  *       for the sidecar's speed-adaptive motion check.
  * 0.1.72 (diagnostic)
@@ -119,6 +121,8 @@ const SIG_LANES = 'de.bmw.environmentalmodel.Lanes';
 const SIG_LB = 'de.bmw.environmentalmodel.LaneBoundaries';
 const SIG_LIGHT = 'de.bmw.body.Light';   // the steering column levers (turn signal lever)
 const SIG_VEH = 'de.bmw.infotainment.vehicle.Vehicle2';   // the vehicle speed (statusCarSpeed2)
+// statusCarSpeed2 raw -> km/h (0.1.75). Premise: the car's signal is km/h. Everything downstream (threshold, sidecar) is km/h.
+const CAR_SPEED_KMH_PER_RAW = 0.015625;
 const INST = '1';
 const GONG_HANDLE = 1;
 const GONG_LOCATION = 0, GONG_IDENTIFIER = 0;   // not in the catalog: set on the car (see README)
@@ -380,7 +384,7 @@ mgu.run({
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
             speedRaw = c === undefined ? null : c;
-            speedKmh = typeof c === 'number' && c !== 65535 ? c * 0.015625 : null;
+            speedKmh = typeof c === 'number' && c !== 65535 ? c * CAR_SPEED_KMH_PER_RAW : null;
         } }, log)).then(() => note('speed subscribed'), (e) => note('speed NOT subscribed: ' + errText(e)));
         dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
 

@@ -113,3 +113,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - CPU: 0.5 s마다 연결 두 개를 여는 비용뿐입니다. 차에서 부하는 아직 측정하지 않았습니다.
 - 호환: 0.1.22보다 오래된 사이드카는 `speed` 줄에 `err`로 답하지만 앱은 이를 쓰지 않습니다.
 - 버전: `app.json`과 `main.js` 0.1.74. 설치 후 Log 탭에서 사이드카 `analysis` 줄의 `speed` 값이 앱 속도와 맞는지 확인합니다. 빌드는 `python3 kit/tools/build.py lane_change_alert`입니다. 커밋과 푸시는 하지 않았습니다.
+
+## 0.1.75: 속도 단위를 km/h로 통일
+
+- 차량 속도 신호는 km/h라는 전제로 둡니다. 앱의 설정(`speedThreshold`, 10~40 km/h), 드라이브 로그(`kmh=`), 사이드카로 보내는 `speed\t<km/h|na>` 줄이 모두 km/h입니다.
+- 원시값을 km/h로 바꾸는 배율은 `CAR_SPEED_KMH_PER_RAW`(0.015625) 상수 하나로 모았습니다. 단위 변환 코드는 추가하지 않았고 동작은 0.1.74와 같습니다.
+- 확인할 점: 이 전제가 틀리면(차량 신호가 mph이면) 사이드카의 샘플링 구간과 기대 이동 계산이 모두 어긋납니다. 정속 주행 중 계기판 값과 드라이브 로그의 `kmh=` 값을 비교해 검증해야 합니다.
