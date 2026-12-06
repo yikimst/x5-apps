@@ -216,6 +216,24 @@
 - ncnn 정적 라이브러리를 Docker 18.04 이미지에서 빌드하고 OpenMP 사용 여부 결정
 - MSDK 디코드의 IDR 없는 I 프레임 처리(위 중요한 발견 항목) 확인
 
+### 추론 엔진 결정 (2026-12-06)
+
+- 1순위는 ncnn이다. 차 CPU가 SSE4.2만 지원하므로 외부 의존성이 없고 SSE4.2 커널이 있는 ncnn을 쓴다(전략 문서 기준). ONNX Runtime(`ort_detector`, `ort_bench`)은 PC 비교용으로만 남기고 차 빌드에는 넣지 않는다.
+- 입력은 640x640을 유지한다. 원본은 모자이크 1280x480이고, 카메라 한 대는 640x480이다. 640x640은 이 640x480 절반을 세로로 늘린 모델 입력이다. 320x320으로 줄이면 멀리 있는 차의 픽셀이 줄어 검출이 약해지므로, 차에서 시간을 잰 뒤에만 바꾼다. 4분할 스티칭은 연산량이 640과 같아 속도 이득이 없다.
+- 연산량을 줄이는 방법은 입력 해상도를 낮추는 대신 후방 구역과 측면 띠 주변만 잘라서 넣는 것이다. 차에서 측정한 뒤 정한다.
+- ncnn 빌드: `tools/build_ncnn.sh`(CPU 전용, Vulkan 끔, 정적 라이브러리, `NCNN_RUNTIME_CPU=ON`). OpenMP는 차의 libgomp 확인 전까지 끈다.
+- 감지 백엔드: `src/ncnn_detector.{h,cpp}`(`Detector` 구현). 입력 `in0`, 출력 `out0`(84 x 8400). 출력 배치가 `c=1,h=84` 또는 `c=84,h=1`인 두 경우를 모두 읽는다. 빌드와 실행은 아직 하지 않았다.
+- 벤치: `tools/ncnn_bench.cpp`, `make ncnn-bench-target`(ncnn 라이브러리가 먼저 있어야 한다).
+- 아직 하지 않은 것: ncnn 빌드(Docker 18.04), 차에서 `ncnn_bench` 실행, 차의 libgomp와 OpenMP 결정, 출력 배치 확인(실제 모델로 한 번 돌려야 한다).
+
+### ncnn 빌드 결과 (WSL, 2026-12-06)
+
+- 빌드 이미지: renderd의 `cluster-render-build`(Ubuntu 18.04, gcc 7.5, glibc 2.27) 위에 cmake 3.27.9를 pip로 더한 `sidecar-ncnn-build:1`. 18.04의 apt cmake는 3.10이라 ncnn 요구(3.12 이상)를 만족하지 않는다. pip는 `pip==21.2.4`로 올려야 cmake 휠을 받을 수 있다(pip 9는 manylinux 휠을 못 읽고 소스 빌드로 넘어가 실패).
+- ncnn 빌드 실패 원인: gcc 7.5가 AVX-512 파일(`permute_bf16s_fp16s.h`의 `_mm512_set_epi16`)을 컴파일하지 못함. 차 CPU(Atom x7-A3960)에 AVX2와 AVX-512가 없으므로 `tools/build_ncnn.sh`에서 AVX2, AVX-VNNI 계열, AVX-512 계열을 모두 끔. SSE4.2와 AVX 커널은 유지(`NCNN_RUNTIME_CPU=ON`).
+- 결과: `build/ncnn-target/lib/libncnn.a`(14 MB, 정적), `build/target/ncnn_bench`(9.3 MB). `tools/check_unit_abi.py`에서 인터프리터, GLIBC, GLIBCXX, CXXABI 모두 통과.
+- OpenMP는 꺼둠(`OPENMP=OFF`). 차의 libgomp 존재 확인 전까지 유지.
+- 차에서 아직 실행하지 않음. 다음: `ncnn_bench`와 모델(`models/yolo11n_640_ncnn`)을 차로 옮겨 시간과 출력 배치(`c=1,h=84` 또는 `c=84,h=1`)를 확인.
+
 ### UI 연동 (lane_change_alert 0.1.67~0.1.71)
 
 - UI 앱은 명령 소켓에 0.5 s마다 `set` 명령을 보냅니다. 속도가 `speedThreshold` 이상이고 깜박이가 켜졌을 때만 수신과 분석을 요청합니다.

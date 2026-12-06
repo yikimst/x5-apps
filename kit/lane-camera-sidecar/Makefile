@@ -61,6 +61,16 @@ $(BUILD)/target/ort_bench: tools/ort_bench.cpp src/ort_detector.cpp src/ort_dete
 	g++ -std=c++17 -O2 -Wall -Wextra -Werror -isystem third_party/onnxruntime/include -Isrc -Wl,--dynamic-linker=$(INTERP) -o $@ tools/ort_bench.cpp src/ort_detector.cpp src/yolo_decode.cpp -pthread -ldl
 	strip $@
 
+# ncnn (CPU, the head unit's SSE4.2 path). The library is built once by tools/build_ncnn.sh into
+# $(NCNN_INSTALL); see README "작업 기록". Static link, so the unit needs no ncnn file at run time.
+NCNN_INSTALL ?= $(BUILD)/ncnn-target
+
+# Needs the ncnn library first (tools/build_ncnn.sh into $(NCNN_INSTALL)); not part of target-in-docker yet.
+ncnn-bench-target:
+	@mkdir -p $(BUILD)/target
+	g++ -std=c++14 -O2 -Wall -Wextra -Werror -I$(NCNN_INSTALL)/include/ncnn -Isrc -Wl,--dynamic-linker=$(INTERP) -o $(BUILD)/target/ncnn_bench tools/ncnn_bench.cpp src/ncnn_detector.cpp src/yolo_decode.cpp $(NCNN_INSTALL)/lib/libncnn.a -pthread -ldl
+	strip $(BUILD)/target/ncnn_bench
+
 check:
 	$(PYTHON) tools/check_unit_abi.py $(BIN)
 
