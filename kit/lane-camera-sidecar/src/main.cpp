@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.16: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
+// lane-camera-sidecar 0.1.19: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
 // The UI app sends the control (receive on/off, side to analyse) on a command socket; the status socket
 // answers the state (protocol v1). Pictures go to a worker thread, so the AVB callback never waits for
 // decoding or inference.
 //   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--avb STREAM] [--no-avb] [--model DIR]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
-//     model   default /var/opt/lane-camera-sidecar/current/yolo11n_640_ncnn (YOLO11n ncnn, installed by component.json)
+//     model   default /var/opt/lane-camera-sidecar/current/yolo11n_320_int8_ncnn (YOLO11n 320 int8 ncnn, installed by component.json)
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -195,7 +195,7 @@ int main(int argc, char **argv) {
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string avb_stream = "media_transport.avb_streaming.1";
-    std::string model_dir = "/var/opt/lane-camera-sidecar/current/yolo11n_640_ncnn";
+    std::string model_dir = "/var/opt/lane-camera-sidecar/current/yolo11n_320_int8_ncnn";
     bool use_avb = true;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
@@ -224,8 +224,8 @@ int main(int argc, char **argv) {
     std::unique_ptr<NcnnDetector> detector(new NcnnDetector());
     {
         std::string err;
-        if (detector->open(model_dir, 640, 0.25f, 0.45f, 1, &err)) {
-            engine.reset(new DetectInferencer(*detector, 640, 0.25f, 0.45f, DetectRule()));
+        if (detector->open(model_dir, 320, 0.25f, 0.45f, 1, &err)) {
+            engine.reset(new DetectInferencer(*detector, 320, 0.25f, 0.45f, DetectRule()));
             std::fprintf(stderr, "detector: ncnn, model %s\n", model_dir.c_str());
         } else {
             std::fprintf(stderr, "detector: %s\n", err.c_str());

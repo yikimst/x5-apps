@@ -90,13 +90,17 @@ Verdict DetectInferencer::infer(const std::vector<Frame> &frames, Blinker side) 
         const float sx = (float)(f.width / 2) / size_;
         const float sy = (float)f.height / size_;
         bool hit = false;
-        nv12_half_chw_into(f, side_half, size_, chw_);
-        for (const Detection &d : det_.detect(chw_, size_)) {
-            if (in_band(d)) {
-                hit = true;
-                if (d.score > side_best) side_best = d.score;
+        // both halves of the side picture: the object's half says which camera (left or right) sees it;
+        // the warning uses the signalled side's half only, the other half is for the position log
+        for (int half = 0; half < 2; ++half) {
+            nv12_half_chw_into(f, half, size_, chw_);
+            for (const Detection &d : det_.detect(chw_, size_)) {
+                if (half == side_half && in_band(d)) {
+                    hit = true;
+                    if (d.score > side_best) side_best = d.score;
+                }
+                if (newest) v.side_detections.push_back(to_mosaic(d, f, half, sx, sy));
             }
-            if (newest) v.side_detections.push_back(to_mosaic(d, f, side_half, sx, sy));
         }
         if (hit) side_hits++;
     }

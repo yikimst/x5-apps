@@ -6,8 +6,8 @@
 // Two checks, either one warns (when the UI asks for detection, with a turn signal):
 //  - rear picture (pair 9, right half): a vehicle whose bottom-centre lies inside the left or right
 //    zone of that picture, on the side of the turn signal;
-//  - side picture (pair 10, half of the signalled side): a vehicle whose bottom-centre lies in the
-//    red band of that picture.
+//  - side picture (pair 10, both halves inferred; the signalled side's half decides): a vehicle whose
+//    bottom-centre lies in the red band of that half. 0.1.17: both halves are inferred (3 inferences).
 // Each check needs need_hits pictures with a qualifying vehicle.
 #pragma once
 
