@@ -70,7 +70,8 @@ Verdict DetectInferencer::infer(const std::vector<Frame> &frames, Blinker side) 
         const float sx = (float)(f.width / 2) / size_;
         const float sy = (float)f.height / size_;
         bool hit = false;
-        for (const Detection &d : det_.detect(nv12_half_chw(f, rule_.rear_half, size_), size_)) {
+        nv12_half_chw_into(f, rule_.rear_half, size_, chw_);
+        for (const Detection &d : det_.detect(chw_, size_)) {
             if (qualifies(d, side)) {
                 hit = true;
                 if (d.score > rear_best) rear_best = d.score;
@@ -89,7 +90,8 @@ Verdict DetectInferencer::infer(const std::vector<Frame> &frames, Blinker side) 
         const float sx = (float)(f.width / 2) / size_;
         const float sy = (float)f.height / size_;
         bool hit = false;
-        for (const Detection &d : det_.detect(nv12_half_chw(f, side_half, size_), size_)) {
+        nv12_half_chw_into(f, side_half, size_, chw_);
+        for (const Detection &d : det_.detect(chw_, size_)) {
             if (in_band(d)) {
                 hit = true;
                 if (d.score > side_best) side_best = d.score;

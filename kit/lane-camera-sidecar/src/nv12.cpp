@@ -8,7 +8,13 @@ float clamp255(float v) { return std::min(255.0f, std::max(0.0f, v)); }
 }  // namespace
 
 std::vector<float> nv12_half_chw(const Frame &f, int half, int size) {
-    std::vector<float> out(3 * (size_t)size * size, 0.0f);
+    std::vector<float> out;
+    nv12_half_chw_into(f, half, size, out);
+    return out;
+}
+
+void nv12_half_chw_into(const Frame &f, int half, int size, std::vector<float> &out) {
+    out.assign(3 * (size_t)size * size, 0.0f);
     const int w = f.width, h = f.height, hw = w / 2;
     const size_t uv0 = (size_t)w * h;
     for (int y = 0; y < size; ++y) {
@@ -28,5 +34,4 @@ std::vector<float> nv12_half_chw(const Frame &f, int half, int size) {
             out[2 * plane + p] = b / 255.0f;
         }
     }
-    return out;
 }

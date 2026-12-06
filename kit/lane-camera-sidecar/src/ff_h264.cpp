@@ -134,14 +134,12 @@ int FfH264Decoder::decode(const uint8_t *data, size_t n, FrameFn fn, void *user)
         return 0;
     }
     std::memcpy(pkt->data, data, n);
-    int r = avcodec_send_packet(ctx, pkt);
-    av_packet_unref(pkt);
-    if (r < 0 && r != AVERROR(EAGAIN)) {
-        if (++errors_ <= 3) std::fprintf(stderr, "decoder: picture refused, error %d\n", r);
-        return 0;
-    }
 
     int frames = 0;
+    int r = 0;
+    // Takes out every frame the decoder has ready. Each frame is handed to fn here.
+    auto drain = [&]() -> int {
+    int got = 0;
     for (;;) {
         r = avcodec_receive_frame(ctx, frame);
         if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) break;
@@ -190,7 +188,7 @@ int FfH264Decoder::decode(const uint8_t *data, size_t n, FrameFn fn, void *user)
                             d.width = frame->width;
                             d.height = frame->height;
                             fn(user, d);
-                            ++frames;
+                            ++got;
                         }
                         g_vaf.unmap(dpy, img.buf);
                     }
@@ -198,7 +196,7 @@ int FfH264Decoder::decode(const uint8_t *data, size_t n, FrameFn fn, void *user)
                 }
             }
         }
-        if (frame->format == AV_PIX_FMT_YUV420P) {
+        if (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUVJ420P) {   // full range (YUVJ) has the same layout
             // a software frame: planar YUV 4:2:0 to NV12 (luma copied row by row, chroma interleaved)
             const int w = frame->width;
             const int h = frame->height;
@@ -224,9 +222,25 @@ int FfH264Decoder::decode(const uint8_t *data, size_t n, FrameFn fn, void *user)
             d.width = w;
             d.height = h;
             fn(user, d);
-            ++frames;
+            ++got;
         }
         av_frame_unref(frame);
     }
+    return got;
+    };
+    // EAGAIN: the decoder has frames to give out before it takes the packet. Take them out and send again
+    // (up to three times), so the picture is not lost.
+    r = AVERROR(EAGAIN);
+    for (int attempt = 0; attempt < 3 && r == AVERROR(EAGAIN); ++attempt) {
+        r = avcodec_send_packet(ctx, pkt);
+        if (r == AVERROR(EAGAIN)) frames += drain();
+    }
+    av_packet_unref(pkt);
+    if (r == AVERROR(EAGAIN) && ++errors_ <= 3) std::fprintf(stderr, "decoder: picture not accepted after drain\n");
+    if (r < 0 && r != AVERROR(EAGAIN)) {
+        if (++errors_ <= 3) std::fprintf(stderr, "decoder: picture refused, error %d\n", r);
+        return frames;
+    }
+    frames += drain();
     return frames;
 }

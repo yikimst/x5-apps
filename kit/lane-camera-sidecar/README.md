@@ -305,3 +305,19 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - sha256: 70af8a1199d05266e04f9943b8b45a7704a25e33991ee7152522f60b3750492e
 - 소스는 바뀌지 않았으므로 버전은 0.1.12를 유지합니다.
 - 배포: 푸시 후 mgu-deploy가 component.json의 `files`(바이너리와 모델 두 파일)를 `/var/opt/lane-camera-sidecar/current/` 아래에 설치합니다. 차에서 `systemctl cat lane-camera-sidecar`로 ExecStart가 `current/`를 쓰는지 확인해야 합니다.
+
+## 0.1.13 (2026-12-06): 메모리와 디코드 점검 후 수정
+
+점검 결과(ASan/UBSan, 파서와 검출 경로 무작위 입력 3000회, 소켓 명령 3000회 반복 시 RSS 변화 없음)에서 누수는 없었습니다. 다음 세 가지를 고쳤습니다.
+
+1. 소프트웨어 디코드가 full range 픽처(`YUVJ420P`)를 버려서 모든 픽처가 실패할 수 있었습니다. 이제 `YUV420P`와 `YUVJ420P`를 같은 레이아웃으로 받습니다(`ff_h264.cpp`).
+2. `avcodec_send_packet`이 EAGAIN을 돌려주면 픽처를 버렸습니다. 이제 준비된 프레임을 먼저 꺼내고 같은 패킷을 최대 3번까지 다시 보냅니다. 그래도 받지 않으면 오류를 기록합니다(`ff_h264.cpp`).
+3. `nv12_half_chw`가 호출마다 약 4.9 MB의 float 배열을 새로 만들었습니다. 이제 `DetectInferencer`가 한 버퍼를 재사용합니다(`nv12_half_chw_into`, `detect_inferencer.{h,cpp}`).
+
+검증:
+- 실제 녹화 클립 `20261205_103946`의 쌍 픽처 606장을 FFmpeg 4.4.2 정적 라이브러리(소프트웨어)로 디코드했습니다. 전부 1280x480 NV12로 나왔고 ASan/UBSan 오류는 없었습니다.
+- 변경한 소스는 `-std=c++14 -Wall -Wextra -Werror`로 호스트 컴파일을 통과했습니다(`ff_h264.cpp`는 빌드용 FFmpeg 4.4.2 헤더로).
+
+미완료(차에서 해야 함):
+- 배포 바이너리(`kit/lane-camera-sidecar/lane-camera-sidecar`)는 아직 0.1.12 빌드입니다. WSL에서 `make target`으로 0.1.13을 빌드하고 같은 경로로 복사해 커밋해야 0.1.13이 배포됩니다.
+- 차 로그에서 `decoded`가 0이 아닌지 확인하고, 디코드 시간과 추론 시간을 측정합니다.

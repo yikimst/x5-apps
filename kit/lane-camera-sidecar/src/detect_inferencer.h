@@ -51,4 +51,5 @@ private:
     int size_;
     float conf_, iou_;
     DetectRule rule_;
+    std::vector<float> chw_;   // the picture as CHW input, reused for every picture (no allocation per call)
 };
