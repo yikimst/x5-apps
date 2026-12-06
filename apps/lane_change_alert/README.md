@@ -91,3 +91,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 디코딩, 변환, 추론 시간, 렌더러 fps, 녹화 수신기 상태를 함께 측정합니다.
 
 이 기능은 양산 안전 기능이 아니므로 진단과 보조 용도로만 쓰고, 누락 비율은 실제 주행 데이터로 측정해야 합니다.
+
+## 0.1.72: Status 페이지
+
+- Status 페이지에서 `Lane boundaries` 줄과 LaneBoundaries 구독을 없앴습니다.
+- `Sidecar` 줄 아래에 `Analysis` 줄을 넣었습니다. 사이드카의 마지막 분석 줄(상태 소켓 11번째 필드, 사이드카 0.1.14)을 줄여 쓰지 않고 보여 줍니다. 분석은 깜박이를 켠 때 0.3 s마다 나오므로, 화면에는 가장 최근 분석이 보이고 전체 기록은 사이드카 journal에 있습니다.
+- 값 열을 x 280으로 옮기고 글자 크기를 22로 줄였으며, 자르는 길이를 100자로 늘렸습니다. 차 화면에서 줄 길이가 맞는지 확인해야 합니다.

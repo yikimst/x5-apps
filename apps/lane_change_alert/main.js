@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.71 (diagnostic)
+ * Lane Change Alert (lane_change_alert) 0.1.72 (diagnostic)
+ * 0.1.72: the Status page: the Lane boundaries row and its LaneBoundaries subscription are removed; a new Analysis row under
+ *       Sidecar shows the sidecar's last analysis (status field 11, sidecar 0.1.14) in full; the value column is wider (smaller font).
  * 0.1.71: the Live Lane page is removed; the pages are Status, Log, Lane Warning. The lanes and boundary
  *       subscriptions stay (the Lane Warning page reads the lane probabilities from them).
  * 0.1.70: the Lane Warning page shows an arrow above the blinker-side lane while the turn signal is on: red when the
@@ -215,7 +217,7 @@ mgu.run({
         // the diagnostic signals: name -> { ok, err, n, last, at }
         const dg = {};
         // signals that are subscribed but not written to the app log (too many arrivals; the Live pages still show them)
-        const NO_LOG = { lanesDet: true, bounds: true };
+        const NO_LOG = { lanesDet: true };
 
         function note(s) {
             events.push({ t: Date.now(), s: s });
@@ -247,10 +249,8 @@ mgu.run({
         dgEvent('fused', SIG_ROAD, EV_FUSED);
         dgEvent('lanes', SIG_LANES, 'LaneChange');
         dgEvent('bound', SIG_LB, 'LaneChange');
-        dgEvent('bounds', SIG_LB, 'LaneBoundaries');
         dgEvent('lanesDet', SIG_LANES, 'LanesDetection');
         dg.lanesDet.quiet = true;
-        if (dg.bounds) dg.bounds.quiet = true;
         // ----- drive log: speed, turn signal lever and blinker side (blk), twice a second and at every lever arrival -----
         const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
         const DRIVE_MAX = 10 * 1024 * 1024;
@@ -321,6 +321,14 @@ mgu.run({
                 na: 'unknown',
             };
             return names[c] || 'unknown (sidecar too old?)';
+        }
+        // the last analysis of the sidecar (status field 11, from sidecar 0.1.14): its full text
+        function analysisText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return '-';
+            const a = sidecarSeen.f[10];
+            if (a === undefined) return 'sidecar too old (no analysis field)';
+            return a === 'na' ? 'no analysis yet' : a;
         }
         function readSidecarWarn() {
             return new Promise((resolve) => {
@@ -402,7 +410,6 @@ mgu.run({
         // the diagnostic signals on the Status page: only the ones that arrive (a signal that never came is not shown)
         function receivedRows(now) {
             const out = [];
-            if (dgCount('bounds') > 0) out.push(['Lane boundaries', 'arrived ' + dgCount('bounds') + ', last ' + (dg.bounds && dg.bounds.at ? ago(dg.bounds.at, now) : 'never')]);
             const lc = [['laneChange', 'info'], ['fused', 'fused'], ['lanes', 'lanes'], ['bound', 'bound']]
                 .filter((q) => dgCount(q[1]) > 0).map((q) => q[0] + ' ' + dgCount(q[1]));
             if (lc.length) out.push(['LC info', lc.join(', ')]);
@@ -465,6 +472,7 @@ mgu.run({
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
                 ['Sidecar', sidecarText()],
+                ['Analysis', analysisText()],
                 ['Camera', cameraText()],
                 ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -478,7 +486,7 @@ mgu.run({
                 const y = 124 + i * 36;
                 const second = row[0] === '';   // the second line of the reason
                 if (!second) cv.text(row[0], 48, y, 26, t.dim);
-                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 80), second ? 48 : 330, y, 26, t.text);
+                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 100), second ? 48 : 280, y, 22, t.text);
             });
             cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
             cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
