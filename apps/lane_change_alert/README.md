@@ -1,4 +1,4 @@
-# Lane Change Alert (`lane_change_alert`) 0.1.65 - 진단용
+# Lane Change Alert (`lane_change_alert`) 0.1.71 - 진단용
 
 차선 변경 경고 기능을 만들기 위한 진단 앱입니다. 차의 신호를 구독해 화면과 로그로 보여 주고, 주행 데이터를 파일로 남깁니다. `traffic_guidance`와 분리해 둔 이유는 이 앱의 오류가 내비게이션을 멈추지 않게 하기 위해서입니다.
 
@@ -12,8 +12,7 @@
 
 1. **Status**: 신호 구독 상태, 차선 경계와 차선 변경 정보 수신 횟수, 테스트 경고음 요청 결과, 차 경고음 상태.
 2. **Log**: 지금 구독 중인 신호의 DG 줄만 표시합니다. 구독이 해제되었거나 기록하지 않는 신호(`lanesDet`, `bounds`)는 빠집니다.
-3. **Live Lane**: LanesDetection(자차, 좌, 우 차선)과 LaneBoundaries의 전방 경계 값을 디코딩해 보여 줍니다.
-4. **Lane Warning**: 방향지시등이 켜진 쪽을 보여 줍니다. 측면 객체 입력이 없으므로 "no side object data"만 표시하고, 경고나 정상 판정은 하지 않습니다.
+3. **Lane Warning**: 방향지시등이 켜진 쪽 차선 위에 화살표를 그립니다. 빨간 화살표 = lane-camera-sidecar 상태 warn 1, 초록 화살표 = warn 0 (0.5 초마다 읽음). 방향지시등이 꺼져 있으면 화살표가 없습니다. (0.1.70)
 
 테스트 버튼(CWA)은 차의 경고음을 한 번 요청하고 3초 뒤에 멈춥니다.
 
@@ -64,12 +63,22 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 속도 단위(km/h)는 계기판과 대조하지 않았습니다.
 - 객체 좌표(X, Y)와 할당 값의 단위, 원점, 무효 값 표현을 모릅니다.
 - `ObjectListMerged`, `ObjectAssignment`, `FusedSensorDetectionData`는 차에서 신호가 잡히지 않아 구독을 뺐습니다. 원인(차의 설정, 신호 권한, 신호가 나오는 조건)은 확인하지 못했습니다.
-- Lane Warning 페이지는 측면 객체 입력이 없어서 경고 판정을 하지 않습니다.
+- Lane Warning 페이지의 색은 lane-camera-sidecar의 warn 값만 따릅니다 (0.1.70). 이전 측면 객체 입력은 0.1.62에서 제거되어 더 이상 쓰지 않습니다.
 - DG 줄의 긴 페이로드는 앱 로그에서 600자에서 잘립니다.
+
+## 사이드카 연동 (0.1.67~0.1.71)
+
+- 0.1.67: 명령 소켓 `/dev/shm/lane-camera-sidecar/cmd.sock`에 0.5 s마다 `set <receive> <side>`를 보냅니다. 속도가 설정 `speedThreshold`(10~40 km/h, 기본 25) 이상이면 receive 1, 깜박이 쪽이 side입니다. 아니면 `set 0 none`입니다. 속도는 km/h로 가정했습니다.
+- 0.1.67: 상태 소켓 `/dev/shm/lane-camera-sidecar/ctl.sock`을 0.5 s마다 읽습니다. `warn 1`이면 설정 `warnSound`가 켜진 경우 CWA 경고음(INTERMITTENT)을 요청하고, `warn 0`이면 `stopGong`을 보냅니다. 경고음의 location과 identifier는 카탈로그에 없어서 0으로 두었고, 차에서 확인하지 않았습니다.
+- 0.1.68: Status 화면에 sidecar 상태(state, receive, analyse, phase, mapped, score, warn)를 표시합니다.
+- 0.1.69: Status 화면에 카메라 링크 줄(sidecar 상태 필드 10: off, err, wait, ok, lost)을 표시합니다.
+- 0.1.70: Lane Warning 탭에서 깜박이 쪽 차선 위에 위쪽 화살표를 그립니다. sidecar `warn 1`이면 빨강, `warn 0`이면 초록입니다. 같은 색으로 그 쪽 차선 선과 강조 색도 바뀝니다. 깜박이가 꺼지면 화살표가 없습니다. 측면 객체 입력은 쓰지 않습니다.
+- 0.1.71: Live Lane 탭을 제거했습니다. 탭은 Status, Log, Lane Warning입니다. 차선 구독(LanesDetection, LaneBoundaries)은 남겨 두었습니다. Lane Warning 탭이 차선 확률 값을 여기서 읽기 때문입니다.
+- 차에서 확인하지 않은 것: sidecar 연결과 `warn` 색 변화의 실제 동작, 경고음 식별자와 location.
 
 ## 빌드와 설치
 
-`idrive7-apps` 저장소에서 `python3 kit/tools/build.py lane_change_alert`로 빌드합니다. 버전은 `app.json`의 0.1.65입니다. 설치 후에는 Status 화면에서 구독 상태를 먼저 확인합니다.
+`idrive7-apps` 저장소에서 `python3 kit/tools/build.py lane_change_alert`로 빌드합니다. 버전은 `app.json`의 0.1.71입니다. 설치 후에는 Status 화면에서 구독 상태를 먼저 확인합니다.
 
 ## 다음 단계 (검토 중)
 
