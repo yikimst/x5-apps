@@ -32,7 +32,8 @@ struct DetectRule {
     // lies in the band, in the half of the signalled side (left signal: left half, right: right half).
     float band_y1 = 0.65f;
     float band_y2 = 0.99f;
-    size_t need_hits = 2;      // rear pictures (of the ones given) with a qualifying vehicle; 0 counts as 1
+    size_t need_hits = 1;      // rear pictures (of the ones given) with a qualifying vehicle; 0 counts as 1
+                               // (0.1.16: one picture per pair, so one hit is enough; was 2 with two pictures)
     int rear_tag = 9;          // pair tag of the rear/front pictures
     int side_tag = 10;         // pair tag of the left/right pictures
     int rear_half = 1;         // mosaic half of the rear camera (right); -1 = not mapped, never warns

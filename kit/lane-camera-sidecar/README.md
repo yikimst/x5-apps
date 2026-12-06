@@ -351,3 +351,10 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 검사: `tools/check_unit_abi.py` 통과. 바이너리에 `decode %.0f ms`, `infer %.0f ms` 문자열이 들어 있는 것을 확인했습니다.
 - sha256: 1648d0421bc451fba84464aa379fff9d16f2171e867d3be99c965efb8d6b3a5f
 - 차에서 확인할 것: 깜박이를 켠 상태에서 Analysis 줄에 `decode N ms, infer M ms`가 나오는지, 그 값이 몇 ms인지.
+
+## 0.1.16 (2026-12-06): 분석 한 번에 추론 2장
+
+- 분석 한 번에 쓰는 픽처를 쌍마다 최신 1장으로 줄였습니다(`LogicConfig::max_pick` 2 → 1). 추론은 4장에서 2장(후방 1, 측면 1)으로 줄어 시간이 절반이 됩니다.
+- 판정 조건도 바꿨습니다. 후방 픽처가 1장뿐이라 `need_hits`가 2이면 후방 경고가 절대 나지 않으므로, `need_hits`를 1로 낮췄습니다. 즉 한 장에서 차량이 zone에 들어오면 바로 경고입니다. 이전에는 두 장에서 연속으로 확인했습니다. 오경보가 늘 수 있으니 차에서 확인이 필요합니다.
+- `tools/logic_test.cpp` D 항목을 1장/쌍으로 맞췄습니다. `logic_test`, `status_test`는 `-Werror`로 통과합니다.
+- 배포 바이너리는 아직 0.1.15입니다. WSL에서 `make target`으로 0.1.16을 다시 빌드해 같은 경로에 복사해야 합니다.

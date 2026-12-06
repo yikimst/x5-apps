@@ -91,7 +91,7 @@ int main() {
         for (const Decision &x : all) if (x.phase == Phase::Unmapped) { CHECK(false, "C: no unmapped phase"); break; }
     }
 
-    // D: blinker on for 2 s: at most max_pick (2) pictures per pair, within 1 s, pick_every 3 apart per pair
+    // D: blinker on for 2 s: max_pick (1) picture per pair, the newest, within 1 s
     {
         LaneLogic lg(LogicConfig{});
         Step st[] = {{2.0, 30, Blinker::Left}};
@@ -102,7 +102,7 @@ int main() {
         CHECK(last.phase == Phase::Ready, "D: ready");
         size_t n9 = 0, n10 = 0;
         for (const PictureRef &p : last.picks) { if (p.tag == 9) n9++; if (p.tag == 10) n10++; }
-        CHECK(n9 == 2 && n10 == 2, "D: two pictures per pair");
+        CHECK(n9 == 1 && n10 == 1, "D: one picture per pair (0.1.16)");
         bool fresh = true;
         for (const PictureRef &p : last.picks) if (t_end - p.t_s > 1.05) fresh = false;
         CHECK(fresh, "D: picks are within the last 1 s");

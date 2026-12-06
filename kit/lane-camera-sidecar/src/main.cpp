@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.15: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
+// lane-camera-sidecar 0.1.16: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
 // The UI app sends the control (receive on/off, side to analyse) on a command socket; the status socket
 // answers the state (protocol v1). Pictures go to a worker thread, so the AVB callback never waits for
 // decoding or inference.
