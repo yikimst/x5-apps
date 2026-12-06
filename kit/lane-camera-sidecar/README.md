@@ -260,11 +260,11 @@
 6. `DetectInferencer`(후방 구역 9, 측면 띠 10, 신뢰도 0.25, IoU 0.45, 640x640)가 `NcnnDetector`(ncnn, CPU)로 판정합니다. 경고 조건은 위 '후방 경고 구역과 판정'과 같습니다.
 7. 결과는 `InputState::set_result`로 들어가 상태 줄에 나옵니다. 경고는 마지막 분석 후 1 s까지 `warn 1`로 유지됩니다.
 
-옵션: `--model DIR`(기본 `/var/opt/lane-camera-sidecar/yolo11n_640_ncnn`, 설치 위치는 차에서 확인). 빌드: 호스트는 `make host`(감지기와 디코더 없음), 차용은 `make target`(ncnn 정적 라이브러리와 FFmpeg 필요, `NCNN_INSTALL`로 위치 지정).
+옵션: `--model DIR`(기본 `/var/opt/lane-camera-sidecar/current/yolo11n_640_ncnn`; 0.1.12부터 모델 두 파일은 `component.json`의 `files`로 `current/yolo11n_640_ncnn/`에 설치). 빌드: 호스트는 `make host`(감지기와 디코더 없음), 차용은 `make target`(ncnn 정적 라이브러리와 FFmpeg 필요, `NCNN_INSTALL`로 위치 지정).
 
 PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-test`, `make detect-test` 통과. 호스트 바이너리를 `--no-avb`로 띄워 소켓 확인(`set 1 left` → `ok`, 상태 줄 `nocam`: 카메라 없음). 차용 소스 중 감지기와 FFmpeg를 제외한 파일은 `-Werror`로 문법 검사 통과.
 
-아직 확인하지 않은 것: 차용 빌드의 링크(WSL Docker에서 `make target`), 차에서 디코드 시간(Atom)과 추론 시간, 큐 버림 비율, 실제 차 영상에서의 경고 정확도, `--model` 기본 경로.
+아직 확인하지 않은 것: 차용 빌드의 링크(WSL Docker에서 `make target`), 차에서 디코드 시간(Atom)과 추론 시간, 큐 버림 비율, 실제 차 영상에서의 경고 정확도, `--model` 기본 경로(0.1.12에서 `current/` 아래로 정함).
 
 ## FFmpeg 정적 링크 (0.1.11)
 

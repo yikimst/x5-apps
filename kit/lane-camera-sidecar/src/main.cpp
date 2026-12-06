@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.10: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
+// lane-camera-sidecar 0.1.12: camera (AVB) -> pictures -> pipeline (LaneLogic, decode, detector) -> warning.
 // The UI app sends the control (receive on/off, side to analyse) on a command socket; the status socket
 // answers the state (protocol v1). Pictures go to a worker thread, so the AVB callback never waits for
 // decoding or inference.
 //   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--avb STREAM] [--no-avb] [--model DIR]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
-//     model   default /var/opt/lane-camera-sidecar/yolo11n_640_ncnn (YOLO11n ncnn folder; to confirm on the car)
+//     model   default /var/opt/lane-camera-sidecar/current/yolo11n_640_ncnn (YOLO11n ncnn, installed by component.json)
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -191,7 +191,7 @@ int main(int argc, char **argv) {
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string avb_stream = "media_transport.avb_streaming.1";
-    std::string model_dir = "/var/opt/lane-camera-sidecar/yolo11n_640_ncnn";
+    std::string model_dir = "/var/opt/lane-camera-sidecar/current/yolo11n_640_ncnn";
     bool use_avb = true;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
