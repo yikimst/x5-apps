@@ -146,3 +146,11 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 경고는 사이드카가 분석 끝에 상태를 바꾸는 순간 받습니다. 경고음(gong)은 그 순간 켜고 끕니다.
 - Status 페이지에 `Input` 행을 추가했습니다: 사이드카가 받은 제어와 속도, 그리고 받은 시각입니다(사이드카 0.1.31 상태 필드 12). 행 간격은 34 px입니다.
 - 사이드카가 0.1.31 미만이면 `Input` 행은 `sidecar too old (no input field)`로 나옵니다.
+
+## 0.1.80: traffic_guidance 스타일
+
+- `traffic_guidance` (0.6.84)의 화면 구성에 맞췄습니다. 페이지 내용은 탭 아래에서 시작하는 둥근 카드(`panel`) 위에 그립니다.
+- Status: 항목을 카드 하나에 담고, 항목 사이에 구분선을 넣었습니다. 항목 이름은 20 px 흐린 글씨, 값은 22 px 글씨입니다.
+- Log, Lane Warning: 각 페이지 내용도 카드 안에 넣었습니다.
+- 색과 탭은 그대로입니다 (Drive Recorder 색, 아래 밑줄 탭). 데이터와 신호 처리는 바뀌지 않았습니다.
+- 기준 소스: `x5-apps/apps/traffic_guidance/main.js` (0.6.84). 이 소스의 `DR_STYLE`, `shifted`, `panel` 을 따랐습니다.

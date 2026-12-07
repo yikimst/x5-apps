@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.79
+ * Lane Change Alert (lane_change_alert) 0.1.80
+ * 0.1.80: the pages sit on the traffic_guidance card (panel: rounded, from y 116 under the tab bar): the Status rows in one card with
+ *       dividers, the Log and the Lane Warning pages inside a card too. Colours and tabs are unchanged (Drive Recorder look).
  * 0.1.79: no polling of the sidecar. The app sends the control and the speed when the car signal changes, and keeps one
  *       connection to the sidecar's event socket, which pushes each status change and log line as it happens (sidecar 0.1.31).
  * 0.1.78: the Log page text is twice as big (32 px, was 16): 9 rows, 88 characters a row, so it still fits the screen.
@@ -146,6 +148,7 @@ function drTheme(base) { return Object.assign({}, base, DR_STYLE); }
 // The page is drawn SHIFT_UP px higher: the title row is gone, so the rows start right under the tab bar.
 // Only text, fills, rounded boxes and clips move; the tab bar is drawn at its own place (cv.raw).
 const SHIFT_UP = 56;
+const CARD_BOTTOM = 496;   // the card's bottom edge (before the shift), as traffic_guidance
 function shifted(cv) {
     return new Proxy(cv, {
         get(t, k) {
@@ -160,6 +163,9 @@ function shifted(cv) {
         },
     });
 }
+
+// a rounded card from y to the bottom margin, drawn under the page's rows (traffic_guidance's panel)
+function panel(cv, x, y, w) { cv.roundRect(x, y, w, CARD_BOTTOM + SHIFT_UP - y, 14, DR_STYLE.card); }
 
 mgu.run({
     async start(ctx) {
@@ -205,13 +211,14 @@ mgu.run({
             return out;
         }
         function drawLog(cv, t) {
+            panel(cv, 48, 116, 1504);
             const rows = logRows();
             const n = rows.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
             const state = sidecarLinesAt ? '' : ' (no answer from the sidecar)';
-            cv.text('Sidecar log, rows ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 48, 124, 20, t.dim);
-            rows.slice(start, end).forEach((l, i) => cv.text(l, 48, 150 + i * LOG_LINE_H, 32, t.text));
+            cv.text('Sidecar log, rows ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 76, 150, 20, t.dim);
+            rows.slice(start, end).forEach((l, i) => cv.text(l, 76, 186 + i * LOG_LINE_H, 30, t.text));
         }
         const stats = {
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
@@ -500,7 +507,6 @@ mgu.run({
             tabs(cv, t);
             if (page === 1) { drawLog(cv, t); return present(cv.raw); }
             if (page === 2) { drawWarn(cv, t); return present(cv.raw); }
-            cv.fillRect(48, 98, 1504, 2, t.track);
             // the last refusal's full text, in two lines of 110 characters
             const reason = stats.lastGongError || '';
             const reasonLines = [reason.slice(0, 90), reason.slice(90, 180)];
@@ -518,14 +524,16 @@ mgu.run({
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
             ];
             // 10 rows at most: 36 px apart, 26 px text, so the last one stays above the footer lines at 478
+            panel(cv, 48, 116, 1504);
             rows.forEach((row, i) => {
-                const y = 124 + i * 34;
+                const y = 156 + i * 30;
                 const second = row[0] === '';   // the second line of the reason
-                if (!second) cv.text(row[0], 48, y, 26, t.dim);
-                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 100), second ? 48 : 280, y, 22, t.text);
+                if (!second) cv.text(row[0], 76, y, 20, t.dim);
+                cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 100), second ? 76 : 300, y, 22, t.text);
+                if (!second && i < rows.length - 1 && rows[i + 1][0] !== '') cv.fillRect(76, y + 12, 1428, 1, t.track);
             });
-            cv.text('Log file: ' + trim(LOG_FILE, 110), 48, 478, 20, t.dim);
-            cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 48, 504, 20, t.dim);
+            cv.text('Log file: ' + trim(LOG_FILE, 110), 76, 490, 20, t.dim);
+            cv.text(events.length ? hms(events[events.length - 1].t) + '  ' + trim(events[events.length - 1].s, 110) : 'no events yet', 76, 520, 20, t.dim);
             return present(cv.raw);
         }
 
@@ -591,7 +599,7 @@ mgu.run({
             const head = state === 'warn' ? 'WARNING: vehicle in the ' + lever.toUpperCase() + ' lane'
                 : state === 'clear' ? 'Clear to change ' + lever
                 : 'No turn signal: lane change not requested';
-            cv.text(head, 48, 124, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text), { font: 'bold' });
+            cv.text(head, 76, 150, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text), { font: 'bold' });
             cv.text('Red arrow = lane-camera-sidecar warn 1; green = warn 0 (read every 0.5 s)', 48, 470, 22, t.dim);
             const n2 = (x) => (typeof x === 'number' ? x.toFixed(2) : '--');
             cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 48, 500, 22, t.dim);
@@ -604,6 +612,7 @@ mgu.run({
             return l ? pk(l, 'lane_existence_probability') : undefined;
         }
         function drawWarn(cv, t) {
+            panel(cv, 48, 116, 1504);
             const lever = leverSide();
             const state = paintWarn(cv, t, { lever: lever, warn: sidecarWarn, pl: laneProb('laneLeft'), pr: laneProb('laneRight') });
             cv.text('Sidecar: ' + trim(sidecarText(), 110), 48, 504, 20, t.dim);
