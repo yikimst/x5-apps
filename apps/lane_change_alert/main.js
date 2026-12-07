@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.76
- * 0.1.76: the Status page's Sidecar row is shorter (recv, map), so it fits the row; the Analysis row is the sidecar's short line (sidecar 0.1.27).
+ * Lane Change Alert (lane_change_alert) 0.1.78
+ * 0.1.78: the Log page text is twice as big (32 px, was 16): 9 rows, 88 characters a row, so it still fits the screen.
+ * 0.1.77: * 0.1.77: the Log page shows every line in full: a long line wraps onto more rows (no cut at the right edge).
+ * 0.1.76: * 0.1.76: the Status page's Sidecar row is shorter (recv, map), so it fits the row; the Analysis row is the sidecar's short line (sidecar 0.1.27).
  * 0.1.75: * 0.1.75: the speed unit is km/h end to end: the car signal is km/h (premise), the Settings threshold is km/h, the sidecar
  *       speed line is km/h. The raw-to-km/h scale is one named constant (CAR_SPEED_KMH_PER_RAW); no unit conversion is applied.
  * 0.1.74: the car speed goes to the sidecar every 0.5 s (command socket line "speed\t<km/h|na>", sidecar 0.1.22),
@@ -182,7 +184,7 @@ mgu.run({
         let page = 0;
         let sidecarLines = [], sidecarLinesAt = 0;   // the sidecar's log lines and when they were last read
         let lastDrawAt = 0;   // when the screen was last drawn
-        const LOG_ROWS = 18, LOG_LINE_H = 19;
+        const LOG_ROWS = 9, LOG_LINE_H = 38;   // 0.1.78: 32 px text
         let logY = 0, logDrag = null;   // lines scrolled back from the newest; the drag in progress
 
         // page tabs in the car's header (only the HMI header takes them)
@@ -192,14 +194,22 @@ mgu.run({
         }
 
         // the Log page: the sidecar's own log lines (its newest, read every second over the status socket, 0.1.73)
+        // 0.1.77: every line in full; a line longer than LOG_CHARS wraps onto the next rows (continuation indented)
+        const LOG_CHARS = 88;
+        function logRows() {
+            const out = [];
+            for (const l of sidecarLines)
+                for (let i = 0; i < l.length; i += LOG_CHARS) out.push((i ? '    ' : '') + l.slice(i, i + LOG_CHARS));
+            return out;
+        }
         function drawLog(cv, t) {
-            const lines = sidecarLines;
-            const n = lines.length, max = Math.max(0, n - LOG_ROWS);
+            const rows = logRows();
+            const n = rows.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
             const state = sidecarLinesAt ? '' : ' (no answer from the sidecar)';
-            cv.text('Sidecar log, lines ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 48, 124, 20, t.dim);
-            lines.slice(start, end).forEach((l, i) => cv.text(trim(l, 150), 48, 150 + i * LOG_LINE_H, 16, t.text));
+            cv.text('Sidecar log, rows ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 48, 124, 20, t.dim);
+            rows.slice(start, end).forEach((l, i) => cv.text(l, 48, 150 + i * LOG_LINE_H, 32, t.text));
         }
         const stats = {
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
@@ -626,7 +636,7 @@ mgu.run({
             if (page !== 1) return false;
             if (phase === 1) { logDrag = { y: y, start: logY }; return true; }
             if (phase === 2 && logDrag) {
-                const max = Math.max(0, sidecarLines.length - LOG_ROWS);
+                const max = Math.max(0, logRows().length - LOG_ROWS);
                 logY = Math.max(0, Math.min(max, logDrag.start + Math.round((y - logDrag.y) / LOG_LINE_H)));
                 render();
                 return true;

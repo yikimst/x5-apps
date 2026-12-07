@@ -7,12 +7,12 @@
 #include <cstdio>
 
 namespace {
-// 0.1.24: the motion check's sampling by car speed, per recorder pair (the pair has 15 pictures/s):
-//   below 69 km/h (43 mph): every 3rd picture (5 fps); 69..103 km/h (43..64 mph): every 2nd (7.5 fps);
-//   103 km/h and up (64 mph): every picture (15 fps). Speed unknown: 5 fps (the check does not flag without speed).
+// 0.1.29: every picture of each pair (15 fps per pair) when the speed is known. Each pair decodes on its own core
+// (0.1.28), about 19 ms per picture, so 15 fps is about 30% of a core per pair. The earlier 5 and 7.5 fps tiers
+// (0.1.24) left the shift between two samples larger than the overlap of the zone at 25..60 km/h, so the check
+// skipped those samples. Speed unknown: 5 fps (the check does not flag without speed).
 size_t sample_period(double kmh) {
-    if (kmh < 0.0 || kmh < 69.0) return 3;
-    if (kmh < 103.0) return 2;
+    if (kmh < 0.0) return 3;
     return 1;
 }
 // the backfill at the signal's start takes at most this many pictures per pair (newest first), so the burst stays

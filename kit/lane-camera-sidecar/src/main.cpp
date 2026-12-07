@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.28: camera (AVB) -> pictures -> one worker thread per recorder pair (own decoder, pinned to its
+// lane-camera-sidecar 0.1.29: camera (AVB) -> pictures -> one worker thread per recorder pair (own decoder, pinned to its
 // own CPU) -> motion check (5 fps per pair, 2 s) -> joined warning.
 // The UI app sends the control on a command socket: "set" (receive on/off, side to analyse) and "speed"
 // (the car speed, km/h or na). The status socket answers the state (protocol v1). Pictures go to a worker
