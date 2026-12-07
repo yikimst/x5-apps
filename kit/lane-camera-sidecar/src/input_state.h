@@ -38,11 +38,14 @@ public:
     SidecarStatus status(double now_s) const;
 private:
     SidecarStatus status_locked(double now_s) const;   // caller holds m_
+    std::string input_text_locked() const;             // caller holds m_ (0.1.31)
     mutable std::mutex m_;
     bool has_ = false;
     bool receive_ = false;
     double speed_kmh_ = -1.0;
     double speed_s_ = -1.0;   // time of the last speed line, -1 = none yet
+    double ctl_wall_ = 0.0;   // 0.1.31: wall clock (s since the epoch) of the last control line
+    double speed_wall_ = 0.0; // 0.1.31: wall clock of the last speed line
     Blinker analyse_ = Blinker::None;
     double t_s_ = 0.0;
     double pic_s_ = -1.0;   // last picture, -1 = none yet

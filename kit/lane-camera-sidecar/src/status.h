@@ -21,6 +21,8 @@ struct SidecarStatus {
     // the last analysis of this run, as one text line without tabs (e.g. "analysis 12: WARN, score ...");
     // na before the first analysis. Field 11 of the line (after camera), added in 0.1.14.
     std::string analysis = "na";
+    // 0.1.31: what the UI sent and when (wall clock): the control and the car speed. Field 12 of the line.
+    std::string input = "none";
 };
 
 // One line, tab-separated, ended by '\n':

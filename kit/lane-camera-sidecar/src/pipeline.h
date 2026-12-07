@@ -51,6 +51,8 @@ private:
     PipelineResult motion_on_picture(int tag, double t_s, size_t index, std::vector<uint8_t> annexb, double speed_kmh);
     // decode one stored picture and feed it to the motion engine; false when it could not be decoded
     bool motion_sample(const Stored &s, PipelineResult &r);
+    // the stored picture with this stream index, or null when it has left the window
+    const Stored *find_stored(size_t index) const;
 
     LaneLogic logic_;
     FrameDecoder &decoder_;
@@ -64,4 +66,6 @@ private:
     size_t pair_count_[2] = {0, 0}; // pictures per pair (rear 9, side 10) since the last backfill
     MotionEngine motion_engine_;
     std::deque<Stored> store_;
+    // 0.1.30: sampled pictures waiting for the motion check, by stream index, oldest first (backfill, then arrivals)
+    std::deque<size_t> pending_;
 };

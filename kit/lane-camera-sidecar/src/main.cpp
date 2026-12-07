@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.29: camera (AVB) -> pictures -> one worker thread per recorder pair (own decoder, pinned to its
+// lane-camera-sidecar 0.1.31: camera (AVB) -> pictures -> one worker thread per recorder pair (own decoder, pinned to its
 // own CPU) -> motion check (5 fps per pair, 2 s) -> joined warning.
 // The UI app sends the control on a command socket: "set" (receive on/off, side to analyse) and "speed"
 // (the car speed, km/h or na). The status socket answers the state (protocol v1). Pictures go to a worker
@@ -66,6 +66,41 @@ struct PictureJob {
     std::vector<uint8_t> annexb;
 };
 
+// 0.1.31: the status goes to the UI on the event socket as soon as it changes (pushed, never polled by the UI).
+// A thread sends the status line when a kick says something changed, and checks on a 200 ms timer for changes
+// with no event (the camera going silent); a line is sent only when it differs from the last one sent.
+class StatusNotifier {
+public:
+    explicit StatusNotifier(InputState &input) : input_(input) {}
+    void kick() {
+        std::lock_guard<std::mutex> g(m_);
+        kicked_ = true;
+        cv_.notify_one();
+    }
+    void run() {
+        std::string last;
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> l(m_);
+                cv_.wait_for(l, std::chrono::milliseconds(200), [this]() { return kicked_; });
+                kicked_ = false;
+            }
+            const std::string line = format_status(input_.status(now_s()));
+            if (line != last) {
+                event_send(line);
+                last = line;
+            }
+        }
+    }
+
+private:
+    InputState &input_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool kicked_ = false;
+};
+StatusNotifier *g_notifier = nullptr;
+
 // 0.1.28: pins the calling thread to one CPU, so the two pairs decode on two cores (-1 = not pinned).
 bool pin_to_cpu(int cpu) {
     if (cpu < 0) return false;
@@ -112,10 +147,12 @@ public:
             const double t = now_s();
             if (!r.analysed) {   // phase only: the warning and the analysis text keep the last analysis
                 input_.set_result(r.phase, false, false, false, 0.0, t);
+                if (g_notifier) g_notifier->kick();
                 continue;
             }
             const PairCombiner::Joined j = combiner_.report(pair_, r.motion, t, analyse_);
             input_.set_result(r.phase, true, j.v.warn, true, j.v.score, t);
+            if (g_notifier) g_notifier->kick();
             // the Status page gets a short line for every analysis (one row, about 90 characters)
             char text[160];
             std::snprintf(text, sizeof text, "#%lu %s, share %.2f, skip %d, %.0f km/h, %.1f fps, decode %.0f ms, check %.1f ms",
@@ -214,6 +251,7 @@ int main(int argc, char **argv) {
     bool keep_loop_filter = false;   // 0.1.23: --keep-loop-filter decodes with the deblocking filter (A/B)
     (void)keep_loop_filter;          // used by the FFmpeg decoder (LCS_FFMPEG) only
     int cpu_rear = 1, cpu_side = 2;  // 0.1.28: the CPU of each pair's worker thread (-1 = not pinned)
+    std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // 0.1.31: pushed status and log lines
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
@@ -221,6 +259,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) model_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else if (!std::strcmp(argv[i], "--keep-loop-filter")) keep_loop_filter = true;
+        else if (!std::strcmp(argv[i], "--event") && i + 1 < argc) event_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
         else return 2;
@@ -228,6 +267,8 @@ int main(int argc, char **argv) {
 
     // the sidecar's log lines are kept for the status socket's "log" request, from the first line on (0.1.21)
     log_tap().start();
+    // 0.1.31: each log line is pushed to the event clients as it is written
+    log_tap().set_listener([](const std::string &l) { event_send("log\t" + l + "\n"); });
 
     // a write to a closed client must return EPIPE, not kill the process
     std::signal(SIGPIPE, SIG_IGN);
@@ -245,6 +286,9 @@ int main(int argc, char **argv) {
 #endif
 
     InputState input;
+    StatusNotifier notifier(input);
+    g_notifier = &notifier;
+    std::thread([&notifier]() { notifier.run(); }).detach();
     AvbSource avb;
     CameraFeed feed;
     feed.input = &input;
@@ -284,17 +328,29 @@ int main(int argc, char **argv) {
                 double kmh = -1.0;
                 parse_speed(line, kmh);
                 input.set_speed(kmh, now_s());
+                if (g_notifier) g_notifier->kick();
                 return std::string("ok\n");
             }
             bool receive = false;
             Blinker analyse = Blinker::None;
             if (!parse_set(line, receive, analyse)) return std::string("err\tbad command\n");
             input.update(receive, analyse, now_s());
+            if (g_notifier) g_notifier->kick();
             return std::string("ok\n");
         });
         std::_Exit(rc ? rc : 1);
     });
     cmd.detach();
+    std::thread([&input, event_path]() {
+        int rc = serve_events(event_path, [&input]() {
+            std::string out = format_status(input.status(now_s()));
+            const std::string logs = log_tap().dump(200);
+            size_t p = 0;
+            for (size_t e; (e = logs.find('\n', p)) != std::string::npos; p = e + 1) out += "log\t" + logs.substr(p, e - p) + "\n";
+            return out;
+        });
+        std::_Exit(rc ? rc : 1);
+    }).detach();
     int rc = serve_status(status_path, [&input](const std::string &request) {
         if (request.compare(0, 3, "log") == 0) return log_tap().dump(200);
         return format_status(input.status(now_s()));

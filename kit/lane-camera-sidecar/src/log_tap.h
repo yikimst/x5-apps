@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 
 class LogTap {
@@ -13,6 +14,8 @@ public:
     bool start();
     // The newest lines (at most max_lines), each ending with '\n'. A text line when there is none yet.
     std::string dump(size_t max_lines) const;
+    // 0.1.31: called with each new line (no newline), on the reader thread, after the lock is released
+    void set_listener(std::function<void(const std::string &)> fn);
 };
 
 LogTap &log_tap();

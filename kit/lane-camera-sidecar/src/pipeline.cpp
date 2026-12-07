@@ -3,6 +3,7 @@
 
 #include "au_prep.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
@@ -18,7 +19,8 @@ size_t sample_period(double kmh) {
 // the backfill at the signal's start takes at most this many pictures per pair (newest first), so the burst stays
 // at about 20 decodes whatever the rate
 const size_t kMaxBackfillPerPair = 10;
-// the backfill covers the whole window (2 s, see lane_logic.h)
+// 0.1.30: the backfill at the signal's start uses only the last 1 s of pictures (the window in memory is 1.5 s, lane_logic.h)
+const double kBackfillS = 1.0;
 const int kMotionPairRear = 9, kMotionPairSide = 10;
 
 double now_ms() {
@@ -91,6 +93,12 @@ PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vect
     return r;
 }
 
+const Pipeline::Stored *Pipeline::find_stored(size_t index) const {
+    for (size_t i = store_.size(); i-- > 0;)
+        if (store_[i].ref.index == index) return &store_[i];
+    return nullptr;
+}
+
 bool Pipeline::motion_sample(const Stored &s, PipelineResult &r) {
     r.picks++;
     Frame fr;
@@ -124,41 +132,59 @@ PipelineResult Pipeline::motion_on_picture(int tag, double t_s, size_t index, st
         motion_engine_.reset();
         activated_ = false;
         pair_count_[0] = pair_count_[1] = 0;
+        pending_.clear();
         r.phase = Phase::NotReceiving;
         return r;
     }
     if (side_ == Blinker::None) {
+        pending_.clear();
         r.phase = Phase::Idle;
         return r;
     }
     r.phase = Phase::Ready;
 
     const double t_start = now_ms();
+    const size_t p = tag == kMotionPairRear ? 0 : 1;
     if (activated_) {
-        // the signal came on: the history starts again and the last 2 s are backfilled at 5 fps per pair
-        // (every 3rd picture of each pair, counted back from the newest). The newest picture is among them.
+        // the signal came on: the history starts again. 0.1.30: the backfill is the last kBackfillS of pictures per
+        // pair (every period-th picture, counted back from the newest, at most kMaxBackfillPerPair per pair). It is
+        // queued oldest first; the newest arrival is among it, so it is not queued again.
         activated_ = false;
         motion_engine_.reset();
         pair_count_[0] = pair_count_[1] = 0;
-        std::vector<size_t> picks[2];   // store positions, newest first
+        pending_.clear();
+        std::vector<size_t> picks;   // stream indices
         for (size_t q = 0; q < 2; ++q) {
             const int want = q == 0 ? kMotionPairRear : kMotionPairSide;
-            size_t k = 0;
+            size_t k = 0, taken = 0;
             for (size_t i = store_.size(); i-- > 0;) {
+                if (t_s - store_[i].ref.t_s > kBackfillS) break;   // store is in time order
                 if (store_[i].ref.tag != want) continue;
-                if (k++ % period == 0 && picks[q].size() < kMaxBackfillPerPair) picks[q].push_back(i);
+                if (k++ % period == 0 && taken < kMaxBackfillPerPair) {
+                    picks.push_back(store_[i].ref.index);
+                    ++taken;
+                }
             }
         }
-        // oldest first per pair (the two tracks are independent)
-        for (size_t q = 0; q < 2; ++q)
-            for (size_t j = picks[q].size(); j-- > 0;)
-                if (motion_sample(store_[picks[q][j]], r)) {}
-        r.analysed = true;
-    } else {
-        const size_t p = tag == kMotionPairRear ? 0 : 1;
-        if (++pair_count_[p] % period != 0) return r;   // not a sample at this speed: no analysis this picture
-        if (motion_sample(store_.back(), r)) r.analysed = true;
+        std::sort(picks.begin(), picks.end());
+        pending_.assign(picks.begin(), picks.end());
+    } else if (++pair_count_[p] % period == 0) {
+        pending_.push_back(index);   // a sampled arrival: after the backfill and any earlier arrivals
     }
+
+    // the motion check takes the pending pictures in arrival order; the live picture is the last of them
+    bool any = false;
+    while (!pending_.empty()) {
+        const size_t idx = pending_.front();
+        pending_.pop_front();
+        const Stored *s = find_stored(idx);
+        if (!s) {
+            note_failure("picture left the window before its check", tag, idx, 0);
+            continue;
+        }
+        if (motion_sample(*s, r)) any = true;
+    }
+    r.analysed = any;
     const double t_check = now_ms();
     r.decode_ms = t_check - t_start;
     if (r.analysed) {

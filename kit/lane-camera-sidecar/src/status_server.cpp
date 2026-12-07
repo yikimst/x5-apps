@@ -2,6 +2,8 @@
 #include "status_server.h"
 
 #include <cerrno>
+#include <mutex>
+#include <vector>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -145,5 +147,40 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
             send_all(c, reply.data(), reply.size());
         }
         close(c);
+    }
+}
+
+namespace {
+std::mutex g_ev_mu;
+std::vector<int> g_ev_clients;   // connected event clients (0.1.31)
+}  // namespace
+
+int serve_events(const std::string &path, const std::function<std::string()> &snapshot) {
+    int srv = listen_on(path);
+    if (srv < 0) return 1;
+    for (;;) {
+        int c = accept_client(srv);
+        if (c < 0) {
+            close(srv);
+            return 1;
+        }
+        // the snapshot and the registration are one step, so no event falls between them
+        std::lock_guard<std::mutex> g(g_ev_mu);
+        const std::string first = snapshot();
+        send_all(c, first.data(), first.size());
+        g_ev_clients.push_back(c);
+    }
+}
+
+void event_send(const std::string &text) {
+    std::lock_guard<std::mutex> g(g_ev_mu);
+    for (size_t i = 0; i < g_ev_clients.size();) {
+        ssize_t n = send(g_ev_clients[i], text.data(), text.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n == static_cast<ssize_t>(text.size())) {
+            ++i;
+            continue;
+        }
+        close(g_ev_clients[i]);   // gone, or too slow to keep up: it reconnects and gets a snapshot
+        g_ev_clients.erase(g_ev_clients.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }

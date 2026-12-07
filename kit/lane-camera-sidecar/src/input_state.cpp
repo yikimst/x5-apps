@@ -1,9 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "input_state.h"
 
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
 
 namespace {
+double wall_s() {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+// HH:MM:SS.mmm of a wall-clock time (0.1.31)
+std::string clock_text(double w) {
+    if (w <= 0.0) return "-";
+    time_t sec = static_cast<time_t>(w);
+    struct tm tm;
+    localtime_r(&sec, &tm);
+    char b[24];
+    std::snprintf(b, sizeof b, "%02d:%02d:%02d.%03d", tm.tm_hour, tm.tm_min, tm.tm_sec,
+                  static_cast<int>((w - static_cast<double>(sec)) * 1000.0));
+    return b;
+}
 const char *analyse_name(Blinker b) {
     switch (b) {
         case Blinker::Left: return "left";
@@ -19,12 +36,14 @@ void InputState::update(bool receive, Blinker analyse, double now_s) {
     receive_ = receive;
     analyse_ = analyse;
     t_s_ = now_s;
+    ctl_wall_ = wall_s();
 }
 
 void InputState::set_speed(double kmh, double now_s) {
     std::lock_guard<std::mutex> g(m_);
     speed_kmh_ = kmh;
     speed_s_ = now_s;
+    speed_wall_ = wall_s();
 }
 
 double InputState::speed(double now_s) const {
@@ -90,6 +109,7 @@ SidecarStatus InputState::status_locked(double now_s) const {
     SidecarStatus s;
     if (!has_) return s;   // stub, nothing known
     s.analysis = analysis_;
+    s.input = input_text_locked();
     if (now_s - t_s_ > kStaleS) {
         s.state = "nodata";
         return s;          // no control for over 1 s: the UI app is gone, so receive and analysis stop
@@ -142,4 +162,21 @@ bool parse_speed(const std::string &line, double &kmh) {
     if (end == v.c_str() || *end != '\0' || !(x >= 0.0) || x > 300.0) return true;   // invalid: unknown
     kmh = x;
     return true;
+}
+
+std::string InputState::input_text_locked() const {
+    const std::string ctl = has_ ? std::string(receive_ ? "receive on" : "receive off") + ", " + analyse_name(analyse_) +
+                                       " at " + clock_text(ctl_wall_)
+                                 : std::string("no control yet");
+    std::string spd;
+    if (speed_s_ < 0.0) {
+        spd = "no speed yet";
+    } else if (speed_kmh_ < 0.0) {
+        spd = "speed na at " + clock_text(speed_wall_);
+    } else {
+        char b[48];
+        std::snprintf(b, sizeof b, "speed %.1f km/h at ", speed_kmh_);
+        spd = std::string(b) + clock_text(speed_wall_);
+    }
+    return ctl + "; " + spd;
 }

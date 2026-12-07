@@ -5,6 +5,8 @@
 #include <cerrno>
 #include <cstring>
 #include <deque>
+#include <functional>
+#include <vector>
 #include <mutex>
 #include <thread>
 #include <unistd.h>
@@ -15,6 +17,7 @@ const size_t kLineMax = 240;     // a longer line is cut
 std::mutex g_mu;
 std::deque<std::string> g_lines;
 std::string g_partial;
+std::function<void(const std::string &)> g_listener;   // 0.1.31
 int g_out = -1;                  // the original stderr
 
 void write_all(int fd, const char *p, size_t n) {
@@ -29,7 +32,7 @@ void write_all(int fd, const char *p, size_t n) {
     }
 }
 
-void push_line() {
+void push_line(std::vector<std::string> *fresh) {
     if (g_partial.empty()) return;
     char stamp[16];
     time_t t = time(nullptr);
@@ -39,15 +42,21 @@ void push_line() {
     std::string line = stamp + g_partial.substr(0, kLineMax);
     g_partial.clear();
     g_lines.push_back(line);
+    if (fresh) fresh->push_back(line);
     if (g_lines.size() > kKeep) g_lines.pop_front();
 }
 
 void add_bytes(const char *p, size_t n) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    for (size_t i = 0; i < n; ++i) {
-        if (p[i] == '\n') push_line();
-        else if (p[i] != '\r') g_partial.push_back(p[i]);
+    std::vector<std::string> fresh;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (size_t i = 0; i < n; ++i) {
+            if (p[i] == '\n') push_line(g_listener ? &fresh : nullptr);
+            else if (p[i] != '\r') g_partial.push_back(p[i]);
+        }
     }
+    if (g_listener)
+        for (const std::string &l : fresh) g_listener(l);
 }
 
 void copy_loop(int in) {
@@ -86,6 +95,8 @@ std::string LogTap::dump(size_t max_lines) const {
     for (size_t i = g_lines.size() - n; i < g_lines.size(); ++i) out += g_lines[i] + "\n";
     return out;
 }
+
+void LogTap::set_listener(std::function<void(const std::string &)> fn) { g_listener = fn; }
 
 LogTap &log_tap() {
     static LogTap tap;
