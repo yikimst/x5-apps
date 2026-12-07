@@ -154,3 +154,7 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - Log, Lane Warning: 각 페이지 내용도 카드 안에 넣었습니다.
 - 색과 탭은 그대로입니다 (Drive Recorder 색, 아래 밑줄 탭). 데이터와 신호 처리는 바뀌지 않았습니다.
 - 기준 소스: `x5-apps/apps/traffic_guidance/main.js` (0.6.84). 이 소스의 `DR_STYLE`, `shifted`, `panel` 을 따랐습니다.
+
+## 0.1.81: Lane Warning 하단 글자 겹침 수정
+
+- 하단 세 줄(빨간 화살표 설명, 차선 확률, Sidecar 상태)이 500 px와 504 px에 겹쳐 있어서 478, 506, 532 px로 나눴습니다.

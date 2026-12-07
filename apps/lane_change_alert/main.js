@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.80
+ * Lane Change Alert (lane_change_alert) 0.1.81
+ * 0.1.81: the Lane Warning bottom lines are spaced apart (they overlapped at 500 and 504 px).
  * 0.1.80: the pages sit on the traffic_guidance card (panel: rounded, from y 116 under the tab bar): the Status rows in one card with
  *       dividers, the Log and the Lane Warning pages inside a card too. Colours and tabs are unchanged (Drive Recorder look).
  * 0.1.79: no polling of the sidecar. The app sends the control and the speed when the car signal changes, and keeps one
@@ -600,9 +601,9 @@ mgu.run({
                 : state === 'clear' ? 'Clear to change ' + lever
                 : 'No turn signal: lane change not requested';
             cv.text(head, 76, 150, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text), { font: 'bold' });
-            cv.text('Red arrow = lane-camera-sidecar warn 1; green = warn 0 (read every 0.5 s)', 48, 470, 22, t.dim);
+            cv.text('Red arrow = lane-camera-sidecar warn 1; green = warn 0 (read every 0.5 s)', 76, 478, 22, t.dim);
             const n2 = (x) => (typeof x === 'number' ? x.toFixed(2) : '--');
-            cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 48, 500, 22, t.dim);
+            cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 76, 506, 22, t.dim);
             return state;
         }
 
@@ -615,7 +616,7 @@ mgu.run({
             panel(cv, 48, 116, 1504);
             const lever = leverSide();
             const state = paintWarn(cv, t, { lever: lever, warn: sidecarWarn, pl: laneProb('laneLeft'), pr: laneProb('laneRight') });
-            cv.text('Sidecar: ' + trim(sidecarText(), 110), 48, 504, 20, t.dim);
+            cv.text('Sidecar: ' + trim(sidecarText(), 110), 76, 532, 20, t.dim);
             if (state !== warnState) {
                 warnState = state;
                 fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' sidecar warn ' + (sidecarWarn ? 1 : 0));
