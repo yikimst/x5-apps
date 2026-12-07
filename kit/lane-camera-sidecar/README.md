@@ -471,3 +471,24 @@ PC에서 확인한 것(0.1.10): `make host`, `make logic-test`, `make status-tes
 - 남겨 둔 것 (소스만, 빌드에는 안 들어감): `src/h264_decoder.*`와 `third_party/mfx/`(MSDK), `src/ort_detector.*`와 `third_party/onnxruntime/`, `src/ncnn_detector.*`, `src/detect_inferencer.*`, `tools/gpu_test.cpp`, `tools/va_probe.cpp`, `tools/ort_bench.cpp`, `tools/ncnn_bench.cpp`. 지울지는 따로 정합니다.
 - 검증: 호스트에서 `-DLCS_FFMPEG`로 `ff_h264.cpp`, `ff_frame_decoder.cpp`, `main.cpp`, `tools/ff_test.cpp`를 C++14 `-Werror`로 통과했습니다. 차의 빌드는 WSL에서 다시 해야 합니다.
 - 버전: 사이드카 0.1.26. 차에 올라간 바이너리는 아직 이전 버전입니다. 커밋과 푸시는 하지 않았습니다.
+
+## 0.1.27 (2026-12-06): 로그와 상태 줄 정리
+
+- 로그(`log` 요청, UI의 Log 페이지)에서 패킷과 픽처 수신 줄을 뺐습니다: `avb packet`, `avb: receiving`, `camera picture`. 이 줄들은 8개 뒤 300개마다 나와서 로그 400줄을 몇 초 만에 채웠습니다.
+- 로그에는 디코드와 추론 상세만 남깁니다: `analysis N: WARN|clear, share, skip, speed, fps, picks, decoded, decode ms, check ms (left, right)` 줄을 1초에 한 번, 그리고 경고가 바뀔 때마다 씁니다. 이전에는 300번째 분석마다 한 번이었습니다.
+- 상태 줄의 분석 텍스트(UI Status 페이지의 Analysis 행)는 한 줄에 맞게 줄였습니다: `#N clear, share, skip, km/h, fps, decode ms, check ms`.
+- 디코더 줄(`decoder: ...`)과 `pipeline:` 실패 줄은 그대로입니다.
+- 코드 동작(검사, 샘플링, 상태 필드 순서)은 바뀌지 않습니다.
+
+## 0.1.28 (2026-12-07): 페어별 워커 스레드, 코어 고정
+
+- 배경: 후방 페어와 측방 페어는 서로 독립된 픽처라서 디코드를 나눌 수 있습니다. 0.1.27까지는 워커 스레드 하나가 두 페어를 번갈아 디코드해서 코어 하나만 썼습니다. 15 fps 구간은 두 페어 합쳐 초당 30장이라 한 코어로는 부족합니다.
+- 구조: 페어마다 워커 스레드(`PictureWorker`) 하나, 디코더 하나, 파이프라인 하나, 모션 엔진 하나를 둡니다. 엔진은 자기 페어의 트랙만 씁니다.
+  - 파이프라인은 `set_pair(9|10)`으로 자기 페어의 픽처만 받습니다. 백필과 샘플링 규칙은 페어마다 원래 독립이라 바뀌지 않습니다.
+  - 두 페어의 결과는 `PairCombiner`(`src/pair_verdict.h`)가 합칩니다. 경고 규칙은 그대로입니다: 신호 쪽 측방에서 후방 트랙이나 측방 트랙에 2 s 안에 플래그 3개 이상이면 경고. 2 s 넘게 분석이 없는 페어는 빠집니다.
+  - 상태 소켓의 분석 번호(`#N`)와 Log의 `analysis` 줄은 두 페어를 합쳐 한 번씩 셉니다. 로그 줄에 `pair rear|side`를 붙였습니다.
+- 코어 고정: 각 워커는 `pthread_setaffinity_np`로 자기 CPU에 고정합니다. 기본값은 후방 CPU 1, 측방 CPU 2입니다(CPU 0은 HU의 다른 작업에 남깁니다). `--cpu-rear N`, `--cpu-side N`으로 바꾸고, `-1`이면 고정하지 않습니다. 고정 결과는 로그의 `worker rear: pinned to cpu 1` 줄로 확인합니다. 차의 CPU가 4코어라고 확인되었습니다.
+- 페어별 상태 필드: 파이프라인이 낸 `phase`는 워커마다 기록되고, 분석이 없는 픽처는 phase만 갱신합니다. 경고와 점수는 분석이 있을 때만 씁니다.
+- 바뀌지 않는 것: 상태 줄 필드 순서, 샘플링 구간(속도별 5/7.5/15 fps), 임계(SAD 45, 3 flags/2 s), 앱 쪽 코드.
+- 검증: 호스트 빌드와 문법 검사(`-Werror`)는 통과했습니다. `pair_verdict.h`의 합산(두 페어 플래그 합산, 3개 경고, 2 s 만료)을 단위 테스트로 확인했습니다. 실제 디코드 시간과 코어 부하는 차에서 확인해야 합니다.
+- 차에서 확인할 것: journal의 `pinned to cpu` 두 줄, `analysis` 줄의 `pair` 값이 rear와 side로 모두 나오는지, `decode ms`가 페어마다 20 ms 안팎인지, 15 fps 구간에서 `queue full` 줄이 줄었는지.

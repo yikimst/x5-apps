@@ -21,6 +21,7 @@ struct PipelineResult {
     size_t decoded = 0;   // of those, decoded successfully
     bool analysed = false;
     Verdict verdict;      // valid when analysed
+    MotionVerdict motion; // 0.1.28: the motion check's counts for this pipeline's pair (valid when analysed, motion mode)
     double decode_ms = 0.0;   // time to decode the picks (prepare_picture + decoder), when analysed
     double infer_ms = 0.0;    // time of the engine's infer() (motion: the check itself), when analysed
     double fps = 0.0;         // motion: sampling rate per recorder pair for this picture (0.1.24), when analysed
@@ -38,6 +39,8 @@ public:
     PipelineResult on_picture(int tag, double t_s, size_t index, std::vector<uint8_t> annexb, double speed_kmh = -1.0);
 
     size_t stored() const { return store_.size(); }
+    // 0.1.28: the recorder pair this pipeline takes (9 or 10); 0 = both (one pipeline for both pairs)
+    void set_pair(int tag) { pair_tag_ = tag; }
 
 private:
     struct Stored {
@@ -56,6 +59,7 @@ private:
     Blinker side_ = Blinker::None;
     bool receive_ = false;
     bool motion_;
+    int pair_tag_ = 0;              // 0.1.28: the pair this pipeline takes (0 = both)
     bool activated_ = false;        // the signal came on (or changed side): backfill on the next picture
     size_t pair_count_[2] = {0, 0}; // pictures per pair (rear 9, side 10) since the last backfill
     MotionEngine motion_engine_;

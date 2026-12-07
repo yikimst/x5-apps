@@ -113,6 +113,7 @@ PipelineResult Pipeline::motion_on_picture(int tag, double t_s, size_t index, st
     PipelineResult r;
     const bool pair = tag == kMotionPairRear || tag == kMotionPairSide;
     if (!pair) return r;   // not a recorder picture: nothing to do
+    if (pair_tag_ != 0 && tag != pair_tag_) return r;   // the other pair has its own pipeline (0.1.28)
     const size_t period = sample_period(speed_kmh);
 
     store_.push_back({{tag, t_s, index}, std::move(annexb), speed_kmh});
@@ -163,6 +164,7 @@ PipelineResult Pipeline::motion_on_picture(int tag, double t_s, size_t index, st
     if (r.analysed) {
         r.verdict = Verdict();
         const MotionVerdict mv = motion_engine_.verdict(side_);
+        r.motion = mv;
         r.verdict.warn = mv.warn;
         r.verdict.score = mv.score;
         r.verdict.score_left = mv.score_left;

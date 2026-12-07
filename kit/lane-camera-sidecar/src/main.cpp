@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.26: camera (AVB) -> pictures -> pipeline (motion check, 5 fps per pair, 2 s) -> warning.
+// lane-camera-sidecar 0.1.28: camera (AVB) -> pictures -> one worker thread per recorder pair (own decoder, pinned to its
+// own CPU) -> motion check (5 fps per pair, 2 s) -> joined warning.
 // The UI app sends the control on a command socket: "set" (receive on/off, side to analyse) and "speed"
 // (the car speed, km/h or na). The status socket answers the state (protocol v1). Pictures go to a worker
 // thread, so the AVB callback never waits for decoding or the check. 0.1.22 removed the YOLO detector from
@@ -8,6 +9,9 @@
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 #include <chrono>
+#include <cstdlib>
+#include <pthread.h>
+#include <sched.h>
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -32,6 +36,7 @@
 #include "status.h"
 #include "status_server.h"
 #include "log_tap.h"
+#include "pair_verdict.h"
 #ifdef LCS_FFMPEG
 #include "ff_frame_decoder.h"
 #endif
@@ -61,23 +66,38 @@ struct PictureJob {
     std::vector<uint8_t> annexb;
 };
 
-// Runs the pipeline on its own thread. The queue keeps the newest pictures: when decoding and inference
-// are slower than the camera, the oldest waiting picture is dropped (and counted).
+// 0.1.28: pins the calling thread to one CPU, so the two pairs decode on two cores (-1 = not pinned).
+bool pin_to_cpu(int cpu) {
+    if (cpu < 0) return false;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    return pthread_setaffinity_np(pthread_self(), sizeof set, &set) == 0;
+}
+
+// Runs one recorder pair's pipeline on its own thread (0.1.28; before: one thread for both pairs). The queue keeps
+// the newest pictures: when decoding is slower than the camera, the oldest waiting picture is dropped (and counted).
 class PictureWorker {
 public:
-    PictureWorker(Pipeline &pipe, InputState &input) : pipe_(pipe), input_(input) {}
+    PictureWorker(Pipeline &pipe, InputState &input, PairCombiner &combiner, int pair, int cpu)
+        : pipe_(pipe), input_(input), combiner_(combiner), pair_(pair), cpu_(cpu) {}
 
     void push(PictureJob &&job) {
         std::lock_guard<std::mutex> g(m_);
         if (q_.size() >= kMaxQueue) {
             q_.pop_front();
-            if (++dropped_ % 100 == 1) std::fprintf(stderr, "worker: queue full, %lu picture(s) dropped\n", dropped_);
+            if (++dropped_ % 100 == 1) std::fprintf(stderr, "worker %d: queue full, %lu picture(s) dropped\n", pair_, dropped_);
         }
         q_.push_back(std::move(job));
         cv_.notify_one();
     }
 
     void run() {
+        const char *name = pair_ == 0 ? "rear" : "side";
+        if (cpu_ >= 0) {
+            if (pin_to_cpu(cpu_)) std::fprintf(stderr, "worker %s: pinned to cpu %d\n", name, cpu_);
+            else std::fprintf(stderr, "worker %s: not pinned to cpu %d (no such cpu?)\n", name, cpu_);
+        }
         for (;;) {
             PictureJob job;
             {
@@ -90,19 +110,24 @@ public:
             const double job_speed = input_.speed(now_s());
             PipelineResult r = pipe_.on_picture(job.tag, job.t_s, job.index, std::move(job.annexb), job_speed);
             const double t = now_s();
-            input_.set_result(r.phase, r.analysed, r.analysed && r.verdict.warn, r.analysed, r.verdict.score, t);
-            if (!r.analysed) continue;
-            ++analysed_;
-            // every analysis, for the UI's Status page (the journal gets the same text, not every one)
-            char text[240];
-            std::snprintf(text, sizeof text,
-                          "analysis %lu: %s, share %.2f, skip %d, speed %.0f km/h, %.1f fps, picks %zu, decoded %zu, decode %.0f ms, check %.1f ms",
-                          analysed_, r.verdict.warn ? "WARN" : "clear", r.verdict.score, r.verdict.skipped, job_speed,
-                          r.fps, r.picks, r.decoded, r.decode_ms, r.infer_ms);
+            if (!r.analysed) {   // phase only: the warning and the analysis text keep the last analysis
+                input_.set_result(r.phase, false, false, false, 0.0, t);
+                continue;
+            }
+            const PairCombiner::Joined j = combiner_.report(pair_, r.motion, t, analyse_);
+            input_.set_result(r.phase, true, j.v.warn, true, j.v.score, t);
+            // the Status page gets a short line for every analysis (one row, about 90 characters)
+            char text[160];
+            std::snprintf(text, sizeof text, "#%lu %s, share %.2f, skip %d, %.0f km/h, %.1f fps, decode %.0f ms, check %.1f ms",
+                          j.n, j.v.warn ? "WARN" : "clear", j.v.score, j.v.no_compare, job_speed,
+                          r.fps, r.decode_ms, r.infer_ms);
             input_.set_analysis(text);
-            if (r.verdict.warn != last_warn_ || analysed_ % 300 == 1) {
-                std::fprintf(stderr, "%s (left %.2f right %.2f)\n", text, r.verdict.score_left, r.verdict.score_right);
-                last_warn_ = r.verdict.warn;
+            // the log (the UI's Log page) gets the full line once a second, and at every change of the warning
+            if (j.log) {
+                std::fprintf(stderr, "analysis %lu: %s, share %.2f, skip %d, speed %.0f km/h, %.1f fps, picks %zu, decoded %zu, "
+                             "decode %.0f ms, check %.1f ms, pair %s (left %.2f right %.2f)\n",
+                             j.n, j.v.warn ? "WARN" : "clear", j.v.score, j.v.no_compare, job_speed,
+                             r.fps, r.picks, r.decoded, r.decode_ms, r.infer_ms, name, j.v.score_left, j.v.score_right);
             }
         }
     }
@@ -110,7 +135,7 @@ public:
 private:
     static const size_t kMaxQueue = 8;
 
-    // The worker is the only user of the pipeline, so the control is applied here, when it changes.
+    // The worker is the only user of its pipeline, so the control is applied here, when it changes.
     void apply_control() {
         bool receive = false;
         Blinker analyse = Blinker::None;
@@ -124,12 +149,13 @@ private:
 
     Pipeline &pipe_;
     InputState &input_;
+    PairCombiner &combiner_;
+    int pair_;
+    int cpu_;
     std::mutex m_;
     std::condition_variable cv_;
     std::deque<PictureJob> q_;
     unsigned long dropped_ = 0;
-    unsigned long analysed_ = 0;
-    bool last_warn_ = false;
     bool have_control_ = false;
     bool receive_ = false;
     Blinker analyse_ = Blinker::None;
@@ -142,7 +168,7 @@ struct CameraFeed {
     std::vector<uint8_t> annexb;        // their NAL units, Annex B, for the splitter
     AnnexBStream stream;
     InputState *input = nullptr;
-    PictureWorker *worker = nullptr;
+    PictureWorker *workers[2] = {nullptr, nullptr};   // 0.1.28: rear pair (9), side pair (10)
     unsigned long packets = 0, pictures = 0, recorder = 0;
     bool flowing = false;   // set on the first packet from the bridge
     bool sps_logged = false;
@@ -152,15 +178,6 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     CameraFeed *f = static_cast<CameraFeed *>(user);
     ++f->packets;
     f->input->note_packet(now_s());
-    if (!f->flowing) {
-        f->flowing = true;
-        std::fprintf(stderr, "avb: receiving, first packet %u bytes\n", (unsigned)size);
-    }
-    if (f->packets <= 8 || f->packets % 300 == 0) {
-        std::fprintf(stderr, "avb packet %lu: %u bytes, starts", f->packets, (unsigned)size);
-        for (uint32_t i = 0; i < size && i < 16; ++i) std::fprintf(stderr, " %02x", (unsigned)data[i]);
-        std::fprintf(stderr, "\n");
-    }
     f->annexb.clear();
     const bool rtp = f->rtp.feed(data, size, f->annexb);
     const uint8_t *in = rtp ? f->annexb.data() : data;   // a packet that is not RTP is taken as Annex B
@@ -177,14 +194,12 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     for (const StreamPicture &p : f->stream.feed(in, inn)) {
         ++f->pictures;
         const bool pair = p.tag == 9 || p.tag == 10;
-        if (f->pictures <= 8 || f->pictures % 300 == 0)
-            std::fprintf(stderr, "camera picture %lu: tag %d (%s), %d slice(s), %zu bytes\n", f->pictures, p.tag,
-                         pair ? "recorder pair" : "not a recorder pair", p.slices, p.annexb.size());
         if (!pair) continue;
         ++f->recorder;
         const double t = now_s();
         f->input->note_picture(t);
-        f->worker->push({p.tag, t, static_cast<size_t>(f->pictures), std::vector<uint8_t>(p.annexb)});
+        PictureWorker *w = f->workers[p.tag == 9 ? 0 : 1];
+        if (w) w->push({p.tag, t, static_cast<size_t>(f->pictures), std::vector<uint8_t>(p.annexb)});
     }
 }
 
@@ -198,6 +213,7 @@ int main(int argc, char **argv) {
     bool use_avb = true;
     bool keep_loop_filter = false;   // 0.1.23: --keep-loop-filter decodes with the deblocking filter (A/B)
     (void)keep_loop_filter;          // used by the FFmpeg decoder (LCS_FFMPEG) only
+    int cpu_rear = 1, cpu_side = 2;  // 0.1.28: the CPU of each pair's worker thread (-1 = not pinned)
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
@@ -205,6 +221,8 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) model_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else if (!std::strcmp(argv[i], "--keep-loop-filter")) keep_loop_filter = true;
+        else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
         else return 2;
     }
 
@@ -214,14 +232,15 @@ int main(int argc, char **argv) {
     // a write to a closed client must return EPIPE, not kill the process
     std::signal(SIGPIPE, SIG_IGN);
 
-    std::unique_ptr<FrameDecoder> decoder(new NullFrameDecoder());
+    std::unique_ptr<FrameDecoder> decoder[2];   // 0.1.28: one decoder per recorder pair (rear 9, side 10)
+    for (int p = 0; p < 2; ++p) decoder[p].reset(new NullFrameDecoder());
     std::unique_ptr<Inferencer> engine(new NullInferencer());   // 0.1.22: the motion check does not use it
 #ifdef LCS_FFMPEG
-    {
+    for (int p = 0; p < 2; ++p) {
         std::unique_ptr<FfFrameDecoder> ff(new FfFrameDecoder());
         std::string err;
-        if (ff->open(&err, !keep_loop_filter, true)) decoder = std::move(ff);
-        else std::fprintf(stderr, "decoder: %s\n", err.c_str());
+        if (ff->open(&err, !keep_loop_filter, true)) decoder[p] = std::move(ff);
+        else std::fprintf(stderr, "decoder %d: %s\n", p, err.c_str());
     }
 #endif
 
@@ -231,11 +250,19 @@ int main(int argc, char **argv) {
     feed.input = &input;
 
     LogicConfig cfg;   // the pair tags are fixed: rear 9, side 10 (lane_logic.h)
-    Pipeline pipe(cfg, *decoder, *engine, true);   // motion check (0.1.22)
-    PictureWorker worker(pipe, input);
-    feed.worker = &worker;
-    std::thread wt([&worker]() { worker.run(); });
-    wt.detach();
+    PairCombiner combiner;
+    Pipeline pipe_rear(cfg, *decoder[0], *engine, true);   // motion check (0.1.22), rear pair only (0.1.28)
+    Pipeline pipe_side(cfg, *decoder[1], *engine, true);   // side pair only
+    pipe_rear.set_pair(9);
+    pipe_side.set_pair(10);
+    PictureWorker worker_rear(pipe_rear, input, combiner, 0, cpu_rear);
+    PictureWorker worker_side(pipe_side, input, combiner, 1, cpu_side);
+    feed.workers[0] = &worker_rear;
+    feed.workers[1] = &worker_side;
+    std::thread wr([&worker_rear]() { worker_rear.run(); });
+    std::thread ws([&worker_side]() { worker_side.run(); });
+    wr.detach();
+    ws.detach();
 
     if (use_avb) {
         std::string err;
