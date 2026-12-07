@@ -21,6 +21,9 @@ public:
     // input is allowed; the anchor count follows from w and h).
     // threads: ncnn worker threads (1 keeps the head-unit CPU free).
     bool open(const std::string &dir, int w, int h, float conf, float iou, int threads, std::string *err);
+    // 0.1.38: the same loaded model as src (its weights are shared, not loaded again). Each detector still makes its
+    // own extractor per picture, so two worker threads can use the two detectors at the same time.
+    bool open_shared(const NcnnDetector &src, int w, int h, float conf, float iou, std::string *err);
     void close();
     bool usable() const;
 

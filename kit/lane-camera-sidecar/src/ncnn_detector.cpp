@@ -13,7 +13,7 @@ const size_t kChannels = 84;   // 4 box values + 80 COCO classes (YOLO11n)
 }  // namespace
 
 struct NcnnDetector::Impl {
-    ncnn::Net net;
+    std::shared_ptr<ncnn::Net> net;   // 0.1.38: shared between detectors opened with open_shared
     bool loaded = false;
 };
 
@@ -36,21 +36,37 @@ bool NcnnDetector::open(const std::string &dir, int w, int h, float conf, float 
     conf_ = conf;
     iou_ = iou;
 
-    impl_->net.opt.use_vulkan_compute = false;   // CPU only: the head unit has no Vulkan
-    impl_->net.opt.num_threads = threads;
-    impl_->net.opt.use_packing_layout = true;
-    impl_->net.opt.flush_denormals = 3;   // 0.1.37: DAZ and FTZ on (no denormal stalls); no change measured on host
+    impl_->net = std::make_shared<ncnn::Net>();
+    impl_->net->opt.use_vulkan_compute = false;   // CPU only: the head unit has no Vulkan
+    impl_->net->opt.num_threads = threads;
+    impl_->net->opt.use_packing_layout = true;
+    impl_->net->opt.flush_denormals = 3;   // 0.1.37: DAZ and FTZ on (no denormal stalls); no change measured on host
 
     const std::string param = dir + "/model.ncnn.param";
     const std::string bin = dir + "/model.ncnn.bin";
-    if (impl_->net.load_param(param.c_str()) != 0) {
+    if (impl_->net->load_param(param.c_str()) != 0) {
         if (err) *err = "load_param failed: " + param;
         return false;
     }
-    if (impl_->net.load_model(bin.c_str()) != 0) {
+    if (impl_->net->load_model(bin.c_str()) != 0) {
         if (err) *err = "load_model failed: " + bin;
         return false;
     }
+    impl_->loaded = true;
+    return true;
+}
+
+bool NcnnDetector::open_shared(const NcnnDetector &src, int w, int h, float conf, float iou, std::string *err) {
+    close();
+    if (!src.usable()) {
+        if (err) *err = "open_shared: the source model is not loaded";
+        return false;
+    }
+    w_ = w;
+    h_ = h;
+    conf_ = conf;
+    iou_ = iou;
+    impl_->net = src.impl_->net;   // same weights and options; the reference count keeps them alive
     impl_->loaded = true;
     return true;
 }
@@ -66,7 +82,7 @@ std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int w
         std::memcpy(in.channel(c), chw.data() + c * plane, plane * sizeof(float));
     }
 
-    ncnn::Extractor ex = impl_->net.create_extractor();
+    ncnn::Extractor ex = impl_->net->create_extractor();
     if (ex.input("in0", in) != 0) {
         std::fprintf(stderr, "ncnn: input in0 rejected\n");
         return out;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.37: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
+// lane-camera-sidecar 0.1.38: one shared ncnn model for both pair detectors; malloc arenas limited to 2 (0.1.37 below).
+// 0.1.37: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
 // pair (own decoder and own YOLO11n INT8 320x160 detector, pinned to its own CPU: rear pair 9 checks the rear camera,
 // side pair 10 checks the signalled side) -> results to the main thread, which decides the warning and pushes the
 // status to the UI.
@@ -11,6 +12,7 @@
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
+#include <malloc.h>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -181,6 +183,11 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
 }  // namespace
 
 int main(int argc, char **argv) {
+#if defined(__GLIBC__)
+    // 0.1.38: glibc gives each thread its own malloc arena; two arenas are enough for this process (its threads
+    // allocate in turn), which keeps the freed blocks of the workers from piling up in more arenas.
+    mallopt(M_ARENA_MAX, 2);
+#endif
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status and log lines
@@ -226,12 +233,20 @@ int main(int argc, char **argv) {
     std::unique_ptr<Detector> detector[2];
     for (int p = 0; p < 2; ++p) detector[p].reset(new NullDetector());
 #ifdef LCS_NCNN
+    // 0.1.38: the model is loaded once; the second detector shares its weights (the first one owns them)
+    NcnnDetector *model_owner = nullptr;
     for (int p = 0; p < 2; ++p) {
         std::unique_ptr<NcnnDetector> nd(new NcnnDetector());
         std::string err;
         // the ROI input: 320 wide, rows 240..480 of each half, 160 high (0.1.35)
-        if (nd->open(model_dir, 320, 160, 0.25f, 0.45f, 1, &err)) detector[p] = std::move(nd);
-        else std::fprintf(stderr, "detector %d: %s (model %s)\n", p, err.c_str(), model_dir.c_str());
+        const bool ok = model_owner ? nd->open_shared(*model_owner, 320, 160, 0.25f, 0.45f, &err)
+                                    : nd->open(model_dir, 320, 160, 0.25f, 0.45f, 1, &err);
+        if (ok) {
+            if (!model_owner) model_owner = nd.get();
+            detector[p] = std::move(nd);
+        } else {
+            std::fprintf(stderr, "detector %d: %s (model %s)\n", p, err.c_str(), model_dir.c_str());
+        }
     }
 #endif
     DetectRule rule;
