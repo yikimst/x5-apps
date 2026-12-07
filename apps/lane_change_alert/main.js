@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.78
+ * Lane Change Alert (lane_change_alert) 0.1.79
+ * 0.1.79: no polling of the sidecar. The app sends the control and the speed when the car signal changes, and keeps one
+ *       connection to the sidecar's event socket, which pushes each status change and log line as it happens (sidecar 0.1.31).
  * 0.1.78: the Log page text is twice as big (32 px, was 16): 9 rows, 88 characters a row, so it still fits the screen.
  * 0.1.77: * 0.1.77: the Log page shows every line in full: a long line wraps onto more rows (no cut at the right edge).
  * 0.1.76: * 0.1.76: the Status page's Sidecar row is shorter (recv, map), so it fits the row; the Analysis row is the sidecar's short line (sidecar 0.1.27).
@@ -300,13 +302,13 @@ mgu.run({
             // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
             sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');
         }
-        setInterval(sendSidecar, 500);
 
-        // ----- lane-camera-sidecar warning: read its status every 0.5 s; warn 1 starts the CWA gong
-        //       (INTERMITTENT, repeats until stopGong), warn 0 stops it. Off unless Settings "warnSound". -----
-        const STATUS_SOCK = '/dev/shm/lane-camera-sidecar/ctl.sock';
+        // ----- lane-camera-sidecar warning (0.1.79: pushed, not polled). The sidecar's event socket sends each status
+        //       change and each log line as it happens; warn 1 starts the CWA gong (INTERMITTENT, until warn is 0).
+        //       A dropped connection (no sidecar) is made again after 1 s. Off unless Settings "warnSound". -----
+        const EVENT_SOCK = '/dev/shm/lane-camera-sidecar/event.sock';
         let sidecarWarn = false, gongPlaying = false;
-        let sidecarSeen = null;   // { at, f }: the last read; f = the fields of the status line, or null when no answer
+        let sidecarSeen = null;   // { at, f }: the last status line; f = its fields, or null when there is no sidecar
         function sidecarText() {
             if (!sidecarSeen) return 'not read yet';
             if (!sidecarSeen.f) return 'no answer (not running?), last try ' + ago(sidecarSeen.at, Date.now());
@@ -337,22 +339,52 @@ mgu.run({
             if (a === undefined) return 'sidecar too old (no analysis field)';
             return a === 'na' ? 'no analysis yet' : a;
         }
-        function readSidecarWarn() {
-            return new Promise((resolve) => {
-                let buf = '';
-                const c = net.connect(STATUS_SOCK);
-                const done = (line) => { resolve(line); c.destroy(); };
-                c.setTimeout(400, () => done(null));
-                c.on('data', (d) => { buf += d.toString(); });
-                c.on('end', () => done(buf));
-                c.on('error', () => done(null));
-            }).then((line) => {
-                const f = line && line.trim() ? line.trim().split('\t') : null;
-                const ok = !!f && f.length >= 9 && f[0] === 'status';
-                sidecarSeen = { at: Date.now(), f: ok ? f : null };
-                return ok && f[8] === '1';   // no sidecar, or no answer: no warning
+        // what the sidecar received from this app, and when (status field 12, sidecar 0.1.31)
+        function sidecarInputText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return 'no sidecar answer';
+            if (sidecarSeen.f[11] === undefined) return 'sidecar too old (no input field)';
+            return sidecarSeen.f[11];
+        }
+        const LOG_KEEP = 400;
+        function onSidecarLine(line) {
+            if (line.startsWith('status\t')) {
+                const f = line.split('\t');
+                sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
+                const warn = !!sidecarSeen.f && f[8] === '1';
+                if (warn !== sidecarWarn) {
+                    sidecarWarn = warn;
+                    updateGong(sidecarWarn);
+                }
+            } else if (line.startsWith('log\t')) {
+                sidecarLines.push(line.slice(4));
+                if (sidecarLines.length > LOG_KEEP) sidecarLines.splice(0, sidecarLines.length - LOG_KEEP);
+                sidecarLinesAt = Date.now();
+            }
+        }
+        function connectEvents() {
+            let buf = '';
+            const c = net.connect(EVENT_SOCK);
+            c.on('data', (d) => {
+                buf += d.toString();
+                let i;
+                while ((i = buf.indexOf('\n')) >= 0) {
+                    const line = buf.slice(0, i);
+                    buf = buf.slice(i + 1);
+                    if (line) onSidecarLine(line);
+                }
+            });
+            c.on('error', () => { /* no sidecar: the close below makes the next try */ });
+            c.on('close', () => {
+                sidecarSeen = { at: Date.now(), f: null };
+                if (sidecarWarn) {
+                    sidecarWarn = false;
+                    updateGong(false);
+                }
+                setTimeout(connectEvents, 1000);
             });
         }
+        connectEvents();
         function updateGong(warn) {
             const want = warn && settings.get('warnSound') === true;
             if (want && !gongPlaying) {
@@ -366,36 +398,12 @@ mgu.run({
                 sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
             }
         }
-        // the sidecar's log: the status socket answers a "log" request with its newest lines (sidecar 0.1.21)
-        function readSidecarLog() {
-            return new Promise((resolve) => {
-                let buf = '';
-                const c = net.connect(STATUS_SOCK);
-                const done = (text) => { resolve(text); c.destroy(); };
-                c.setTimeout(1000, () => done(null));
-                c.on('connect', () => c.write('log\n'));
-                c.on('data', (d) => { buf += d.toString(); });
-                c.on('end', () => done(buf));
-                c.on('error', () => done(null));
-            }).then((text) => {
-                if (text === null) return;
-                sidecarLines = text.split('\n').filter(Boolean);
-                sidecarLinesAt = Date.now();
-            });
-        }
-        setInterval(() => { readSidecarLog().catch(() => {}); }, 1000);
-
-        let warnBusy = false;
-        setInterval(() => {
-            if (warnBusy) return;
-            warnBusy = true;
-            readSidecarWarn().then((w) => { sidecarWarn = w; updateGong(sidecarWarn); }).then(() => { warnBusy = false; }, () => { warnBusy = false; });
-        }, 500);
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
             speedRaw = c === undefined ? null : c;
             speedKmh = typeof c === 'number' && c !== 65535 ? c * CAR_SPEED_KMH_PER_RAW : null;
+            sendSidecar();   // 0.1.79: on the change, not on a timer
         } }, log)).then(() => note('speed subscribed'), (e) => note('speed NOT subscribed: ' + errText(e)));
         dgField('stalk', SIG_LIGHT, 'IndicatorSteeringColumn');
 
@@ -412,6 +420,7 @@ mgu.run({
             r.value = v;
             r.last = showSafe(v, 160);
             if (DRIVE_TAGS[name]) driveLog(name, v);
+            if (name === 'stalk') sendSidecar();   // 0.1.79: the lever sets the side when it changes
             if (NO_LOG[name]) return;
             if (r.quiet && r.n > 5 && r.n % 50 !== 0) return;
             fileLog('DG ' + name + ' #' + r.n + ' ' + showSafe(v, 600));
@@ -499,6 +508,7 @@ mgu.run({
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
                 ['Sidecar', sidecarText()],
                 ['Analysis', analysisText()],
+                ['Input', sidecarInputText()],
                 ['Camera', cameraText()],
                 ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -509,7 +519,7 @@ mgu.run({
             ];
             // 10 rows at most: 36 px apart, 26 px text, so the last one stays above the footer lines at 478
             rows.forEach((row, i) => {
-                const y = 124 + i * 36;
+                const y = 124 + i * 34;
                 const second = row[0] === '';   // the second line of the reason
                 if (!second) cv.text(row[0], 48, y, 26, t.dim);
                 cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 100), second ? 48 : 280, y, 22, t.text);
