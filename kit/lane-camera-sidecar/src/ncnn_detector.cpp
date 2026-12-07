@@ -39,6 +39,7 @@ bool NcnnDetector::open(const std::string &dir, int w, int h, float conf, float 
     impl_->net.opt.use_vulkan_compute = false;   // CPU only: the head unit has no Vulkan
     impl_->net.opt.num_threads = threads;
     impl_->net.opt.use_packing_layout = true;
+    impl_->net.opt.flush_denormals = 3;   // 0.1.37: DAZ and FTZ on (no denormal stalls); no change measured on host
 
     const std::string param = dir + "/model.ncnn.param";
     const std::string bin = dir + "/model.ncnn.bin";

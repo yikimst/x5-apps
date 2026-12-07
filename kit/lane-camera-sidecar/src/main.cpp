@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.36: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
+// lane-camera-sidecar 0.1.37: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
 // pair (own decoder and own YOLO11n INT8 320x160 detector, pinned to its own CPU: rear pair 9 checks the rear camera,
 // side pair 10 checks the signalled side) -> results to the main thread, which decides the warning and pushes the
 // status to the UI.
