@@ -95,8 +95,10 @@ bool OrtDetector::open(const std::string &lib, const std::string &model, int siz
     return true;
 }
 
-std::vector<Detection> OrtDetector::detect(const std::vector<float> &chw, int size) {
+std::vector<Detection> OrtDetector::detect(const std::vector<float> &chw, int w, int h) {
     std::vector<Detection> out;
+    if (w != h) return out;   // square input only (0.1.35)
+    const int size = w;
     const OrtApi *api = static_cast<const OrtApi *>(api_);
     if (!api || !sess_ || size != size_ || chw.size() != 3u * size * size) return out;
 

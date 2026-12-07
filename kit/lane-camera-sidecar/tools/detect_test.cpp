@@ -20,7 +20,7 @@ class HalfDetector : public Detector {
 public:
     HalfDetector(std::vector<Detection> left, std::vector<Detection> right)
         : left_(std::move(left)), right_(std::move(right)) {}
-    std::vector<Detection> detect(const std::vector<float> &chw, int) override {
+    std::vector<Detection> detect(const std::vector<float> &chw, int, int) override {
         return chw[0] < 0.5f ? left_ : right_;   // R of the first pixel: dark half 60 -> low, bright 200 -> high
     }
 private:

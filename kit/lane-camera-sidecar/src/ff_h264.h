@@ -44,4 +44,9 @@ private:
     unsigned long errors_ = 0;
     bool luma_only_ = false;
     std::vector<uint8_t> nv_;   // a decoded frame as NV12 (or Y only)
+    // 0.1.33: frame_num of each picture is this decoder's own count (see rewrite_frame_num in ff_h264.cpp)
+    unsigned frame_count_ = 0;
+    int fn_log2_ = 0;           // log2_max_frame_num of the SPS (0 = no SPS seen yet)
+    int fn_sep_ = 0;            // separate_colour_plane_flag of the SPS
+    std::vector<uint8_t> rw_;   // the picture after the frame_num rewrite
 };

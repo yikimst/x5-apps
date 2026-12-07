@@ -32,6 +32,12 @@ struct DetectRule {
     // lies in the band, in the half of the signalled side (left signal: left half, right: right half).
     float band_y1 = 0.65f;
     float band_y2 = 0.99f;
+    // 0.1.35: the model input may be a region of the half (ROI) and not square. input_h = 0: square (the width of
+    // DetectInferencer). roi_r0..roi_r1: rows of the half that the input covers (0..480 = the whole half). The zones
+    // and the band above are fractions of the whole half, so the detections are mapped back to the half first.
+    int input_h = 0;
+    int roi_r0 = 0;
+    int roi_r1 = 480;
     size_t need_hits = 1;      // rear pictures (of the ones given) with a qualifying vehicle; 0 counts as 1
                                // (0.1.16: one picture per pair, so one hit is enough; was 2 with two pictures)
     int rear_tag = 9;          // pair tag of the rear/front pictures
@@ -44,12 +50,22 @@ public:
     DetectInferencer(Detector &det, int size, float conf, float iou, const DetectRule &rule);
     size_t frames_needed() const override { return 0; }   // all selected pictures: one picture is not enough
     Verdict infer(const std::vector<Frame> &frames, Blinker side) override;
+    // 0.1.36: one picture at a time, for the sidecar's per-pair workers (each worker owns its engine and detector).
+    // rear_hit: a vehicle in the zone of the signalled side, on the rear half of a pair 9 picture (the rear check).
+    // side_hit: a vehicle in the band, on the signalled side's half of a pair 10 picture (the side check).
+    // score: the best confidence of the hits (0 when none). Not thread-safe: one caller per instance.
+    bool rear_hit(const Frame &f, Blinker side, double *score);
+    bool side_hit(const Frame &f, Blinker side, double *score);
+    const DetectRule &rule() const { return rule_; }
 private:
     bool qualifies(const Detection &d, Blinker side) const;   // rear picture: zone
     bool in_band(const Detection &d) const;                  // side picture: band
     bool in_zone(float x, float y, const std::vector<Point> &poly) const;
+    float bottom_frac(const Detection &d) const;   // bottom centre, fraction of the whole half height
+    float height_rows(const Detection &d) const;   // box height in rows of the half
     Detector &det_;
-    int size_;
+    int w_;
+    int h_;
     float conf_, iou_;
     DetectRule rule_;
     std::vector<float> chw_;   // the picture as CHW input, reused for every picture (no allocation per call)

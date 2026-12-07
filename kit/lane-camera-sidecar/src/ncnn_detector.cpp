@@ -23,15 +23,16 @@ NcnnDetector::~NcnnDetector() { close(); }
 
 void NcnnDetector::close() {
     if (impl_) impl_->loaded = false;
-    size_ = 0;
+    w_ = h_ = 0;
 }
 
 bool NcnnDetector::usable() const { return impl_ && impl_->loaded; }
 
-bool NcnnDetector::open(const std::string &dir, int size, float conf, float iou, int threads,
+bool NcnnDetector::open(const std::string &dir, int w, int h, float conf, float iou, int threads,
                         std::string *err) {
     close();
-    size_ = size;
+    w_ = w;
+    h_ = h;
     conf_ = conf;
     iou_ = iou;
 
@@ -53,13 +54,13 @@ bool NcnnDetector::open(const std::string &dir, int size, float conf, float iou,
     return true;
 }
 
-std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int size) {
+std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int w, int h) {
     std::vector<Detection> out;
-    if (!usable() || size != size_ || chw.size() != 3u * size * size) return out;
+    if (!usable() || w != w_ || h != h_ || chw.size() != 3u * w * h) return out;
 
     // The input is planar RGB in [0, 1]. Copy channel by channel: ncnn pads each channel.
-    ncnn::Mat in(size, size, 3);
-    const size_t plane = static_cast<size_t>(size) * size;
+    ncnn::Mat in(w, h, 3);
+    const size_t plane = static_cast<size_t>(w) * h;
     for (int c = 0; c < 3; ++c) {
         std::memcpy(in.channel(c), chw.data() + c * plane, plane * sizeof(float));
     }
@@ -77,7 +78,7 @@ std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int s
 
     // Expect 84 rows of N anchors (the (1, 84, N) tensor, batch dropped). Pack the rows contiguously.
     size_t anchors = 0;
-    for (int s : {8, 16, 32}) anchors += static_cast<size_t>((size / s) * (size / s));
+    for (int s : {8, 16, 32}) anchors += static_cast<size_t>((h / s) * (w / s));
     // The export may store the 84 rows as height (c=1, h=84) or as channels (c=84, h=1); both are read.
     const bool rows_are_h = res.c == 1 && static_cast<size_t>(res.h) == kChannels;
     const bool rows_are_c = static_cast<size_t>(res.c) == kChannels && res.h == 1;

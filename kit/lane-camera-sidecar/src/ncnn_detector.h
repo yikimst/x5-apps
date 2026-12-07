@@ -17,17 +17,18 @@ public:
     NcnnDetector(const NcnnDetector &) = delete;
     NcnnDetector &operator=(const NcnnDetector &) = delete;
 
-    // dir: the folder with model.ncnn.param and model.ncnn.bin. size: square model input (640).
+    // dir: the folder with model.ncnn.param and model.ncnn.bin. w x h: the model input (0.1.35: a 320x128 ROI
+    // input is allowed; the anchor count follows from w and h).
     // threads: ncnn worker threads (1 keeps the head-unit CPU free).
-    bool open(const std::string &dir, int size, float conf, float iou, int threads, std::string *err);
+    bool open(const std::string &dir, int w, int h, float conf, float iou, int threads, std::string *err);
     void close();
     bool usable() const;
 
-    std::vector<Detection> detect(const std::vector<float> &chw, int size) override;
+    std::vector<Detection> detect(const std::vector<float> &chw, int w, int h) override;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    int size_ = 0;
+    int w_ = 0, h_ = 0;
     float conf_ = 0.25f, iou_ = 0.45f;
 };

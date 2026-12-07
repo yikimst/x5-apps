@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// 0.1.36: one worker thread per recorder pair (rear = pair 9, side = pair 10), each on its own CPU, with its own
+// decoder and its own YOLO detector (INT8 320x160 ROI). The camera thread gives it every third picture of its pair
+// (kSampleEvery: 15 pictures/s per pair -> 5 fps). While the UI asks for detection (receive on, a turn signal on)
+// the worker first works the samples of the last kBacklogS seconds, then every new sample, and pushes one result
+// per sample to the main thread, which decides the warning. The workers never decide anything themselves.
+#pragma once
+
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+#include "detect_inferencer.h"
+#include "frame_decoder.h"
+#include "input_state.h"
+#include "lane_logic.h"
+
+constexpr size_t kSampleEvery = 3;     // every third picture of a pair: 15 -> 5 pictures per second
+constexpr double kBacklogS = 1.0;      // on a request: the samples of this many seconds before it are worked first
+constexpr double kRingS = 1.5;         // samples kept in memory (the backlog and a little more)
+constexpr size_t kMaxPending = 6;      // samples waiting for the detector; when more, the oldest are dropped
+
+// One sampled picture of a pair: arrival time, stream index and Annex B bytes.
+struct SampleJob {
+    double t_s;
+    size_t index;
+    std::vector<uint8_t> annexb;
+};
+
+// The result of one sample: whether the pair's check hit on the signalled side, and the times it took.
+struct SampleResult {
+    int pair = 0;            // 0 = rear (pair 9), 1 = side (pair 10)
+    double t_s = 0.0;        // arrival time of the sampled picture
+    bool decoded = false;    // false: the picture could not be decoded (no hit)
+    bool hit = false;        // a vehicle in the rear zone (rear) or in the side band (side)
+    double score = 0.0;      // best confidence of the hits
+    double decode_ms = 0.0;
+    double infer_ms = 0.0;
+    Blinker side = Blinker::None;   // the side the check was for
+};
+
+// Results from the workers to the main thread.
+class ResultQueue {
+public:
+    void push(const SampleResult &r);
+    // waits up to timeout_ms for a result; false on timeout
+    bool pop(SampleResult &r, int timeout_ms);
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<SampleResult> q_;
+};
+
+class YoloPairWorker {
+public:
+    // pair: 0 = rear (rear check), 1 = side (side check). cpu: CPU to pin to (-1 = not pinned).
+    YoloPairWorker(int pair, int cpu, FrameDecoder &decoder, DetectInferencer &engine, InputState &input,
+                   ResultQueue &out);
+    // camera thread: a sampled picture of this pair (never blocks for decoding)
+    void push(SampleJob &&job);
+    // worker thread body (never returns)
+    void run();
+    unsigned long dropped() const { return dropped_; }
+
+private:
+    void apply_request(bool active, Blinker side, double now);
+    void process(const SampleJob &job, Blinker side);
+
+    int pair_;
+    int cpu_;
+    FrameDecoder &decoder_;
+    DetectInferencer &engine_;
+    InputState &input_;
+    ResultQueue &out_;
+
+    std::mutex m_;                                      // guards incoming_
+    std::condition_variable cv_;
+    std::deque<std::shared_ptr<const SampleJob>> incoming_;
+
+    // worker thread only
+    std::deque<std::shared_ptr<const SampleJob>> ring_;     // the last kRingS seconds of samples
+    std::deque<std::shared_ptr<const SampleJob>> pending_;  // to work, oldest first
+    bool active_ = false;
+    Blinker side_ = Blinker::None;
+    unsigned long dropped_ = 0;
+};

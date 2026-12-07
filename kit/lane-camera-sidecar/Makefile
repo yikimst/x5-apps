@@ -18,7 +18,9 @@ CR       ?= ../renderd
 PYTHON   ?= python3
 JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/pipeline.cpp src/motion_flow.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp
+# 0.1.36: the run path is the YOLO path (two pair workers, src/yolo_worker.cpp). The motion check (pipeline.cpp,
+# motion_flow.cpp) is not built any more; its sources stay in src/.
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp src/yolo_worker.cpp src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -49,11 +51,11 @@ $(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h
 # (motion check, 0.1.22); their sources stay in src/ and the ncnn bench target below, but the unit build does not
 # compile or link them, so it needs no ncnn library. Needs the FFmpeg libraries (make ffmpeg).
 NCNN_INSTALL ?= $(BUILD)/ncnn-target
-DET_SRC = src/ff_frame_decoder.cpp
+DET_SRC = src/ff_frame_decoder.cpp src/ncnn_detector.cpp
 
-$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/ff_h264.cpp src/ff_h264.h src/ff_frame_decoder.h
+$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/ff_h264.cpp src/ff_h264.h src/ff_frame_decoder.h $(NCNN_INSTALL)/lib/libncnn.a
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(FF_CXX) -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/ff_h264.cpp $(FF_LD) -pthread -ldl
+	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(FF_CXX) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/ff_h264.cpp $(NCNN_INSTALL)/lib/libncnn.a $(FF_LD) -pthread -ldl
 	strip $@
 
 # ncnn (CPU, the head unit's SSE4.2 path). The library is built once by tools/build_ncnn.sh into

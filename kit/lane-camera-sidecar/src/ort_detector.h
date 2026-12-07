@@ -24,7 +24,7 @@ public:
     void close();
     bool usable() const { return sess_ != nullptr; }
 
-    std::vector<Detection> detect(const std::vector<float> &chw, int size) override;
+    std::vector<Detection> detect(const std::vector<float> &chw, int w, int h) override;
 
 private:
     void *dl_ = nullptr;

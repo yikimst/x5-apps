@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
 
     NcnnDetector det;
     std::string err;
-    if (!det.open(argv[1], size, 0.25f, 0.45f, threads, &err)) {
+    if (!det.open(argv[1], size, size, 0.25f, 0.45f, threads, &err)) {
         std::fprintf(stderr, "open failed: %s\n", err.c_str());
         return 1;
     }
@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
     size_t dets = 0;
     for (int i = 0; i < iters; ++i) {
         auto t0 = std::chrono::steady_clock::now();
-        dets = det.detect(chw, size).size();
+        dets = det.detect(chw, size, size).size();
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         total += ms;
         if (ms > worst) worst = ms;

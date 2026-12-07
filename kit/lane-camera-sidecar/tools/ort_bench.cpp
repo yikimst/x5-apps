@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
     size_t dets = 0;
     for (int i = 0; i < iters; ++i) {
         auto t0 = std::chrono::steady_clock::now();
-        dets = det.detect(chw, size).size();
+        dets = det.detect(chw, size, size).size();
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         total += ms;
         if (ms > worst) worst = ms;
