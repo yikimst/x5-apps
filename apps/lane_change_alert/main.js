@@ -1,7 +1,8 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.75
- * 0.1.75: the speed unit is km/h end to end: the car signal is km/h (premise), the Settings threshold is km/h, the sidecar
+ * Lane Change Alert (lane_change_alert) 0.1.76
+ * 0.1.76: the Status page's Sidecar row is shorter (recv, map), so it fits the row; the Analysis row is the sidecar's short line (sidecar 0.1.27).
+ * 0.1.75: * 0.1.75: the speed unit is km/h end to end: the car signal is km/h (premise), the Settings threshold is km/h, the sidecar
  *       speed line is km/h. The raw-to-km/h scale is one named constant (CAR_SPEED_KMH_PER_RAW); no unit conversion is applied.
  * 0.1.74: the car speed goes to the sidecar every 0.5 s (command socket line "speed\t<km/h|na>", sidecar 0.1.22),
  *       for the sidecar's speed-adaptive motion check.
@@ -300,8 +301,8 @@ mgu.run({
             if (!sidecarSeen) return 'not read yet';
             if (!sidecarSeen.f) return 'no answer (not running?), last try ' + ago(sidecarSeen.at, Date.now());
             const f = sidecarSeen.f;
-            return 'state ' + f[2] + ', receive ' + f[3] + ', analyse ' + f[4] + ', phase ' + f[5] +
-                ', mapped ' + f[6] + ', score ' + f[7] + ', warn ' + f[8];
+            return 'state ' + f[2] + ', recv ' + f[3] + ', analyse ' + f[4] + ', phase ' + f[5] +
+                ', map ' + f[6] + ', score ' + f[7] + ', warn ' + f[8];
         }
         // the camera link (status field 10, from sidecar 0.1.3): off, err, wait, ok, lost; an older sidecar has none
         function cameraText() {

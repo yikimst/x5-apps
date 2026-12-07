@@ -119,3 +119,10 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 차량 속도 신호는 km/h라는 전제로 둡니다. 앱의 설정(`speedThreshold`, 10~40 km/h), 드라이브 로그(`kmh=`), 사이드카로 보내는 `speed\t<km/h|na>` 줄이 모두 km/h입니다.
 - 원시값을 km/h로 바꾸는 배율은 `CAR_SPEED_KMH_PER_RAW`(0.015625) 상수 하나로 모았습니다. 단위 변환 코드는 추가하지 않았고 동작은 0.1.74와 같습니다.
 - 확인할 점: 이 전제가 틀리면(차량 신호가 mph이면) 사이드카의 샘플링 구간과 기대 이동 계산이 모두 어긋납니다. 정속 주행 중 계기판 값과 드라이브 로그의 `kmh=` 값을 비교해 검증해야 합니다.
+
+## 0.1.76: Status 줄을 한 줄에 맞춤
+
+- Status 페이지의 Sidecar 줄을 줄였습니다: `state X, recv 1, analyse left, phase P, map 1, score S, warn W`. 이전 `receive`, `mapped`는 줄이 길어 잘렸습니다.
+- Analysis 줄은 사이드카 0.1.27의 짧은 분석 줄(`#N clear, share, skip, km/h, fps, decode ms, check ms`)을 그대로 보여 줍니다.
+- 줄 길이를 넘는 값은 여전히 `...`로 줄입니다(100자). 잘리는 줄이 있으면 화면 사진을 보내 주세요.
+- Log 페이지는 앱 코드를 바꾸지 않았습니다. 사이드카 0.1.27이 패킷 줄을 로그에 남기지 않으므로 디코드와 추론 줄만 보입니다.
