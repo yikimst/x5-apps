@@ -1,6 +1,10 @@
 'use strict';
 /**
- * Cluster ETA (cluster_eta) 0.1.49.
+ * Cluster ETA (cluster_eta) 0.1.50.
+ *
+ * 0.1.50: the ETA comes from traffic_guidance over its socket (pushed on change; no file read, no tick timer). The car
+ * signals for the MPG box are subscribed only while the ETA box is shown (no pollMs). The engine unit's fuel figure is
+ * asked until 10 answers are in (DME_SAMPLES), then not again this run.
  *
  * Draws the traffic ETA on the instrument cluster (cluster-render, target 'panel') in the box agreed for it:
  * (see BX, BY, BW, BH below). The value comes from traffic_guidance, which publishes /tmp/traffic_guidance_eta.json.
@@ -14,7 +18,11 @@ const { Canvas } = require('./kit/canvas');   // plain pixels (ctx.canvas gives 
 const path = require('path');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');   // reads only (the engine unit's fuel figure, for calibration)
 
-const ETA_PATH = '/tmp/traffic_guidance_eta.json';
+const net = require('net');
+const ETA_PATH = '/tmp/traffic_guidance_eta.json';   // (0.1.50: not read; the socket carries the value)
+const ETA_SOCK = '/dev/shm/traffic_guidance/eta.sock';
+const ETA_RETRY_MS = 5000;   // a connection that failed or closed is made again this often
+const DME_SAMPLES = 10;      // engine unit answers asked for the fuel calibration, then no more this run
 const W = 1600, H = 520;   // the head unit's page size; the page is drawn at this size
 const BW = 260, BH = 112;   // the ETA box size; its place (x, y) is the settings boxX / boxY
 const AW = 127, AH = 248;   // (was 190 wide: the box keeps its right edge, so its x moves right by the difference)
@@ -37,13 +45,12 @@ function mpgColor(s) {
 }
 
 let readErr = '';
+let etaLatest = null;   // the last line traffic_guidance pushed ({ active, eta, ... , at }), null when not connected
+let etaLinkErr = 'not connected';
 function readEta(now) {
-    try {
-        const v = JSON.parse(fs.readFileSync(ETA_PATH, 'utf8'));
-        readErr = '';
-        const ageS = Math.round(now / 1000 - v.at);
-        return { v: v, ageS: ageS };
-    } catch (e) { readErr = (e && e.code ? e.code : 'read error') + ' ' + ETA_PATH; return null; }
+    if (!etaLatest) { readErr = etaLinkErr + ' ' + ETA_SOCK; return null; }
+    readErr = '';
+    return { v: etaLatest, ageS: Math.round(now / 1000 - etaLatest.at) };
 }
 
 // local time = UTC + the offset traffic_guidance publishes (the app's own clock is UTC)
@@ -108,7 +115,7 @@ mgu.run({
         let last = null;   // { key, eta, delay, worst, ageS, active }
         let lastErr = '';  // the last error in tick or render (shown on the screen)
 
-        cr.on('ready', () => { ready = true; log.info('cluster-render ready'); });
+        cr.on('ready', () => { ready = true; log.info('cluster-render ready'); tick(); });
         cr.on('layer', (r, state, reason) => log.info('layer ' + state + (reason ? ' (' + reason + ')' : '')));
         cr.on('target', (name, state, holder, reason, guideDisabled, disabled) => log.info('target ' + name + ' ' + state + (reason ? ' (' + reason + ')' : '') + ' guideDisabled ' + guideDisabled + ' disabled ' + disabled));
         cr.connect();
@@ -116,12 +123,12 @@ mgu.run({
         // the trip average (Settings: trip 2 or trip 1): the car's own bordcomputer figure, in tenths of the unit
         const avg = { t1: null, t2: null, unit: null };
         const first = (v) => (Array.isArray(v) ? v[0] : v) || {};
-        ctx.signals.watch('de.bmw.infotainment.KombiIF', '1', {
+        const subKombi = () => sub(ctx.signals.watch('de.bmw.infotainment.KombiIF', '1', {
             statusBordcomputerAverage: (v) => {
                 const e = first(v);
                 avg.t1 = e.consumptionAverage1BC1; avg.t2 = e.consumptionAverage2BC2; avg.unit = e.statusUnitOfMeasurementConsumptionBC;
             },
-        }, log, { pollMs: 2000 }).then(() => log.info('trip average subscribed'))
+        }, log)).then(() => log.info('trip average subscribed'))
             .catch((e) => log.info('trip average NOT subscribed: ' + (e && e.message ? e.message : e)));
         // the figure shown: '18.9' and its unit, or '--' while the car sends none (65535 is "no value")
         function avgShown() {
@@ -139,26 +146,38 @@ mgu.run({
         const car = { eng: false, speed: null };
         const link = new ReadOnlyDiag(ctx.signals, log);
         link.init().catch((e) => log.warn('diagnostic link: ' + e));
-        ctx.signals.watch('de.bmw.infotainment.vehicle.CDS2', '1', {
+        const subCds2 = () => sub(ctx.signals.watch('de.bmw.infotainment.vehicle.CDS2', '1', {
             statusInjectionVolume: (v) => { flow.feed(first(v).injectionVolumeFuelEngine, Date.now()); },
-        }, log, { pollMs: 500 }).then(() => log.info('fuel injection signal subscribed'))
+        }, log)).then(() => log.info('fuel injection signal subscribed'))
             .catch((e) => log.info('fuel injection signal NOT subscribed: ' + (e && e.message ? e.message : e)));
-        ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
+        const subCds = () => sub(ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
             statusEngineStatus: (v) => { const e = first(v).statusEngineRunDrive; car.eng = e === 'MOTOR_LAEUFT' || e === 'MOTOR_STARTET' || e === 2 || e === 1; },
-        }, log, { pollMs: 1000 }).then(() => log.info('engine status subscribed'))
+        }, log)).then(() => log.info('engine status subscribed'))
             .catch((e) => log.info('engine status NOT subscribed: ' + (e && e.message ? e.message : e)));
         let regen = false;
-        ctx.signals.watch('de.bmw.infotainment.drivingexcitement.Efficiencytainment', '1', {
+        const subRegen = () => sub(ctx.signals.watch('de.bmw.infotainment.drivingexcitement.Efficiencytainment', '1', {
             // 0 or 10 only: 10 while the car recovers energy (the cluster's charging bar)
             statusPowerRelativRecuperation: (v) => { const e = first(v).displayECOActualValuePowerRelativeRecuperation; regen = typeof e === 'number' && e > 0; },
-        }, log, { pollMs: 1000 }).then(() => log.info('regen subscribed'))
+        }, log)).then(() => log.info('regen subscribed'))
             .catch((e) => log.info('regen NOT subscribed: ' + (e && e.message ? e.message : e)));
-        ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
+        const subVehicle2 = () => sub(ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
             statusCarSpeed2: (v) => { const s = first(v).speedVehicleCentreOfGravity; car.speed = typeof s === 'number' && s !== 65535 ? s * 0.015625 : null; },
-        }, log, { pollMs: 1000 }).then(() => log.info('speed subscribed'))
+        }, log)).then(() => log.info('speed subscribed'))
             .catch((e) => log.info('speed NOT subscribed: ' + (e && e.message ? e.message : e)));
+        // the car's signals are held only while the ETA box is shown: subscribed when it is drawn, shut down when hidden
+        const CAR_SUBS = [subKombi, subCds2, subCds, subRegen, subVehicle2];
+        let carOn = false, carRes = [];
+        function sub(p) {
+            return p.then((r) => { if (carOn) carRes.push(r); else if (r && r.shutdown) r.shutdown(); return r; });
+        }
+        function carSubscribe() { if (carOn) return; carOn = true; CAR_SUBS.forEach((f) => f()); }
+        function carUnsubscribe() {
+            if (!carOn) return;
+            carOn = false;
+            carRes.splice(0).forEach((r) => { if (r.shutdown) r.shutdown(); });
+        }
         // the engine unit's fuel figure (OBD 5E: (A * 256 + B) / 20 l/h), asked once a second while the engine runs and the ETA box is shown
-        const dme = { busy: false, lph: null, msg: 'waiting for the engine', wokenT: 0, pids: null };
+        const dme = { busy: false, lph: null, msg: 'waiting for the engine', wokenT: 0, pids: null, okCount: 0 };
         // the engine unit's fuel figure, as live_data reads it: DID 5656 (DME8FF_R: u16 x 0.00119209 ml/s, the car's own
         // figure), else OBD-II PID 5E (engine fuel rate, (A * 256 + B) / 20 l/h)
         const LPH_PER_RAW_5656 = 0.00119209 * 3.6;
@@ -192,6 +211,8 @@ mgu.run({
                 }
                 if (lph !== null) {
                     dme.lph = lph;
+                    dme.okCount += 1;
+                    if (dme.okCount >= DME_SAMPLES) { clearInterval(dmeTimer); log.info('fuel: ' + DME_SAMPLES + ' engine unit answers taken, not asked again this run'); }
                     dme.msg = 'engine unit answers (' + src + ')';
                     if (!dme.logged) { dme.logged = true; log.info('fuel: engine unit answers (' + src + '), ' + lph.toFixed(2) + ' l/h'); }
                     if (flow.learn(dme.lph, Date.now())) {
@@ -205,7 +226,7 @@ mgu.run({
             } catch (e) { dme.msg = 'error: ' + (e && e.message ? e.message : e); }
             finally { dme.busy = false; }
         }
-        setInterval(dmeTick, 1000);
+        const dmeTimer = setInterval(dmeTick, 1000);
         // the instant figure: { mpg } or { idle: true } below 5 km/h, null while not known
         function nowShown() {
             if (!flow.k || car.speed === null) return { v: '--' };
@@ -235,6 +256,7 @@ mgu.run({
             cr.pixels(ref, null, bufOf(cv));
             cr.set(ref, { visible: true });
             shown = true;
+            carSubscribe();
             lastText = big;
             drawAvg(true);
         }
@@ -282,6 +304,7 @@ mgu.run({
             if (ref && shown) cr.set(ref, { visible: false });
             if (avgRef && shown) cr.set(avgRef, { visible: false });
             shown = false;
+            carUnsubscribe();
             lastAvgKey = '';
             lastText = 'hidden';
         }
@@ -364,7 +387,26 @@ mgu.run({
         // a tap on the title or a tab of the head unit's screen redraws the page (it went blank before)
         ctx.onTab(() => { render(); });
         ctx.onTap(() => { render(); });
-        setInterval(tick, ETA_MS);
+        // the ETA socket: traffic_guidance pushes each change; a closed or failed connection is made again every ETA_RETRY_MS
+        function connectEta() {
+            let buf = '';
+            const c = net.connect(ETA_SOCK);
+            c.on('connect', () => { etaLinkErr = 'connected to'; });
+            c.on('data', (d) => {
+                buf += d.toString();
+                let i;
+                while ((i = buf.indexOf('\n')) >= 0) {
+                    const line = buf.slice(0, i);
+                    buf = buf.slice(i + 1);
+                    if (!line) continue;
+                    try { etaLatest = JSON.parse(line); } catch (e) { etaLatest = null; etaLinkErr = 'bad line from'; }
+                    tick();
+                }
+            });
+            c.on('error', (e) => { etaLinkErr = (e && e.code) || 'error'; });
+            c.on('close', () => { etaLatest = null; etaLinkErr = 'not connected to'; tick(); setTimeout(connectEta, ETA_RETRY_MS); });
+        }
+        connectEta();
         startMpg();
         ctx.loop('MAIN', 1, render);
         render();
