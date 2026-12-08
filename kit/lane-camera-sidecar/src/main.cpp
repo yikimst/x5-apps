@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
+// lane-camera-sidecar 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
+// 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
 // 0.1.39: the process's pages are locked in RAM (mlockall) so a warning never waits for a page-in.
 // 0.1.38: one shared ncnn model for both pair detectors; malloc arenas limited to 2 (0.1.37 below).
 // 0.1.37: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
@@ -17,6 +18,7 @@
 #include <malloc.h>
 #include <cerrno>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -206,7 +208,8 @@ int main(int argc, char **argv) {
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status and log lines
     std::string avb_stream = "media_transport.avb_streaming.1";
-    std::string model_dir = "models/yolo11n_320x160_int8_ncnn";   // the detector model (ncnn folder)
+    std::string model_dir = "models/yolo11n_320x160_int8_ncnn";   // the detector model (ncnn folder), relative to the executable
+    bool model_given = false;   // 0.1.41: --model was passed (then the path is used as it is)
     bool use_avb = true;
     int cpu_rear = 2, cpu_side = 3;   // 0.1.36: the CPU of each pair worker (2 and 3; -1 = not pinned)
     for (int i = 1; i < argc; ++i) {
@@ -214,11 +217,23 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
         else if (!std::strcmp(argv[i], "--event") && i + 1 < argc) event_path = argv[++i];
         else if (!std::strcmp(argv[i], "--avb") && i + 1 < argc) avb_stream = argv[++i];
-        else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) model_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) { model_dir = argv[++i]; model_given = true; }
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
         else return 2;
+    }
+    // 0.1.41: the unit starts the sidecar in / (no WorkingDirectory), so a relative default found no model on the car.
+    // The default is the folder next to the executable (current/models/...), as installed by component.json.
+    if (!model_given && model_dir.compare(0, 1, "/") != 0) {
+        char exe[4096];
+        const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+        if (n > 0) {
+            exe[n] = '\0';
+            const std::string self(exe);
+            const size_t slash = self.rfind('/');
+            if (slash != std::string::npos) model_dir = self.substr(0, slash + 1) + model_dir;
+        }
     }
 
     // the sidecar's log lines are kept for the status socket's "log" request, from the first line on (0.1.21)

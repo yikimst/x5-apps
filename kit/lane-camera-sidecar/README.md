@@ -833,3 +833,12 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 - 남은 할당: ncnn 추론 자체가 호출마다 만드는 중간 활성값(ncnn 내부)은 이번 수정 범위가 아닙니다. 이 값은 실측 후 `Option`의 할당기 설정으로 다루는 것을 검토합니다.
 - 기대 효과: 샘플마다 mmap과 munmap, 그리고 잠금 상태의 새 페이지 채우기 비용이 줄어듭니다. 동작 변화는 없어야 하며, 호스트 정확도는 같은 클립 결과와 비교해서 확인해야 합니다.
 - 빌드하지 않았습니다. WSL에서 `make target CR=../renderd`로 빌드해 바이너리를 교체해야 차에 반영됩니다. 커밋은 요청 시 하겠습니다.
+
+## 0.1.41: 모델 경로와 설치, 2026-12-08
+
+- 차에서 journal에 `fopen models/yolo11n_320x160_int8_ncnn/model.ncnn.param failed`가 찍혔습니다. 원인은 두 가지입니다. 첫째, component.json이 실행 파일만 설치해서 모델이 차에 없었습니다. 둘째, 유닛(`/etc/systemd/system/lane-camera-sidecar.service`)에 WorkingDirectory가 없어 실행 디렉터리가 `/`이고, 기본 경로가 상대 경로라 `/models/...`를 찾았습니다.
+- 수정 1: component.json의 files에 `models/yolo11n_320x160_int8_ncnn/model.ncnn.param`과 `model.ncnn.bin`을 추가했습니다. 설치 위치는 `current/` 아래이므로 `/var/opt/lane-camera-sidecar/current/models/yolo11n_320x160_int8_ncnn/`입니다.
+- 수정 2: `--model`을 주지 않으면 기본 모델 폴더를 실행 파일이 있는 디렉터리 기준으로 잡습니다(`/proc/self/exe`). 실행 위치와 무관하게 `current/models/...`를 찾습니다. `--model`을 주면 그 경로를 그대로 씁니다. 해석한 경로는 `detector N: ... (model <경로>)` 로그에 나옵니다.
+- 배포 후 차에서 `systemctl daemon-reload` 한 번과 서비스 재시작이 필요합니다. 유닛 파일이 디스크에서 바뀌었다는 경고가 떠 있었기 때문입니다.
+- 확인할 것: journal에 `detector 0: ...`와 `detector 1: ...` 로그가 에러 없이 나오는지, `ls -la /var/opt/lane-camera-sidecar/current/models/yolo11n_320x160_int8_ncnn/`에 두 파일이 있는지.
+- 빌드하지 않았습니다. WSL에서 `make target CR=../renderd`로 빌드해 바이너리를 교체해야 차에 반영됩니다.
