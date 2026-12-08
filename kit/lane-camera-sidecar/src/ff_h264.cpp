@@ -5,6 +5,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
@@ -65,6 +69,23 @@ void FfH264Decoder::flush() {
 }
 
 namespace {
+// 0.1.45: interleaves n chroma samples of U and V into NV12 (u0 v0 u1 v1 ...), 16 pairs per step with SSE2 on the unit.
+void interleave_uv(const uint8_t *u, const uint8_t *v, uint8_t *row, int n) {
+    int x = 0;
+#if defined(__SSE2__)
+    for (; x + 16 <= n; x += 16) {
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i *>(u + x));
+        const __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v + x));
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(row + 2 * x), _mm_unpacklo_epi8(a, b));
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(row + 2 * x + 16), _mm_unpackhi_epi8(a, b));
+    }
+#endif
+    for (; x < n; ++x) {
+        row[2 * x] = u[x];
+        row[2 * x + 1] = v[x];
+    }
+}
+
 // 0.1.33: frame_num. The two recorder pairs alternate in the stream, but each pair has its own decoder, so one
 // decoder sees frame_num jump by 2 (and wrap at MaxFrameNum). FFmpeg then refuses the pictures after the wrap
 // ("no picture ooo"). Each picture's slice header gets frame_num = the decoder's own count mod MaxFrameNum, which
@@ -246,27 +267,21 @@ int FfH264Decoder::decode(const uint8_t *data, size_t n, FrameFn fn, void *user)
                 break;
             }
             if (frame->format == AV_PIX_FMT_YUV420P || frame->format == AV_PIX_FMT_YUVJ420P) {   // full range (YUVJ) has the same layout
-                // planar YUV 4:2:0 to NV12 (luma copied row by row, chroma interleaved; luma only: no chroma)
+                // 0.1.45: the luma is passed straight from the decoder's frame (no copy). The chroma is interleaved to NV12
+                // (one pass, SSE2 when available); luma only: no chroma at all.
                 const int w = frame->width;
                 const int h = frame->height;
-                nv_.resize(luma_only_ ? (size_t)w * (size_t)h : (size_t)w * (size_t)h * 3 / 2);
-                uint8_t *uv = nv_.data() + (size_t)w * (size_t)h;
-                for (int y = 0; y < h; ++y)
-                    std::memcpy(nv_.data() + (size_t)y * (size_t)w, frame->data[0] + (size_t)y * (size_t)frame->linesize[0],
-                                (size_t)w);
-                for (int y = 0; y < (luma_only_ ? 0 : h / 2); ++y) {
-                    const uint8_t *u = frame->data[1] + (size_t)y * (size_t)frame->linesize[1];
-                    const uint8_t *v = frame->data[2] + (size_t)y * (size_t)frame->linesize[2];
-                    uint8_t *row = uv + (size_t)y * (size_t)w;
-                    for (int x = 0; x < w / 2; ++x) {
-                        row[2 * x] = u[x];
-                        row[2 * x + 1] = v[x];
-                    }
+                if (!luma_only_) {
+                    nv_.resize((size_t)w * (size_t)(h / 2));
+                    for (int y = 0; y < h / 2; ++y)
+                        interleave_uv(frame->data[1] + (size_t)y * (size_t)frame->linesize[1],
+                                      frame->data[2] + (size_t)y * (size_t)frame->linesize[2],
+                                      nv_.data() + (size_t)y * (size_t)w, w / 2);
                 }
                 DecodedFrame d;
-                d.y = nv_.data();
-                d.linesize = w;
-                d.uv = luma_only_ ? nullptr : uv;
+                d.y = frame->data[0];
+                d.linesize = frame->linesize[0];
+                d.uv = luma_only_ ? nullptr : nv_.data();
                 d.uv_linesize = w;
                 d.width = w;
                 d.height = h;

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// 0.1.45: the sampling rate (5, 3 or 2 fps per recorder pair) is set by the UI app ("fps" line on the command socket),
+// kept in a file (--fps-file) and loaded again at the next start.
 // 0.1.44: --bench-live N: the workers decode and infer on the live rolling stream as if a request were on, N samples
 // per pair, print the statistics and exit (benchmark on the unit; no UI needed).
 // 0.1.43: per-sample decode and inference timing printed to stderr every 50 samples (avg and max per window).
@@ -20,6 +22,7 @@
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
 #include <malloc.h>
+#include <atomic>
 #include <cerrno>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -148,6 +151,35 @@ void kick_status() {
     if (g_notifier) g_notifier->kick();
 }
 
+// 0.1.45: the sampling rate per recorder pair. The camera sends 15 pictures per second per pair; a sample is taken
+// each time a credit of fps is added per picture reaches 15, so 5 gives every third picture, 3 every fifth, 2 every
+// 7th or 8th (the average is exact). The rate is saved as one line "fps=N".
+const int kPicturesPerS = 15;
+
+bool valid_fps(int v) { return v == 5 || v == 3 || v == 2; }
+
+int load_fps(const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "r");
+    if (!f) return 3;   // 0.1.45: no saved setting: 3 fps
+    char line[64] = {0};
+    int v = 3;
+    if (std::fgets(line, sizeof line, f)) {
+        int n = 0;
+        if (std::sscanf(line, "fps=%d", &n) == 1 && valid_fps(n)) v = n;
+    }
+    std::fclose(f);
+    return v;
+}
+
+bool save_fps(const std::string &path, int v) {
+    const std::string tmp = path + ".tmp";
+    FILE *f = std::fopen(tmp.c_str(), "w");
+    if (!f) return false;
+    const bool ok = std::fprintf(f, "fps=%d\n", v) > 0 && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+    std::fclose(f);
+    return ok && std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
 // The camera's H.264 packets are split into pictures. A picture of a recorder pair (SEI tag 9 or 10) means
 // the camera is there; every kSampleEvery-th picture of each pair goes to that pair's worker (5 fps).
 struct CameraFeed {
@@ -157,6 +189,8 @@ struct CameraFeed {
     InputState *input = nullptr;
     YoloPairWorker *workers[2] = {nullptr, nullptr};   // rear pair (9), side pair (10)
     unsigned long pair_count[2] = {0, 0};
+    std::atomic<int> fps{3};   // 0.1.45: samples per second per recorder pair (5, 3 or 2)
+    int credit[2] = {0, 0};    // 0.1.45: fps is added per picture; a sample when it reaches kPicturesPerS
     unsigned long packets = 0, pictures = 0, recorder = 0;
     bool sps_logged = false;
 };
@@ -184,9 +218,11 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
         if (!pair) continue;
         ++f->recorder;
         const int k = p.tag == 9 ? 0 : 1;
-        const unsigned long n = f->pair_count[k]++;
+        f->pair_count[k]++;
         f->input->note_picture(now_s());
-        if (n % kSampleEvery != 0) continue;   // 15 pictures/s per pair -> 5 fps
+        f->credit[k] += f->fps.load();
+        if (f->credit[k] < kPicturesPerS) continue;   // a sample each time the credit reaches 15
+        f->credit[k] -= kPicturesPerS;
         if (YoloPairWorker *w = f->workers[k]) w->push({now_s(), static_cast<size_t>(f->pictures), p.annexb});
     }
 }
@@ -221,6 +257,7 @@ int main(int argc, char **argv) {
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status and log lines
+    std::string fps_path = "/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf";   // 0.1.45: the saved sampling rate
     std::string avb_stream = "media_transport.avb_streaming.1";
     std::string model_dir = "models/yolo11n_320x160_int8_ncnn";   // the detector model (ncnn folder), relative to the executable
     bool model_given = false;   // 0.1.41: --model was passed (then the path is used as it is)
@@ -235,6 +272,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--fps-file") && i + 1 < argc) fps_path = argv[++i];
         else if (!std::strcmp(argv[i], "--bench-live") && i + 1 < argc) g_bench_live = std::strtoul(argv[++i], nullptr, 10);
         else return 2;
     }
@@ -304,6 +342,8 @@ int main(int argc, char **argv) {
     YoloPairWorker worker_rear(0, cpu_rear, *decoder[0], engine_rear, input, results);
     YoloPairWorker worker_side(1, cpu_side, *decoder[1], engine_side, input, results);
     CameraFeed feed;
+    feed.fps = load_fps(fps_path);
+    std::fprintf(stderr, "sampling: %d fps per pair (%s)\n", feed.fps.load(), fps_path.c_str());
     feed.input = &input;
     feed.workers[0] = &worker_rear;
     feed.workers[1] = &worker_side;
@@ -328,8 +368,18 @@ int main(int argc, char **argv) {
 
     // The command, event and status servers run for the life of the process. If one stops, exit at once so
     // systemd restarts it (the server threads never return).
-    std::thread cmd([&input, cmd_path]() {
-        int rc = serve_commands(cmd_path, [&input](const std::string &line) {
+    std::thread cmd([&input, &feed, &fps_path, cmd_path]() {
+        int rc = serve_commands(cmd_path, [&input, &feed, &fps_path](const std::string &line) {
+            if (line.compare(0, 4, "fps\t") == 0) {   // 0.1.45: the sampling rate from the UI app (5, 3 or 2 fps per pair)
+                const int v = std::atoi(line.c_str() + 4);
+                if (!valid_fps(v)) return std::string("err\tfps must be 5, 3 or 2\n");
+                if (v != feed.fps.load()) {   // saved only on a change (the app repeats the value now and then)
+                    feed.fps = v;
+                    std::fprintf(stderr, "sampling: %d fps per pair (saved)\n", v);
+                    if (!save_fps(fps_path, v)) std::fprintf(stderr, "sampling: could not save to %s\n", fps_path.c_str());
+                }
+                return std::string("ok\n");
+            }
             if (line.compare(0, 6, "speed\t") == 0) {   // the car speed from the UI app (kept for the status line)
                 double kmh = -1.0;
                 parse_speed(line, kmh);
