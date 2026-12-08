@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.81",
+  "version": "0.1.83",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -31,7 +31,7 @@
       "powerStateDetailed": "rs"
     },
     "de.bmw.infotainment.gp.gongplayer.IGPCommand": {
-      "_optional": "the car's warning gong; only used when the Warning sound setting is CWA or WA",
+      "_optional": "the car's warning gong; used when the Warning sound setting is on (type: Gong sound setting)",
       "_instances": "1",
       "_methods": [
         "requestGong",
@@ -80,7 +80,7 @@
       "buttons": [
         [
           "BTN_ACTION",
-          "Test CWA"
+          "Test gong"
         ],
         [
           "BTN_SETTINGS",
@@ -114,9 +114,209 @@
     },
     {
       "key": "warnSound",
-      "label": "Warning sound (CWA gong while the sidecar warns)",
+      "label": "Warning sound (gong while the sidecar warns)",
       "type": "bool",
       "default": false
+    },
+    {
+      "key": "gongSound",
+      "label": "Gong sound (warning and Test gong; 48 types)",
+      "type": "choice",
+      "default": "CWA",
+      "options": [
+        [
+          "ACT",
+          "ACT"
+        ],
+        [
+          "ASILAGONG",
+          "ASILAGONG"
+        ],
+        [
+          "ATR",
+          "ATR"
+        ],
+        [
+          "CWA",
+          "CWA"
+        ],
+        [
+          "DEA",
+          "DEA"
+        ],
+        [
+          "DIW",
+          "DIW"
+        ],
+        [
+          "ETC_FAILURE",
+          "ETC_FAILURE"
+        ],
+        [
+          "ETC_FAILURE_2",
+          "ETC_FAILURE_2"
+        ],
+        [
+          "ETC_STOP",
+          "ETC_STOP"
+        ],
+        [
+          "ETC_SUCCESS",
+          "ETC_SUCCESS"
+        ],
+        [
+          "FBS",
+          "FBS"
+        ],
+        [
+          "FBS_M",
+          "FBS_M"
+        ],
+        [
+          "GEN",
+          "GEN"
+        ],
+        [
+          "GEP",
+          "GEP"
+        ],
+        [
+          "HAD_ACTIVATED",
+          "HAD_ACTIVATED"
+        ],
+        [
+          "HAD_ATR",
+          "HAD_ATR"
+        ],
+        [
+          "HAD_AVAILABLE",
+          "HAD_AVAILABLE"
+        ],
+        [
+          "HAD_DEACTIVATED",
+          "HAD_DEACTIVATED"
+        ],
+        [
+          "HAD_TOR1",
+          "HAD_TOR1"
+        ],
+        [
+          "HAD_TOR2",
+          "HAD_TOR2"
+        ],
+        [
+          "HAD_TOR3",
+          "HAD_TOR3"
+        ],
+        [
+          "IDIW",
+          "IDIW"
+        ],
+        [
+          "IWA",
+          "IWA"
+        ],
+        [
+          "IWS",
+          "IWS"
+        ],
+        [
+          "LCO",
+          "LCO"
+        ],
+        [
+          "NUN",
+          "NUN"
+        ],
+        [
+          "OBS",
+          "OBS"
+        ],
+        [
+          "PAF_ACTIVATED",
+          "PAF_ACTIVATED"
+        ],
+        [
+          "PAF_AVAILABLE",
+          "PAF_AVAILABLE"
+        ],
+        [
+          "PAF_ERROR",
+          "PAF_ERROR"
+        ],
+        [
+          "PAF_SUCCESS",
+          "PAF_SUCCESS"
+        ],
+        [
+          "PB1",
+          "PB1"
+        ],
+        [
+          "PB2",
+          "PB2"
+        ],
+        [
+          "POC",
+          "POC"
+        ],
+        [
+          "QUE",
+          "QUE"
+        ],
+        [
+          "REC",
+          "REC"
+        ],
+        [
+          "REV",
+          "REV"
+        ],
+        [
+          "SAMPLE_GONG",
+          "SAMPLE_GONG"
+        ],
+        [
+          "SAMPLE_PDC",
+          "SAMPLE_PDC"
+        ],
+        [
+          "SCL",
+          "SCL"
+        ],
+        [
+          "SIC",
+          "SIC"
+        ],
+        [
+          "SIO",
+          "SIO"
+        ],
+        [
+          "TCL",
+          "TCL"
+        ],
+        [
+          "UEC",
+          "UEC"
+        ],
+        [
+          "UEE",
+          "UEE"
+        ],
+        [
+          "VFS",
+          "VFS"
+        ],
+        [
+          "VFS_M",
+          "VFS_M"
+        ],
+        [
+          "WA",
+          "WA"
+        ]
+      ]
     }
   ],
   "config": {},

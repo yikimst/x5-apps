@@ -158,3 +158,16 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 ## 0.1.81: Lane Warning 하단 글자 겹침 수정
 
 - 하단 세 줄(빨간 화살표 설명, 차선 확률, Sidecar 상태)이 500 px와 504 px에 겹쳐 있어서 478, 506, 532 px로 나눴습니다.
+
+## 0.1.82 (2026-12-08)
+
+- Lane Warning 화살표를 왼쪽(깜박이 쪽 차선) 방향으로 그립니다. 이전 위쪽 화살표는 오목 다각형이라 GPU 경로에서 귀 자르기(ear clipping)로 쪼개질 때 삼각형이 겹치거나 빠졌습니다(호스트에서 확인: 면적 합 4888 ≠ 실제 4128). 새 화살표는 몸통 사각형(4점)과 머리 삼각형(3점) 두 조각으로 그리고, 두 조각의 면적 합이 실제 면적과 같음을 호스트에서 확인했습니다(2688 + 1440 = 4128 형태의 분할과 같은 방식). 차에서 화면이 바르게 나오는지는 확인해야 합니다.
+- 설정 "Gong sound (warning and Test gong)"(choice, 기본 CWA) 추가: CWA, WA, IWA, SAMPLE_GONG 중 고릅니다. 경고 중 자동 장음(INTERMITTENT)과 버튼 시험음(SINGLE) 모두 이 설정을 씁니다. 설정 "Warning sound"는 기존처럼 켜고 끄기만 합니다.
+- 버튼 라벨 "Test CWA"를 "Test gong"으로 바꿨습니다. 누르면 선택된 종류로 SINGLE 한 번 울리고 3 s 뒤 stopGong을 보냅니다.
+- 차에서 확인할 것: 각 종류가 실제로 다른 소리를 내는지, 소리가 나지 않는 종류가 있는지(gong status 줄과 로그에서 REFUSED 여부 확인), 화살표가 왼쪽으로 온전히 그려지는지.
+- 주의: 식별자(identifier)와 handle은 여전히 0과 1로 가정한 값입니다(README 이전 기록 참고).
+
+## 0.1.83 (2026-12-08)
+
+- 설정 "Gong sound"의 목록을 카탈로그(`someip-interfaces.json`, `GongPlayerTypes.GongType`)의 값 48개 전부로 늘렸습니다. 이전 4개(CWA, WA, IWA, SAMPLE_GONG)는 그 일부였습니다. 기본값은 CWA입니다.
+- 값마다 소리가 다르고, 일부는 이 차에서 울리지 않거나 거부될 수 있습니다(주차, 차선 이탈 등 다른 기능용 음일 수 있음). TEST 버튼으로 하나씩 확인하고, 상태 줄과 로그의 REFUSED 여부를 기록해 주세요.

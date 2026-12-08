@@ -1,6 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.81
+ * Lane Change Alert (lane_change_alert) 0.1.83
+ * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
+ * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
+ * the Settings item Gong sound picks the gong type (CWA, WA, IWA, SAMPLE_GONG) for the warning and for the Test gong button.
+ *
+ * 0.1.81: the Lane Warning bottom lines are spaced apart (they overlapped at 500 and 504 px).
  * 0.1.81: the Lane Warning bottom lines are spaced apart (they overlapped at 500 and 504 px).
  * 0.1.80: the pages sit on the traffic_guidance card (panel: rounded, from y 116 under the tab bar): the Status rows in one card with
  *       dividers, the Log and the Lane Warning pages inside a card too. Colours and tabs are unchanged (Drive Recorder look).
@@ -393,13 +398,14 @@ mgu.run({
             });
         }
         connectEvents();
+        function gongType() { return settings.get('gongSound') || 'CWA'; }
         function updateGong(warn) {
             const want = warn && settings.get('warnSound') === true;
             if (want && !gongPlaying) {
                 gongPlaying = true;
-                sendGong('sidecar requestGong CWA INTERMITTENT', 'requestGong', {
+                sendGong('sidecar requestGong ' + gongType() + ' INTERMITTENT', 'requestGong', {
                     location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
-                    duration: 'INTERMITTENT', type: 'CWA', distance: 0, angle: 0 })
+                    duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 })
                     .then(() => { if (stats.lastGongResult === 'REFUSED') gongPlaying = false; });   // sendGong reports its own errors
             } else if (!want && gongPlaying) {
                 gongPlaying = false;
@@ -476,12 +482,13 @@ mgu.run({
             .then(() => note('gong status subscribed'))
             .catch((e) => note('gong status NOT subscribed: ' + errText(e)));
 
-        // ----- test button: one CWA gong, then stop after 3 s; the same counters -----
+        // ----- test button: one gong of the Gong sound setting, then stop after 3 s; the same counters -----
         function testGong() {
-            note('test: requestGong CWA single');
-            sendGong('TEST requestGong CWA', 'requestGong', {
+            const type = gongType();
+            note('test: requestGong ' + type + ' single');
+            sendGong('TEST requestGong ' + type, 'requestGong', {
                 location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
-                duration: 'SINGLE', type: 'CWA', distance: 0, angle: 0 })
+                duration: 'SINGLE', type: type, distance: 0, angle: 0 })
                 .then(() => setTimeout(() => {
                     sendGong('TEST stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
                 }, 3000));
@@ -563,13 +570,12 @@ mgu.run({
                 cv.raw.line(roadX(off, y0), y0 - SHIFT_UP, roadX(off, y1), y1 - SHIFT_UP, w, c);
             }
         }
-        function arrowPoly(cv, cx, cy, dir, c) {       // a chevron-style arrow pointing dir (-1 left, +1 right)
+        // the arrow as two convex pieces (a shaft and a head): the GPU path cuts polygons itself, and a concave
+        // one came out wrong there. dir -1 = left (the blinker side), +1 = right.
+        function arrowPoly(cv, cx, cy, dir, c) {
             const p = (dx, dy) => [cx + dir * dx, cy + dy - SHIFT_UP];
-            cv.raw.fill([p(-60, -16), p(10, -16), p(10, -44), p(60, 0), p(10, 44), p(10, 16), p(-60, 16)], c);
-        }
-        function arrowUp(cv, cx, cy, c) {              // an arrow pointing up (ahead), centred at cx, cy
-            const p = (dx, dy) => [cx + dx, cy + dy - SHIFT_UP];
-            cv.raw.fill([p(0, -44), p(56, 4), p(18, 4), p(18, 44), p(-18, 44), p(-18, 4), p(-56, 4)], c);
+            cv.raw.fill([p(-60, -16), p(10, -16), p(10, 16), p(-60, 16)], c);     // shaft
+            cv.raw.fill([p(10, -44), p(60, 0), p(10, 44)], c);                    // head
         }
         function paintWarn(cv, t, inp) {
             const lever = inp.lever;
@@ -589,7 +595,7 @@ mgu.run({
             // the arrow above the blinker-side lane: red = warning, green = clear
             if (tgt && state !== 'idle') {
                 const mid = (tgt[0] + tgt[1]) / 2;
-                arrowUp(cv, roadX(mid, 215), 215, hot);
+                arrowPoly(cv, roadX(mid, 215), 215, lever === 'left' ? -1 : 1, hot);
             }
             // our car from behind
             cv.roundRect(716, 344, 168, 96, 28, '#2b2b33');
