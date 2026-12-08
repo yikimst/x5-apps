@@ -15,6 +15,8 @@ const size_t kChannels = 84;   // 4 box values + 80 COCO classes (YOLO11n)
 struct NcnnDetector::Impl {
     std::shared_ptr<ncnn::Net> net;   // 0.1.38: shared between detectors opened with open_shared
     bool loaded = false;
+    ncnn::Mat in;                     // 0.1.40: the input picture, reused (create() keeps the memory when the size is the same)
+    std::vector<float> flat;          // 0.1.40: the output rows, reused
 };
 
 NcnnDetector::NcnnDetector() : impl_(new Impl) {}
@@ -76,7 +78,8 @@ std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int w
     if (!usable() || w != w_ || h != h_ || chw.size() != 3u * w * h) return out;
 
     // The input is planar RGB in [0, 1]. Copy channel by channel: ncnn pads each channel.
-    ncnn::Mat in(w, h, 3);
+    ncnn::Mat &in = impl_->in;
+    in.create(w, h, 3);
     const size_t plane = static_cast<size_t>(w) * h;
     for (int c = 0; c < 3; ++c) {
         std::memcpy(in.channel(c), chw.data() + c * plane, plane * sizeof(float));
@@ -103,7 +106,8 @@ std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int w
         std::fprintf(stderr, "ncnn: unexpected out0 shape c=%d h=%d w=%d\n", res.c, res.h, res.w);
         return out;
     }
-    std::vector<float> flat(kChannels * anchors);
+    std::vector<float> &flat = impl_->flat;
+    flat.resize(kChannels * anchors);
     for (size_t r = 0; r < kChannels; ++r) {
         const float *src = rows_are_h ? res.row(static_cast<int>(r)) : res.channel(static_cast<int>(r));
         std::memcpy(&flat[r * anchors], src, anchors * sizeof(float));

@@ -72,6 +72,7 @@ private:
     int pair_;
     int cpu_;
     FrameDecoder &decoder_;
+    Frame frame_;   // 0.1.40: the decoded picture, reused for every sample (only the worker's thread uses it)
     DetectInferencer &engine_;
     InputState &input_;
     ResultQueue &out_;

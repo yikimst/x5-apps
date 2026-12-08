@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.38: one shared ncnn model for both pair detectors; malloc arenas limited to 2 (0.1.37 below).
+// lane-camera-sidecar 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
+// 0.1.39: the process's pages are locked in RAM (mlockall) so a warning never waits for a page-in.
+// 0.1.38: one shared ncnn model for both pair detectors; malloc arenas limited to 2 (0.1.37 below).
 // 0.1.37: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
 // pair (own decoder and own YOLO11n INT8 320x160 detector, pinned to its own CPU: rear pair 9 checks the rear camera,
 // side pair 10 checks the signalled side) -> results to the main thread, which decides the warning and pushes the
@@ -13,6 +15,8 @@
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
 #include <malloc.h>
+#include <cerrno>
+#include <sys/mman.h>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -187,6 +191,16 @@ int main(int argc, char **argv) {
     // 0.1.38: glibc gives each thread its own malloc arena; two arenas are enough for this process (its threads
     // allocate in turn), which keeps the freed blocks of the workers from piling up in more arenas.
     mallopt(M_ARENA_MAX, 2);
+#endif
+    // 0.1.39: lock every page of the process (code, shared libraries, heap, the ring buffers) in RAM, now and later, so the
+    // kernel never swaps or drops a page of the sidecar (a page-in would delay a warning). Locks all pages, not a fixed 30 MB:
+    // the locked size is the resident size (expected 40-50 MB with the binary's code). Needs CAP_IPC_LOCK or a RLIMIT_MEMLOCK
+    // that covers it; if refused, the sidecar goes on unlocked and says so.
+#if defined(__linux__)
+    if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
+        std::fprintf(stderr, "mlockall failed (%s): running with unlocked pages\n", std::strerror(errno));
+    else
+        std::fprintf(stderr, "pages locked in RAM (mlockall)\n");
 #endif
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";

@@ -71,7 +71,7 @@ void YoloPairWorker::process(const SampleJob &job, Blinker side) {
     r.pair = pair_;
     r.t_s = job.t_s;
     r.side = side;
-    Frame f;
+    Frame &f = frame_;
     double t0 = now_s();
     r.decoded = decoder_.decode(job.annexb, f);
     r.decode_ms = ms_since(t0);
