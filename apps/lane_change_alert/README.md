@@ -167,6 +167,13 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 차에서 확인할 것: 각 종류가 실제로 다른 소리를 내는지, 소리가 나지 않는 종류가 있는지(gong status 줄과 로그에서 REFUSED 여부 확인), 화살표가 왼쪽으로 온전히 그려지는지.
 - 주의: 식별자(identifier)와 handle은 여전히 0과 1로 가정한 값입니다(README 이전 기록 참고).
 
+## 0.1.84 (2026-12-08)
+
+- The turn side sent to the sidecar is held for 3 s after a short lever blink (0x04 left, 0x01 right: 5 blinks, then off).
+  A new lever side takes over at once; a continuous signal (0x08 / 0x02) ends at once. The lever is read every 200 ms
+  inside the app (no sidecar polling).
+- The drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false in main.js).
+
 ## 0.1.83 (2026-12-08)
 
 - 설정 "Gong sound"의 목록을 카탈로그(`someip-interfaces.json`, `GongPlayerTypes.GongType`)의 값 48개 전부로 늘렸습니다. 이전 4개(CWA, WA, IWA, SAMPLE_GONG)는 그 일부였습니다. 기본값은 CWA입니다.

@@ -1,6 +1,9 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.83
+ * Lane Change Alert (lane_change_alert) 0.1.84
+ * 0.1.84: a short turn lever blink (0x04 / 0x01) keeps its side for 3 s after the lever goes off; a new lever side or a
+ *       continuous signal (0x08 / 0x02) takes over at once.
+ * 0.1.84: the drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false).
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
  * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
  * the Settings item Gong sound picks the gong type (CWA, WA, IWA, SAMPLE_GONG) for the warning and for the Test gong button.
@@ -270,9 +273,11 @@ mgu.run({
         // ----- drive log: speed, turn signal lever and blinker side (blk), twice a second and at every lever arrival -----
         const DRIVE_FILE = path.join(ctx.dataDir, 'drive_log.txt');
         const DRIVE_MAX = 10 * 1024 * 1024;
+        const DRIVE_LOG_ON = false;   // 0.1.84: off (no file writes; set true to log again)
         const DRIVE_TAGS = { stalk: true };
         let speedRaw = null, speedKmh = null;
         function driveLog(tag, v) {
+            if (!DRIVE_LOG_ON) return;
             const blk = leverSide() || 'none';
             try {
                 let size = 0;
@@ -285,7 +290,6 @@ mgu.run({
             }
         }
         driveLog('start', 'lane_change_alert 0.1.68');
-        setInterval(() => driveLog('state', (dg.stalk && dg.stalk.value) || null), 500);
 
         // ----- lane-camera-sidecar control, every 0.5 s on its command socket:
         //   set <receive 0|1> <analyse left|right|none>
@@ -308,9 +312,54 @@ mgu.run({
                 log.warn('sidecar: ' + e);
             }
         }
+        // 0.1.84: the turn side the sidecar gets. A short lever blink (0x04 left, 0x01 right: 5 blinks, then off) keeps its
+        // side for TURN_HOLD_MS after the lever goes off. A new lever side takes over at once; a continuous signal
+        // (0x08 left, 0x02 right) has no hold.
+        const TURN_HOLD_MS = 3000;
+        let turnShown = null, turnHoldSide = null, turnHoldUntil = 0, turnPrev = null;
+        function leverInfo() {
+            const v = dg.stalk && dg.stalk.value;
+            const o = Array.isArray(v) ? v[0] : v;
+            const b = o && typeof o.operationColumnStalks === 'number' ? o.operationColumnStalks : null;
+            if (b === null) return null;
+            if (b & 0x08) return { side: 'left', short: false };
+            if (b & 0x04) return { side: 'left', short: true };
+            if (b & 0x02) return { side: 'right', short: false };
+            if (b & 0x01) return { side: 'right', short: true };
+            return null;
+        }
+        // updates turnShown; returns true when it changed
+        function updateTurnSide() {
+            const now = Date.now();
+            const l = leverInfo();
+            let side;
+            if (l) {
+                side = l.side;
+                turnHoldSide = null;
+                turnPrev = l;
+            } else {
+                if (turnPrev && turnPrev.short) {
+                    turnHoldSide = turnPrev.side;
+                    turnHoldUntil = now + TURN_HOLD_MS;
+                }
+                turnPrev = null;
+                if (turnHoldSide && now < turnHoldUntil) {
+                    side = turnHoldSide;
+                } else {
+                    turnHoldSide = null;
+                    side = null;
+                }
+            }
+            const changed = side !== turnShown;
+            turnShown = side;
+            return changed;
+        }
+        // the lever is read every 200 ms (internal state only; the sidecar is not polled): a change or the end of a hold is sent
+        setInterval(() => { if (updateTurnSide()) sendSidecar(); }, 200);
         function sendSidecar() {
+            updateTurnSide();
             const receive = speedKmh !== null && speedKmh >= speedThreshold();
-            const side = receive ? (leverSide() || 'none') : 'none';
+            const side = receive ? (turnShown || 'none') : 'none';
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
             // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
             sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');
