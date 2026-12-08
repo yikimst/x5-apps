@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.86",
+  "version": "0.1.89",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -19,6 +19,11 @@
       "_optional": "the vehicle speed, written with each drive log line (drive_log.txt)",
       "_instances": "1",
       "statusCarSpeed2": "rs"
+    },
+    "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
+      "_optional": "the car's local clock (time zone and daylight saving): the log times and the sidecar time zone; without it the US Pacific rule is used",
+      "_instances": "Inst1",
+      "current": "rs"
     },
     "de.bmw.body.Light": {
       "_optional": "the turn signal lever (raw byte, shown on the Live Data page)",

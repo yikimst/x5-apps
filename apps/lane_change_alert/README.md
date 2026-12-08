@@ -167,6 +167,21 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 차에서 확인할 것: 각 종류가 실제로 다른 소리를 내는지, 소리가 나지 않는 종류가 있는지(gong status 줄과 로그에서 REFUSED 여부 확인), 화살표가 왼쪽으로 온전히 그려지는지.
 - 주의: 식별자(identifier)와 handle은 여전히 0과 1로 가정한 값입니다(README 이전 기록 참고).
 
+## 0.1.89 (2026-12-08)
+
+- 깜박이 쪽 옆 차선이 맞은편 방향 차선(LanesDetection `laneType` = ONCOMING, 값 3, 타입 확률 0.5 이상)이면 그쪽 감지 요청을 보내지 않습니다.
+- 경고 탭: 그 차선이 깜박이 쪽이면 상태 문구는 `Oncoming lane on the LEFT: not checked`이고 노란색으로 표시합니다. 반대쪽 차선이 맞은편이면 그 차선 경계선을 노란색으로 표시합니다.
+- 중앙선(LaneBoundaries의 DOUBLE_LINE/노란색)은 아직 판단에 쓰지 않습니다. 실차에서 값을 확인한 뒤 정합니다.
+
+## 0.1.88 (2026-12-08)
+
+- 시각은 차량 시계(AutoTime `current`, 서머타임 포함)의 UTC 차이를 씁니다. 차 값이 없으면 미국 태평양 규칙입니다.
+- 같은 값을 사이드카에 `tz\t<분>` 줄로 보내고, 사이드카가 TZ를 맞춥니다(10 s마다 다시 보냄).
+
+## 0.1.87 (2026-12-08)
+
+- 로그 시각을 미국 태평양 시간(PST/PDT)으로 씁니다.
+
 ## 0.1.86 (2026-12-08)
 
 - 깜박이 쪽에 인접 차선이 없으면(코너, 도로 가장자리) 사이드카에 그 쪽 감지 요청(side)을 보내지 않습니다. 차선 존재 확률(`lane_existence_probability`)이 0.5 미만이면 없다고 봅니다. 차선 데이터가 아직 없으면 기존처럼 보냅니다. 기준값은 `ADJ_LANE_MIN`입니다.

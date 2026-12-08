@@ -1,10 +1,14 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.86
+ * Lane Change Alert (lane_change_alert) 0.1.89
  * 0.1.84: a short turn lever blink (0x04 / 0x01) keeps its side for 3 s after the lever goes off; a new lever side or a
  *       continuous signal (0x08 / 0x02) takes over at once.
  * 0.1.84: the drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false).
  * 0.1.84: the default speedThreshold is 15 km/h (was 25).
+ * 0.1.89: an oncoming lane (LanesDetection laneType ONCOMING) on the blinker side: no detection request on that side,
+ *       and the Lane Warning page shows that lane in yellow (state 'oncoming').
+ * 0.1.88: the log times use the car's local clock (AutoTime current, DST included) and the sidecar gets the same time zone (tz line).
+ * 0.1.87: the log times (app log, Status and Log pages) are America/Los_Angeles time (PST/PDT, US daylight saving).
  * 0.1.86: no detection request on the blinker side when the adjacent lane is not there (lane existence probability < 0.5).
  * 0.1.85: the Settings item Sidecar sampling rate (5, 3, 2 fps per camera pair) is sent to the sidecar.
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
@@ -149,7 +153,24 @@ const EVENTS_MAX = 40;
 const W = 1600, H = 520;
 
 const pad = (n) => (n < 10 ? '0' : '') + n;
-const hms = (t) => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+// 0.1.87: the log times are America/Los_Angeles (PST -08:00 / PDT -07:00 with US daylight saving), whatever zone the unit's clock is in
+function laRuleOffsetMin(t) {
+    const y = new Date(t).getUTCFullYear();
+    // the n-th Sunday of a month (month 0-based), as day of month
+    const nthSunday = (m, n) => { const dow = new Date(Date.UTC(y, m, 1)).getUTCDay(); return 1 + ((7 - dow) % 7) + (n - 1) * 7; };
+    const dstStart = Date.UTC(y, 2, nthSunday(2, 2), 10);   // 02:00 PST = 10:00 UTC
+    const dstEnd = Date.UTC(y, 10, nthSunday(10, 1), 9);    // 02:00 PDT = 09:00 UTC
+    return t >= dstStart && t < dstEnd ? -7 * 60 : -8 * 60;
+}
+// 0.1.88: the car's local clock (AutoTime 'current', DST included) gives the offset; the US Pacific rule is the fallback
+let carOffsetMin = null;
+const tzOffsetMin = (t) => (carOffsetMin !== null ? carOffsetMin : laRuleOffsetMin(t));
+const laIso = (t) => {
+    const off = tzOffsetMin(t);
+    const a = Math.abs(off);
+    return new Date(t + off * 60000).toISOString().replace('Z', (off < 0 ? '-' : '+') + pad(Math.floor(a / 60)) + ':' + pad(a % 60));
+};
+const hms = (t) => { const d = new Date(t + tzOffsetMin(t) * 60000); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()); };
 const ago = (t, now) => (t ? Math.max(0, Math.round((now - t) / 1000)) + ' s ago' : 'never');
 const trim = (s, n) => (String(s).length > n ? String(s).slice(0, n - 3) + '...' : String(s));
 const errText = (e) => (e && e.message ? e.message : String(e));
@@ -192,7 +213,7 @@ mgu.run({
                 let size = 0;
                 try { size = fs.statSync(LOG_FILE).size; } catch (e) { size = 0; }
                 if (size > LOG_MAX) { try { fs.renameSync(LOG_FILE, LOG_FILE + '.1'); } catch (e) { /* keep going */ } }
-                fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + line + '\n');
+                fs.appendFileSync(LOG_FILE, laIso(Date.now()) + ' ' + line + '\n');
             } catch (e) {
                 log.warn('file log: ' + e);
             }
@@ -287,7 +308,7 @@ mgu.run({
                 try { size = fs.statSync(DRIVE_FILE).size; } catch (e) { size = 0; }
                 if (size > DRIVE_MAX) { try { fs.renameSync(DRIVE_FILE, DRIVE_FILE + '.1'); } catch (e) { /* keep going */ } }
                 const kmh = speedKmh === null ? 'na' : speedKmh.toFixed(1);
-                fs.appendFileSync(DRIVE_FILE, new Date().toISOString() + ' ' + tag + ' kmh=' + kmh + ' raw=' + speedRaw + ' blk=' + blk + ' ' + showSafe(v, 3000) + '\n');
+                fs.appendFileSync(DRIVE_FILE, laIso(Date.now()) + ' ' + tag + ' kmh=' + kmh + ' raw=' + speedRaw + ' blk=' + blk + ' ' + showSafe(v, 3000) + '\n');
             } catch (e) {
                 log.warn('drive log: ' + e);
             }
@@ -368,6 +389,7 @@ mgu.run({
             if (!receive || !turnShown) return 'none';
             const p = laneProb(turnShown === 'left' ? 'laneLeft' : 'laneRight');
             if (typeof p === 'number' && p < ADJ_LANE_MIN) return 'none';
+            if (laneOncoming(turnShown === 'left' ? 'laneLeft' : 'laneRight')) return 'none';
             return turnShown;
         }
         // the lane data and the turn signal are checked every 200 ms; a change is sent at once
@@ -388,7 +410,32 @@ mgu.run({
                 fpsSentAt = now;
             }
         }
-        setInterval(() => sendSampleFps(), 1000);
+        // 0.1.88: the car's local clock: offset in minutes (to 15 min), DST included. Sent to the sidecar as its time zone.
+        function setCarClock(v) {
+            try {
+                const t = v && v.time, d = v && v.date;
+                if (!t || !d || !(d.year >= 2024)) return;
+                // the car's wall clock read as if it were UTC, minus the real UTC now = the local offset
+                const wall = Date.UTC(d.year, d.month - 1, d.day, t.hour, t.minute, t.second);
+                const off = Math.round((wall - Date.now()) / (15 * 60000)) * 15;
+                if (Math.abs(off) > 14 * 60) return;
+                carOffsetMin = off;
+            } catch (e) { /* keep the last value */ }
+        }
+        Promise.resolve(ctx.signals.watch('com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime', 'Inst1', {
+            current: (v) => setCarClock(v),
+        }, log, { pollMs: 60000 })).then((s2) => note('car clock ' + (s2 && s2.error ? 'error: ' + s2.error : 'subscribed')), (e) => note('car clock NOT subscribed: ' + errText(e)));
+        let tzSent = null, tzSentAt = 0;
+        function sendTimeZone() {
+            if (carOffsetMin === null) return;
+            const now = Date.now();
+            if (carOffsetMin !== tzSent || now - tzSentAt >= 10000) {
+                sendSidecarLine('tz\t' + carOffsetMin + '\n');
+                tzSent = carOffsetMin;
+                tzSentAt = now;
+            }
+        }
+        setInterval(() => { sendSampleFps(); sendTimeZone(); }, 1000);
         function sendSidecar() {
             updateTurnSide();
             const receive = speedKmh !== null && speedKmh >= speedThreshold();
@@ -639,7 +686,7 @@ mgu.run({
         let warnState = '';
         // ----- Lane Warning: a road in perspective; the shapes are the recorder's (quad, line, fill), so their y is offset by SHIFT_UP here -----
         // shared drawing of the Lane Warning page: a road in perspective, the target lane tinted, a chevron, our car from behind
-        const WARN_GREEN = '#33d17a', WARN_RED = '#ff3b30', WARN_DIM = '#3a3a44';
+        const WARN_GREEN = '#33d17a', WARN_RED = '#ff3b30', WARN_DIM = '#3a3a44', WARN_YELLOW = '#ffd60a';
         const VY = 110, YB = 440, YT = 170;            // vanishing point height, road bottom, road top (page coordinates)
         const roadX = (off, y) => 800 + off * (y - VY) / (YB - VY);   // a lateral offset at the bottom edge, at height y
         function wquad(cv, a, b, c) {                  // the road strip between two lateral offsets
@@ -662,11 +709,12 @@ mgu.run({
         }
         function paintWarn(cv, t, inp) {
             const lever = inp.lever;
-            const state = !lever ? 'idle' : (inp.warn ? 'warn' : 'clear');
-            const hot = state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text);
-            const tint = state === 'warn' ? '#3a1412' : (state === 'clear' ? '#0f2619' : null);
+            const oncomingHere = lever === 'left' ? !!inp.ocl : (lever === 'right' ? !!inp.ocr : false);
+            const state = !lever ? 'idle' : (oncomingHere ? 'oncoming' : (inp.warn ? 'warn' : 'clear'));
+            const hot = state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : (state === 'oncoming' ? WARN_YELLOW : t.text));
+            const tint = state === 'warn' ? '#3a1412' : (state === 'clear' ? '#0f2619' : (state === 'oncoming' ? '#2e2a0c' : null));
             const tgt = lever === 'left' ? [-520, -190] : (lever === 'right' ? [190, 520] : null);
-            const lightL = inp.pl >= 0.5 ? t.text : WARN_DIM, lightR = inp.pr >= 0.5 ? t.text : WARN_DIM;
+            const lightL = inp.ocl ? WARN_YELLOW : (inp.pl >= 0.5 ? t.text : WARN_DIM), lightR = inp.ocr ? WARN_YELLOW : (inp.pr >= 0.5 ? t.text : WARN_DIM);
             // the road, the target lane tinted, then the lines
             wquad(cv, -520, 520, '#0d0d12');
             if (tgt && tint) wquad(cv, tgt[0], tgt[1], tint);
@@ -687,9 +735,10 @@ mgu.run({
             cv.roundRect(836, 404, 40, 14, 6, '#ff3b30');
             // the text
             const head = state === 'warn' ? 'WARNING: vehicle in the ' + lever.toUpperCase() + ' lane'
+                : state === 'oncoming' ? 'Oncoming lane on the ' + lever.toUpperCase() + ': not checked'
                 : state === 'clear' ? 'Clear to change ' + lever
                 : 'No turn signal: lane change not requested';
-            cv.text(head, 76, 150, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : t.text), { font: 'bold' });
+            cv.text(head, 76, 150, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : (state === 'oncoming' ? WARN_YELLOW : t.text)), { font: 'bold' });
             cv.text('Red arrow = lane-camera-sidecar warn 1; green = warn 0 (read every 0.5 s)', 76, 478, 22, t.dim);
             const n2 = (x) => (typeof x === 'number' ? x.toFixed(2) : '--');
             cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 76, 506, 22, t.dim);
@@ -701,10 +750,21 @@ mgu.run({
             const l = one(pk(ld, name));
             return l ? pk(l, 'lane_existence_probability') : undefined;
         }
+        // 0.1.89: the neighbour lane is the oncoming direction (laneType ONCOMING = 3) with a type probability of at least 0.5
+        const ONCOMING_TYPE = 3, ADJ_TYPE_MIN = 0.5;
+        function laneOncoming(name) {
+            const ld = one(dg.lanesDet && dg.lanesDet.value);
+            const l = one(pk(ld, name));
+            if (!l) return false;
+            const lt = pk(l, 'laneType');
+            const tp = pk(l, 'lane_type_existence_probability');
+            if (typeof tp === 'number' && tp < ADJ_TYPE_MIN) return false;
+            return lt === ONCOMING_TYPE || (typeof lt === 'string' && lt.indexOf('ONCOMING') >= 0);
+        }
         function drawWarn(cv, t) {
             panel(cv, 48, 116, 1504);
             const lever = leverSide();
-            const state = paintWarn(cv, t, { lever: lever, warn: sidecarWarn, pl: laneProb('laneLeft'), pr: laneProb('laneRight') });
+            const state = paintWarn(cv, t, { lever: lever, warn: sidecarWarn, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), ocl: laneOncoming('laneLeft'), ocr: laneOncoming('laneRight') });
             cv.text('Sidecar: ' + trim(sidecarText(), 110), 76, 532, 20, t.dim);
             if (state !== warnState) {
                 warnState = state;
