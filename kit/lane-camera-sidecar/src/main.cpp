@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // 0.1.46: rear check: the minimum box height is 0.06 of the half (29 rows, was 0.10): farther vehicles count.
+// 0.1.48: the UI app sends the car's local offset ("tz" line, minutes); the log and status times use it.
+// 0.1.47: log and status times in America/Los_Angeles (POSIX TZ rule with daylight saving).
 // 0.1.45: the sampling rate (5, 3 or 2 fps per recorder pair) is set by the UI app ("fps" line on the command socket),
 // kept in a file (--fps-file) and loaded again at the next start.
 // 0.1.44: --bench-live N: the workers decode and infer on the live rolling stream as if a request were on, N samples
@@ -23,6 +25,7 @@
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
 #include <malloc.h>
+#include <ctime>
 #include <atomic>
 #include <cerrno>
 #include <pthread.h>
@@ -231,6 +234,10 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
 }  // namespace
 
 int main(int argc, char **argv) {
+    // 0.1.47: the log and status times are America/Los_Angeles (the unit's clock zone is UTC). The POSIX rule has the US
+    // daylight saving dates (second Sunday of March to first Sunday of November), so no zoneinfo file is needed.
+    setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+    tzset();
 #if defined(__GLIBC__)
     // 0.1.38: glibc gives each thread its own malloc arena; two arenas are enough for this process (its threads
     // allocate in turn), which keeps the freed blocks of the workers from piling up in more arenas.
@@ -371,6 +378,22 @@ int main(int argc, char **argv) {
     // systemd restarts it (the server threads never return).
     std::thread cmd([&input, &feed, &fps_path, cmd_path]() {
         int rc = serve_commands(cmd_path, [&input, &feed, &fps_path](const std::string &line) {
+            if (line.compare(0, 3, "tz\t") == 0) {   // 0.1.48: the car's local offset in minutes (east positive, DST included)
+                static long last_tz = 1000000;
+                const long m = std::atol(line.c_str() + 3);
+                if (m < -840 || m > 840) return std::string("err\ttz offset out of range\n");
+                if (m != last_tz) {
+                    last_tz = m;
+                    const long p = -m;   // POSIX offset: positive = west of Greenwich
+                    const long a = p < 0 ? -p : p;
+                    char tz[32];
+                    std::snprintf(tz, sizeof tz, p < 0 ? "LCS-%ld:%02ld" : "LCS%ld:%02ld", a / 60, a % 60);
+                    setenv("TZ", tz, 1);
+                    tzset();
+                    std::fprintf(stderr, "time zone from the car: %+ld min from UTC\n", m);
+                }
+                return std::string("ok\n");
+            }
             if (line.compare(0, 4, "fps\t") == 0) {   // 0.1.45: the sampling rate from the UI app (5, 3 or 2 fps per pair)
                 const int v = std::atoi(line.c_str() + 4);
                 if (!valid_fps(v)) return std::string("err\tfps must be 5, 3 or 2\n");
