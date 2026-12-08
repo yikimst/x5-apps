@@ -4,6 +4,7 @@
  * 0.1.84: a short turn lever blink (0x04 / 0x01) keeps its side for 3 s after the lever goes off; a new lever side or a
  *       continuous signal (0x08 / 0x02) takes over at once.
  * 0.1.84: the drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false).
+ * 0.1.84: the default speedThreshold is 15 km/h (was 25).
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
  * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
  * the Settings item Gong sound picks the gong type (CWA, WA, IWA, SAMPLE_GONG) for the warning and for the Test gong button.
@@ -38,7 +39,7 @@
  * 0.1.67: the sidecar warning (status warn 1) starts the CWA gong, INTERMITTENT, until warn is 0 (stopGong);
  * the Settings item warnSound (off by default) enables it. The gong identifier and handle are not confirmed on the car.
  * 0.1.67: the control for lane-camera-sidecar is sent every 0.5 s on its command socket ("set <0|1> <left|right|none>":
- * receive while the speed is at or above the Settings value speedThreshold (10..40 km/h, default 25), analyse the turn
+ * receive while the speed is at or above the Settings value speedThreshold (10..40 km/h, default 15), analyse the turn
  * signal side while receiving); stale after 1 s.
  * 0.1.67: the drive log is written again (0.1.66 had no tags, so it wrote only the start line). It holds the speed
  * (statusCarSpeed2), the turn signal lever byte (IndicatorSteeringColumn, left 0x0C, right 0x03; confirmed on the car)
@@ -300,7 +301,7 @@ mgu.run({
         // the Settings value (10..40 km/h, step 5); anything else falls back to 25
         function speedThreshold() {
             const v = Number(settings.get('speedThreshold'));
-            return [10, 15, 20, 25, 30, 35, 40].indexOf(v) >= 0 ? v : 25;
+            return [10, 15, 20, 25, 30, 35, 40].indexOf(v) >= 0 ? v : 15;
         }
         // one line per connection to the sidecar's command socket (0.1.74: the speed goes with the control)
         function sendSidecarLine(line) {

@@ -173,6 +173,7 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
   A new lever side takes over at once; a continuous signal (0x08 / 0x02) ends at once. The lever is read every 200 ms
   inside the app (no sidecar polling).
 - The drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false in main.js).
+- The default speedThreshold is 15 km/h (was 25).
 
 ## 0.1.83 (2026-12-08)
 

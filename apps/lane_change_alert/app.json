@@ -95,7 +95,7 @@
       "label": "Speed threshold for the lane sidecar (km/h)",
       "type": "number",
       "unit": "km/h",
-      "default": 25,
+      "default": 15,
       "steps": [
         10,
         15,
