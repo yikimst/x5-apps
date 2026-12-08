@@ -876,3 +876,16 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 - 설치 직후에 뜨는 것은 기존대로다. `restart` 목록이 설치 뒤에 서비스를 다시 시작한다.
 - 차에서 확인: 설치 직후 `systemctl is-active lane-camera-sidecar`가 `active`, 재부팅 뒤에도 `active`이고 `systemctl is-enabled lane-camera-sidecar`가 `enabled`여야 한다.
 - 차 루트 파일시스템은 읽기 전용이라 차에서 직접 `systemctl enable`은 실패한다. 배포 도구를 통해 적용한다.
+
+## 0.1.44: 배포와 부팅 자동 시작 확인 (차)
+
+- 배포 뒤 설치된 바이너리 md5가 빌드 결과(`ab5b290d...`)와 같았다.
+- 배포 뒤 `systemctl is-enabled lane-camera-sidecar`는 `enabled`, `is-active`는 `active`였다.
+- 재부팅 뒤에도 `enabled`, `active`였다. 부팅 자동 시작 확인 완료.
+
+## 0.1.44: FP32 비교 (기각)
+
+- 같은 조건에서 `models/yolo11n_320x160_ncnn`(FP32)을 `--bench-live 200`으로 쟀다.
+- rear 추론 평균 188.5 ms(95% 200.2 ms), side 186.7 ms(95% 200.6 ms). INT8은 rear 126.5 ms, side 125.7 ms였다.
+- FP32는 약 1.5배 느리고, 95% 지점이 샘플 주기 200 ms에 닿아서 실시간으로 쓸 수 없다. 이 CPU에서는 INT8을 유지한다.
+- 320x128 모델은 배포하지 않는다. 실험 상태로 둔다.
