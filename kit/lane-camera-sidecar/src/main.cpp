@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// 0.1.46: rear check: the minimum box height is 0.06 of the half (29 rows, was 0.10): farther vehicles count.
 // 0.1.45: the sampling rate (5, 3 or 2 fps per recorder pair) is set by the UI app ("fps" line on the command socket),
 // kept in a file (--fps-file) and loaded again at the next start.
 // 0.1.44: --bench-live N: the workers decode and infer on the live rolling stream as if a request were on, N samples

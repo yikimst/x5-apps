@@ -26,7 +26,9 @@ struct DetectRule {
         {0.0024f, 0.6391f}, {0.2422f, 0.5683f}, {0.4223f, 0.5723f}, {0.3994f, 0.5908f}, {0.0000f, 0.9518f}};
     std::vector<Point> zone_right = {
         {0.5849f, 0.5796f}, {0.7416f, 0.5748f}, {0.9994f, 0.6519f}, {0.9994f, 0.9992f}, {0.9494f, 0.9992f}};
-    float min_h = 0.10f;       // rear zone: box height, fraction of the model input
+    // 0.1.46: rear zone: the box must be at least min_h of the half's height (480 rows): 0.06 = 29 rows (was 0.10 = 48,
+    // which dropped the smaller, farther vehicles)
+    float min_h = 0.06f;
     // Side pictures (pair 10): a red band across the whole picture, measured on the screenshot
     // (picture 455 px tall, band 0.65..0.99 of its height). A vehicle counts when its bottom-centre
     // lies in the band, in the half of the signalled side (left signal: left half, right: right half).
