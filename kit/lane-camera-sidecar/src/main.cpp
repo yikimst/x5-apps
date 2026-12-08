@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// 0.1.44: --bench-live N: the workers decode and infer on the live rolling stream as if a request were on, N samples
+// per pair, print the statistics and exit (benchmark on the unit; no UI needed).
+// 0.1.43: per-sample decode and inference timing printed to stderr every 50 samples (avg and max per window).
 // lane-camera-sidecar 0.1.42: threads get a 1 MB stack by default (was 8 MB); with the page lock the stacks were resident in full.
 // 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
 // 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
@@ -12,7 +15,7 @@
 // km/h or na). On a request the workers first work the last 1 s of samples, then every new sample (0.2 s).
 // The status socket answers the state (protocol v1); the event socket pushes the status and the log.
 //   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--event PATH] [--avb STREAM] [--no-avb] [--model DIR]
-//                       [--cpu-rear N] [--cpu-side N]
+//                       [--cpu-rear N] [--cpu-side N] [--bench-live N]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
@@ -232,6 +235,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
         else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--bench-live") && i + 1 < argc) g_bench_live = std::strtoul(argv[++i], nullptr, 10);
         else return 2;
     }
     // 0.1.41: the unit starts the sidecar in / (no WorkingDirectory), so a relative default found no model on the car.

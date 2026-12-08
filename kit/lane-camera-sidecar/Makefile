@@ -62,7 +62,14 @@ $(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/ff_h264.cpp src/ff_h2
 # $(NCNN_INSTALL); see README "작업 기록". Static link, so the unit needs no ncnn file at run time.
 NCNN_INSTALL ?= $(BUILD)/ncnn-target
 
-# Needs the ncnn library first (tools/build_ncnn.sh into $(NCNN_INSTALL)); not part of target-in-docker yet.
+# Runs the bench build inside the same Ubuntu 18.04 image as `make target` (libncnn.a needs glibc 2.27).
+ncnn-bench:
+	$(DOCKER_IMAGE)
+	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
+		-v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
+		make -s BUILD=$(BUILD) CR=/cr ncnn-bench-target
+
+# Needs the ncnn library first (tools/build_ncnn.sh into $(NCNN_INSTALL)); run it through `make ncnn-bench`.
 ncnn-bench-target:
 	@mkdir -p $(BUILD)/target
 	g++ -std=c++14 -O2 -Wall -Wextra -Werror -I$(NCNN_INSTALL)/include/ncnn -Isrc -Wl,--dynamic-linker=$(INTERP) -o $(BUILD)/target/ncnn_bench tools/ncnn_bench.cpp src/ncnn_detector.cpp src/yolo_decode.cpp $(NCNN_INSTALL)/lib/libncnn.a -pthread -ldl
@@ -147,7 +154,7 @@ $(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream
 	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
 	$@
 
-.PHONY: host target target-in-docker check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test ffmpeg
+.PHONY: host target target-in-docker ncnn-bench ncnn-bench-target check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test ffmpeg
 
 # FFmpeg (libavcodec H.264, software) for the unit, built in ffmpeg/Dockerfile's Ubuntu 18.04 image.
 ffmpeg:

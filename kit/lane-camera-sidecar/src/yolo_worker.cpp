@@ -1,12 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "yolo_worker.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <pthread.h>
 #include <sched.h>
+#include <string>
+#include <vector>
+
+unsigned long g_bench_live = 0;
 
 namespace {
+std::atomic<int> g_bench_done{0};   // 0.1.44: pairs that finished the --bench-live run
+
+// avg, median, 95th percentile and max of a list of times (ms)
+void print_stats(const char *label, std::vector<double> v) {
+    if (v.empty()) {
+        std::fprintf(stderr, "bench %s: no samples\n", label);
+        return;
+    }
+    double sum = 0.0;
+    for (double x : v) sum += x;
+    std::sort(v.begin(), v.end());
+    std::fprintf(stderr, "bench %s: n=%zu avg %.1f p50 %.1f p95 %.1f max %.1f ms\n", label, v.size(), sum / v.size(),
+                 v[v.size() / 2], v[(v.size() * 95) / 100], v.back());
+}
+
 double now_s() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -83,9 +105,33 @@ void YoloPairWorker::process(const SampleJob &job, Blinker side) {
         r.infer_ms = ms_since(t0);
     }
     out_.push(r);
+    account(r);
+}
+
+void YoloPairWorker::account(const SampleResult &r) {
+    ++stat_n_;
+    if (g_bench_live) {
+        bench_dec_.push_back(r.decode_ms);
+        if (r.decoded) bench_inf_.push_back(r.infer_ms);
+        if (bench_dec_.size() == g_bench_live) bench_report();
+    }
+    stat_dec_sum_ += r.decode_ms;
+    if (r.decode_ms > stat_dec_max_) stat_dec_max_ = r.decode_ms;
+    if (r.decoded) {
+        ++stat_ok_;
+        stat_inf_sum_ += r.infer_ms;
+        if (r.infer_ms > stat_inf_max_) stat_inf_max_ = r.infer_ms;
+    }
+    if (stat_n_ < kStatEvery) return;
+    std::fprintf(stderr, "timing %s: %lu samples, decode avg %.1f max %.1f ms, infer avg %.1f max %.1f ms (%lu decoded)\n",
+                 pair_ == 0 ? "rear" : "side", stat_n_, stat_dec_sum_ / stat_n_, stat_dec_max_,
+                 stat_ok_ ? stat_inf_sum_ / stat_ok_ : 0.0, stat_inf_max_, stat_ok_);
+    stat_n_ = stat_ok_ = 0;
+    stat_dec_sum_ = stat_dec_max_ = stat_inf_sum_ = stat_inf_max_ = 0.0;
 }
 
 void YoloPairWorker::run() {
+    if (g_bench_live) std::fprintf(stderr, "bench-live %s: %lu samples from the live stream, then exit\n", pair_ == 0 ? "rear" : "side", g_bench_live);
     if (cpu_ >= 0) {
         const char *name = pair_ == 0 ? "rear" : "side";
         if (pin_to_cpu(cpu_)) std::fprintf(stderr, "worker %s: pinned to cpu %d\n", name, cpu_);
@@ -95,6 +141,10 @@ void YoloPairWorker::run() {
         bool receive = false;
         Blinker analyse = Blinker::None;
         input_.control(receive, analyse);
+        if (g_bench_live) {   // 0.1.44: the benchmark works the live stream as if a request were on
+            receive = true;
+            analyse = Blinker::Left;
+        }
         const double now = now_s();
         apply_request(receive && analyse != Blinker::None, analyse, now);
 
@@ -120,4 +170,14 @@ void YoloPairWorker::run() {
             process(*job, side_);
         }
     }
+}
+
+void YoloPairWorker::bench_report() {
+    const char *name = pair_ == 0 ? "rear" : "side";
+    std::string dec_label = std::string(name) + " decode";
+    std::string inf_label = std::string(name) + " infer (decoded samples)";
+    print_stats(dec_label.c_str(), bench_dec_);
+    print_stats(inf_label.c_str(), bench_inf_);
+    std::fflush(stderr);
+    if (++g_bench_done == 2) std::_Exit(0);   // both pairs done
 }

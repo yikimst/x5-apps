@@ -18,9 +18,13 @@
 #include "input_state.h"
 #include "lane_logic.h"
 
+// 0.1.44: --bench-live N (0 = off): work the live stream as if a request were on, N samples per pair, then report and exit.
+extern unsigned long g_bench_live;
+
 constexpr size_t kSampleEvery = 3;     // every third picture of a pair: 15 -> 5 pictures per second
 constexpr double kBacklogS = 1.0;      // on a request: the samples of this many seconds before it are worked first
 constexpr double kRingS = 1.5;         // samples kept in memory (the backlog and a little more)
+constexpr unsigned long kStatEvery = 50;   // 0.1.43: timing window length (10 s at 5 fps)
 constexpr size_t kMaxPending = 6;      // samples waiting for the detector; when more, the oldest are dropped
 
 // One sampled picture of a pair: arrival time, stream index and Annex B bytes.
@@ -68,6 +72,8 @@ public:
 private:
     void apply_request(bool active, Blinker side, double now);
     void process(const SampleJob &job, Blinker side);
+    void account(const SampleResult &r);   // 0.1.43: timing window on stderr
+    void bench_report();                    // 0.1.44: statistics of the --bench-live run, exits after both pairs
 
     int pair_;
     int cpu_;
@@ -87,4 +93,9 @@ private:
     bool active_ = false;
     Blinker side_ = Blinker::None;
     unsigned long dropped_ = 0;
+
+    // 0.1.43: timing window (reset every kStatEvery samples)
+    unsigned long stat_n_ = 0, stat_ok_ = 0;
+    double stat_dec_sum_ = 0.0, stat_dec_max_ = 0.0, stat_inf_sum_ = 0.0, stat_inf_max_ = 0.0;
+    std::vector<double> bench_dec_, bench_inf_;   // 0.1.44: every sample of the --bench-live run
 };
