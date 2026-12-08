@@ -167,6 +167,11 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 차에서 확인할 것: 각 종류가 실제로 다른 소리를 내는지, 소리가 나지 않는 종류가 있는지(gong status 줄과 로그에서 REFUSED 여부 확인), 화살표가 왼쪽으로 온전히 그려지는지.
 - 주의: 식별자(identifier)와 handle은 여전히 0과 1로 가정한 값입니다(README 이전 기록 참고).
 
+## 0.1.86 (2026-12-08)
+
+- 깜박이 쪽에 인접 차선이 없으면(코너, 도로 가장자리) 사이드카에 그 쪽 감지 요청(side)을 보내지 않습니다. 차선 존재 확률(`lane_existence_probability`)이 0.5 미만이면 없다고 봅니다. 차선 데이터가 아직 없으면 기존처럼 보냅니다. 기준값은 `ADJ_LANE_MIN`입니다.
+- 차선 확률은 200 ms마다 확인하고, 바뀌면 바로 보냅니다.
+
 ## 0.1.85 (2026-12-08)
 
 - Settings: "Sidecar sampling rate" 5, 3, 2 fps per camera pair (default 5). The app sends `fps\t<n>` on the command socket when it changes and every 10 s.

@@ -1,10 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.85
+ * Lane Change Alert (lane_change_alert) 0.1.86
  * 0.1.84: a short turn lever blink (0x04 / 0x01) keeps its side for 3 s after the lever goes off; a new lever side or a
  *       continuous signal (0x08 / 0x02) takes over at once.
  * 0.1.84: the drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false).
  * 0.1.84: the default speedThreshold is 15 km/h (was 25).
+ * 0.1.86: no detection request on the blinker side when the adjacent lane is not there (lane existence probability < 0.5).
  * 0.1.85: the Settings item Sidecar sampling rate (5, 3, 2 fps per camera pair) is sent to the sidecar.
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
  * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
@@ -357,7 +358,23 @@ mgu.run({
             return changed;
         }
         // the lever is read every 200 ms (internal state only; the sidecar is not polled): a change or the end of a hold is sent
-        setInterval(() => { if (updateTurnSide()) sendSidecar(); }, 200);
+        // 0.1.86: no adjacent lane on the blinker side (corner, road edge): no detection request on that side.
+        // Lane existence probability below ADJ_LANE_MIN (0.5); no lane data yet: the request is sent as before.
+        const ADJ_LANE_MIN = 0.5;
+        let sentSide = null;
+        // the side the sidecar is asked to check now: none without receive, without a turn signal, or without an adjacent lane
+        function sidecarSide() {
+            const receive = speedKmh !== null && speedKmh >= speedThreshold();
+            if (!receive || !turnShown) return 'none';
+            const p = laneProb(turnShown === 'left' ? 'laneLeft' : 'laneRight');
+            if (typeof p === 'number' && p < ADJ_LANE_MIN) return 'none';
+            return turnShown;
+        }
+        // the lane data and the turn signal are checked every 200 ms; a change is sent at once
+        setInterval(() => {
+            const changed = updateTurnSide();
+            if (changed || sidecarSide() !== sentSide) sendSidecar();
+        }, 200);
         // 0.1.85: the sampling rate (5, 3 or 2 fps per pair) from the Settings. Sent when it changes and every 10 s,
         // so a restarted sidecar gets it again; the sidecar saves it only when it changes.
         let fpsSent = null, fpsSentAt = 0;
@@ -375,7 +392,8 @@ mgu.run({
         function sendSidecar() {
             updateTurnSide();
             const receive = speedKmh !== null && speedKmh >= speedThreshold();
-            const side = receive ? (turnShown || 'none') : 'none';
+            const side = sidecarSide();
+            sentSide = side;
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
             // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
             sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');
