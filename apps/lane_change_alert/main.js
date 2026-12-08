@@ -1,10 +1,12 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.89
+ * Lane Change Alert (lane_change_alert) 0.1.90
  * 0.1.84: a short turn lever blink (0x04 / 0x01) keeps its side for 3 s after the lever goes off; a new lever side or a
  *       continuous signal (0x08 / 0x02) takes over at once.
  * 0.1.84: the drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false).
  * 0.1.84: the default speedThreshold is 15 km/h (was 25).
+ * 0.1.90: the Status page's Camera row also shows the drive recorder's receiver state (mgu-driverec-rx, recd.sock: RECORDING,
+ *       WAITING, or down). Read with a short 'status' request every 3 s, only while the Status page is shown; nothing is saved.
  * 0.1.89: an oncoming lane (LanesDetection laneType ONCOMING) on the blinker side: no detection request on that side,
  *       and the Lane Warning page shows that lane in yellow (state 'oncoming').
  * 0.1.88: the log times use the car's local clock (AutoTime current, DST included) and the sidecar gets the same time zone (tz line).
@@ -528,6 +530,42 @@ mgu.run({
             });
         }
         connectEvents();
+        // 0.1.90: the Drive Recorder's receiver daemon (mgu-driverec-rx) over its unix socket: 'status' only, never 'save'.
+        // A short connection per read (not held open, so the Drive Recorder app keeps its own). Read only while the Status
+        // page is shown (drWantedAt, set when it is drawn).
+        const DR_RX_SOCK = '/var/opt/iteriodev-drplay/recd.sock';
+        let drRx = null, drWantedAt = 0;   // drRx: { state RECORDING|WAITING|down|no answer, held, fps, at }
+        function drText() {
+            if (!drRx) return 'not read yet';
+            if (drRx.state === 'down') return 'receiver not running';
+            if (drRx.state === 'no answer') return 'receiver no answer';
+            if (drRx.state === 'RECORDING') return 'receiver RECORDING, ' + drRx.held + ' s held, ' + drRx.fps + ' fps';
+            return 'receiver ' + drRx.state + (drRx.state === 'WAITING' ? ' (no camera frames yet)' : '');
+        }
+        function pollDrRx() {
+            if (Date.now() - drWantedAt > 5000) return;
+            let buf = '', got = false;
+            const c = net.connect(DR_RX_SOCK);
+            c.setTimeout(2000);
+            c.on('timeout', () => c.destroy());
+            c.on('connect', () => c.write('hello\nstatus\n'));
+            c.on('data', (d) => {
+                buf += d.toString();
+                let i;
+                while ((i = buf.indexOf('\n')) >= 0) {
+                    const f = buf.slice(0, i).split('\t');
+                    buf = buf.slice(i + 1);
+                    if (f[0] === 'status' && !got) {
+                        got = true;
+                        drRx = { state: f[1] || 'na', held: Number(f[2]) || 0, fps: Number(f[4]) || 0, at: Date.now() };
+                        c.destroy();
+                    }
+                }
+            });
+            c.on('error', () => { drRx = { state: 'down', at: Date.now() }; });
+            c.on('close', () => { if (!got && (!drRx || drRx.state !== 'down')) drRx = { state: 'no answer', at: Date.now() }; });
+        }
+        setInterval(pollDrRx, 3000);
         function gongType() { return settings.get('gongSound') || 'CWA'; }
         function updateGong(warn) {
             const want = warn && settings.get('warnSound') === true;
@@ -648,12 +686,13 @@ mgu.run({
             // the last refusal's full text, in two lines of 110 characters
             const reason = stats.lastGongError || '';
             const reasonLines = [reason.slice(0, 90), reason.slice(90, 180)];
+            drWantedAt = Date.now();
             const rows = [
                 ['App', 'running, up ' + Math.round((now - startedAt) / 1000) + ' s'],
                 ['Sidecar', sidecarText()],
                 ['Analysis', analysisText()],
                 ['Input', sidecarInputText()],
-                ['Camera', cameraText()],
+                ['Camera', trim(cameraText() + '  |  DR ' + drText(), 130)],
                 ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
                 ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],

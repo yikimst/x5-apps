@@ -167,6 +167,12 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 차에서 확인할 것: 각 종류가 실제로 다른 소리를 내는지, 소리가 나지 않는 종류가 있는지(gong status 줄과 로그에서 REFUSED 여부 확인), 화살표가 왼쪽으로 온전히 그려지는지.
 - 주의: 식별자(identifier)와 handle은 여전히 0과 1로 가정한 값입니다(README 이전 기록 참고).
 
+## 0.1.90 (2026-12-08)
+
+- Status 화면의 Camera 행에 드라이브 레코더 수신 데몬(`mgu-driverec-rx`, `/var/opt/iteriodev-drplay/recd.sock`)의 상태를 함께 씁니다: RECORDING, WAITING, down, no answer.
+- 3초마다 `hello`와 `status`만 보내고 연결을 바로 닫습니다(연결을 붙들지 않음). Status 화면이 보일 때만 읽고, `save`는 보내지 않습니다.
+- 사이드카의 카메라 링크(Camera 행 앞부분)는 그대로이고, 수신 데몬은 DR 앱이 관리합니다. 차에서 소켓 접근 권한과 동시 연결 여부를 확인해야 합니다.
+
 ## 0.1.89 (2026-12-08)
 
 - 깜박이 쪽 옆 차선이 맞은편 방향 차선(LanesDetection `laneType` = ONCOMING, 값 3, 타입 확률 0.5 이상)이면 그쪽 감지 요청을 보내지 않습니다.
