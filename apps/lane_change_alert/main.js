@@ -426,7 +426,7 @@ mgu.run({
         }
         Promise.resolve(ctx.signals.watch('com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime', 'Inst1', {
             current: (v) => setCarClock(v),
-        }, log, { pollMs: 60000 })).then((s2) => note('car clock ' + (s2 && s2.error ? 'error: ' + s2.error : 'subscribed')), (e) => note('car clock NOT subscribed: ' + errText(e)));
+        }, log)).then((s2) => note('car clock ' + (s2 && s2.error ? 'error: ' + s2.error : 'subscribed')), (e) => note('car clock NOT subscribed: ' + errText(e)));
         let tzSent = null, tzSentAt = 0;
         function sendTimeZone() {
             if (carOffsetMin === null) return;
