@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// lane-camera-sidecar 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
+// lane-camera-sidecar 0.1.42: threads get a 1 MB stack by default (was 8 MB); with the page lock the stacks were resident in full.
+// 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
 // 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
 // 0.1.39: the process's pages are locked in RAM (mlockall) so a warning never waits for a page-in.
 // 0.1.38: one shared ncnn model for both pair detectors; malloc arenas limited to 2 (0.1.37 below).
@@ -17,6 +18,7 @@
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
 #include <malloc.h>
 #include <cerrno>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <chrono>
@@ -194,6 +196,15 @@ int main(int argc, char **argv) {
     // allocate in turn), which keeps the freed blocks of the workers from piling up in more arenas.
     mallopt(M_ARENA_MAX, 2);
 #endif
+    // 0.1.42: every thread created from now on (std::thread uses the default attributes) gets a 1 MB stack instead of 8 MB.
+    // The stack is resident in full under the page lock (MCL_FUTURE), so the default was 8 MB of RAM per thread. 1 MB is far
+    // above what the threads use (no deep recursion). If setting it fails, the default stays and the sidecar goes on.
+    {
+        pthread_attr_t attr;
+        if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, 1u << 20) == 0 && pthread_setattr_default_np(&attr) != 0)
+            std::fprintf(stderr, "thread stack size: default kept (pthread_setattr_default_np failed)\n");
+        pthread_attr_destroy(&attr);
+    }
     // 0.1.39: lock every page of the process (code, shared libraries, heap, the ring buffers) in RAM, now and later, so the
     // kernel never swaps or drops a page of the sidecar (a page-in would delay a warning). Locks all pages, not a fixed 30 MB:
     // the locked size is the resident size (expected 40-50 MB with the binary's code). Needs CAP_IPC_LOCK or a RLIMIT_MEMLOCK

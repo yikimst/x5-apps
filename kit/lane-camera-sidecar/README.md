@@ -842,3 +842,12 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 - 배포 후 차에서 `systemctl daemon-reload` 한 번과 서비스 재시작이 필요합니다. 유닛 파일이 디스크에서 바뀌었다는 경고가 떠 있었기 때문입니다.
 - 확인할 것: journal에 `detector 0: ...`와 `detector 1: ...` 로그가 에러 없이 나오는지, `ls -la /var/opt/lane-camera-sidecar/current/models/yolo11n_320x160_int8_ncnn/`에 두 파일이 있는지.
 - 빌드하지 않았습니다. WSL에서 `make target CR=../renderd`로 빌드해 바이너리를 교체해야 차에 반영됩니다.
+
+
+## 0.1.42: 스레드 스택 기본 크기 1 MB, 2026-12-08
+
+- 차에서 본 RssAnon 85 MB의 대부분은 크기 8192 kB인 익명 매핑 열 개였습니다. 이는 스레드 스택의 기본 크기입니다. 0.1.39의 `mlockall(MCL_CURRENT | MCL_FUTURE)`는 새 매핑을 할당 즉시 전부 채우므로, 스레드마다 8 MB 스택이 전부 상주하고 잠겼습니다.
+- 수정: 시작 시 `pthread_setattr_default_np`로 새 스레드의 기본 스택을 1 MB로 바꿨습니다. std::thread가 기본 속성을 쓰므로 모든 워커와 서버 스레드에 적용됩니다. 설정에 실패하면 기본값을 그대로 쓰고 stderr에 `thread stack size: default kept`를 남깁니다.
+- 기대 효과: 스레드 수 × 7 MB 정도의 RssAnon과 VmLck가 줄어듭니다. 스택은 실제로 수백 KB 이하를 쓰므로 동작 변화는 없어야 합니다.
+- 확인할 것: `grep Threads /proc/$P/status`로 스레드 수, 같은 awk 명령으로 8192 kB 매핑이 사라졌는지, RssAnon와 VmLck 변화.
+- 빌드하지 않았습니다. WSL에서 `make target CR=../renderd`로 빌드해 바이너리를 교체해야 차에 반영됩니다.
