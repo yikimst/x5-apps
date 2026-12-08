@@ -1,10 +1,11 @@
 'use strict';
 /**
- * Lane Change Alert (lane_change_alert) 0.1.84
+ * Lane Change Alert (lane_change_alert) 0.1.85
  * 0.1.84: a short turn lever blink (0x04 / 0x01) keeps its side for 3 s after the lever goes off; a new lever side or a
  *       continuous signal (0x08 / 0x02) takes over at once.
  * 0.1.84: the drive log (drive_log.txt) and its 500 ms timer are off (DRIVE_LOG_ON = false).
  * 0.1.84: the default speedThreshold is 15 km/h (was 25).
+ * 0.1.85: the Settings item Sidecar sampling rate (5, 3, 2 fps per camera pair) is sent to the sidecar.
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
  * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
  * the Settings item Gong sound picks the gong type (CWA, WA, IWA, SAMPLE_GONG) for the warning and for the Test gong button.
@@ -357,6 +358,20 @@ mgu.run({
         }
         // the lever is read every 200 ms (internal state only; the sidecar is not polled): a change or the end of a hold is sent
         setInterval(() => { if (updateTurnSide()) sendSidecar(); }, 200);
+        // 0.1.85: the sampling rate (5, 3 or 2 fps per pair) from the Settings. Sent when it changes and every 10 s,
+        // so a restarted sidecar gets it again; the sidecar saves it only when it changes.
+        let fpsSent = null, fpsSentAt = 0;
+        function sendSampleFps() {
+            const f = Number(settings.get('sampleFps'));
+            const v = [5, 3, 2].indexOf(f) >= 0 ? f : 3;
+            const now = Date.now();
+            if (v !== fpsSent || now - fpsSentAt >= 10000) {
+                sendSidecarLine('fps\t' + v + '\n');
+                fpsSent = v;
+                fpsSentAt = now;
+            }
+        }
+        setInterval(() => sendSampleFps(), 1000);
         function sendSidecar() {
             updateTurnSide();
             const receive = speedKmh !== null && speedKmh >= speedThreshold();

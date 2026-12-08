@@ -167,6 +167,12 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 차에서 확인할 것: 각 종류가 실제로 다른 소리를 내는지, 소리가 나지 않는 종류가 있는지(gong status 줄과 로그에서 REFUSED 여부 확인), 화살표가 왼쪽으로 온전히 그려지는지.
 - 주의: 식별자(identifier)와 handle은 여전히 0과 1로 가정한 값입니다(README 이전 기록 참고).
 
+## 0.1.85 (2026-12-08)
+
+- Settings: "Sidecar sampling rate" 5, 3, 2 fps per camera pair (default 5). The app sends `fps\t<n>` on the command socket when it changes and every 10 s.
+- Default 3 fps (the sidecar also uses 3 fps when no saved value exists).
+- The sidecar keeps the rate in `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf` (`fps=N`) and loads it at start; it is written only when the value changes.
+
 ## 0.1.84 (2026-12-08)
 
 - The turn side sent to the sidecar is held for 3 s after a short lever blink (0x04 left, 0x01 right: 5 blinks, then off).
