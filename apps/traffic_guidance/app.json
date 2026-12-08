@@ -2,7 +2,7 @@
   "id": "traffic_guidance",
   "title": "Traffic ETA",
   "description": "Live traffic and arrival time for the route set in the car's navigation",
-  "version": "0.6.84",
+  "version": "0.6.88",
   "vendor": "custom",
   "loggingId": "TG01",
   "internet": true,
@@ -21,7 +21,8 @@
       "_instances": "Main_Instance",
       "guidanceState": "rs",
       "finalDestinationInfo": "rs",
-      "allDestinationsInfo": "rs"
+      "allDestinationsInfo": "rs",
+      "nextIntersection": "rs"
     },
     "de.bmw.infotainment.navigation.positioning.Positioning": {
       "_optional": "the car position (logged for the route check)",

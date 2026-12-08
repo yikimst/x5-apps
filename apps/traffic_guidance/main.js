@@ -1,6 +1,17 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.44
+ * Traffic ETA (traffic_guidance) 0.6.88
+ *
+ * 0.6.88: the car clock (AutoTime current) is a change subscription, not read every 60 s (pollMs removed).
+ * 0.6.87: the ETA is also pushed to the cluster app (cluster_eta) over the socket /dev/shm/traffic_guidance/eta.sock: each
+ * value written is sent as one JSON line, and a client that connects gets the last one at once. The file stays for STATUS.
+ * 0.6.86: the next turn (Guidance nextIntersection: the intersection's text and the car's distance) is watched and shown
+ * at the top of the ROUTE page. askTurns (the turn list) runs when the intersection changes or the distance to it jumps
+ * up by TURN_JUMP_M, not on a timer.
+ * 0.6.85: no timer runs while no TomTom route is live. The timers that ask or write while one is (the ETA file, the stop
+ * addresses, the incidents, the route's refresh and arrival calls) start when the route goes live and stop when it ends
+ * (routeTimers). syncMode runs on the events that can change the route: the Guidance state, the destination
+ * (finalDestinationInfo) and the TomTom setting (tomtomRoute).
  *
  * Starts with the car (autostart). With no destination in BMW navigation it stays idle: the Guidance signal is the only
  * one watched, Positioning is off, no route is kept and nothing asks the API.
@@ -19,6 +30,7 @@
 const mgu = require('./kit/mgu');
 const fs = require('fs');
 const https = require('https');
+const net = require('net');
 const path = require('path');
 const TG = require('./traffic');
 const TN = require('./turns');
@@ -152,6 +164,36 @@ const ETA_PATH = '/tmp/traffic_guidance_eta.json';
 // the LOG line writer; set in start() once the controller exists (publishEta runs outside start())
 let note = () => {};
 let etaKey = '', etaWrittenAt = 0, etaPub = 'not yet';   // etaPub: the last write to the cluster's file, for STATUS
+// 0.6.87: the socket to the cluster app. Each value publishEta writes goes out as one JSON line; a client that connects
+// gets the last one at once. The directory is made here; the socket is shared with the OAP group tm_oap_app.
+const ETA_SOCK_DIR = '/dev/shm/traffic_guidance', ETA_SOCK = ETA_SOCK_DIR + '/eta.sock';
+const etaClients = new Set();
+let etaLastLine = JSON.stringify({ active: false, at: 0 }) + '\n';
+function groupGid(name) {
+    try {
+        const line = fs.readFileSync('/etc/group', 'utf8').split('\n').find((l) => l.split(':')[0] === name);
+        return line ? parseInt(line.split(':')[2], 10) : null;
+    } catch (e) { return null; }
+}
+function etaServe() {
+    try { fs.mkdirSync(ETA_SOCK_DIR, { recursive: true }); } catch (e) { /* exists */ }
+    try { fs.unlinkSync(ETA_SOCK); } catch (e) { /* none yet */ }
+    const srv = net.createServer((c) => {
+        etaClients.add(c);
+        c.on('error', () => {});
+        c.on('close', () => etaClients.delete(c));
+        c.write(etaLastLine);
+    });
+    srv.on('error', (e) => note('eta socket: ' + (e && e.code ? e.code : e)));
+    srv.listen(ETA_SOCK, () => {
+        const gid = groupGid('tm_oap_app');
+        try { if (gid !== null) fs.chownSync(ETA_SOCK, -1, gid); fs.chmodSync(ETA_SOCK, 0o660); }
+        catch (e) { try { fs.chmodSync(ETA_SOCK, 0o666); } catch (x) { /* ignore */ } note('eta socket: mode left open (' + (e && e.code ? e.code : e) + ')'); }
+        note('eta socket listening: ' + ETA_SOCK);
+    });
+}
+etaServe();
+
 function publishEta(ttFn) {
     try {
         const now = Date.now();
@@ -170,6 +212,8 @@ function publishEta(ttFn) {
         fs.writeFileSync(ETA_PATH + '.tmp', out);
         fs.renameSync(ETA_PATH + '.tmp', ETA_PATH);
         fs.chmodSync(ETA_PATH, 0o644);
+        etaLastLine = out + '\n';
+        etaClients.forEach((c) => { try { c.write(etaLastLine); } catch (e) { /* a client that went away */ } });
         etaPub = 'written, active ' + v.active;
     } catch (e) {
         // the cluster app keeps its last value; the failure is shown on STATUS and in the LOG
@@ -322,8 +366,65 @@ mgu.run({
         }
 
         // the mode follows BMW navigation: guiding -> position on and the route kept; otherwise idle
+        // 0.6.85: the timers that poll only while a TomTom route is live (liveRoute and TomTom on): the ETA file (2 s), the
+        // turn question to the car (2 s), the stop addresses (5 s) and the incidents (10 s). Started when the route goes live,
+        // stopped when it ends. At the route's end one publish writes the ETA file as inactive (the cluster hides its box).
+        // 0.6.86: the next turn from BMW navigation (Guidance nextIntersection). Its text is read from the description's
+        // text elements (whatever their nesting); its distance is the car's own string, else the raw number.
+        let lastNextKey = '';
+        const TURN_JUMP_M = 100;   // the distance to the next turn grows by this much at once: a turn was passed
+        function textOf(x, depth) {
+            if (!x || typeof x !== 'object' || (depth || 0) > 5) return '';
+            let out = '';
+            Object.keys(x).forEach((k) => {
+                const val = x[k];
+                if (typeof val === 'string' && /text/i.test(k)) out += val + ' ';
+                else if (val && typeof val === 'object') out += textOf(val, (depth || 0) + 1);
+            });
+            return out;
+        }
+        function nextTurnOf(v) {
+            const o = Array.isArray(v) ? v[0] : v;
+            if (!o || typeof o !== 'object') return null;
+            const text = textOf(o.intersection || o, 0).replace(/\s+/g, ' ').trim();
+            const d = o.distance || {};
+            const shown = typeof d.distance === 'string' && d.distance ? d.distance
+                : (typeof d.rawDistance === 'number' ? Math.round(d.rawDistance) + '' : '');
+            return { text: text, shown: shown, m: typeof d.rawDistance === 'number' ? d.rawDistance : null };
+        }
+        // the next turn to show: only while a route is live and the value is recent
+        function nextTurnNow(now) {
+            if (!live.nextTurn || now - live.nextTurnAt > 60000 || !liveRoute()) return null;
+            return live.nextTurn;
+        }
+        let routeOn = null, routeTimerList = [];
+        // the route's own time work (controller.tick: the refresh every 5 min and the calls before arrival), while it is live
+        function routeTick() {
+            controller.tick();
+            controller.refreshLabel();
+        }
+        function routeTimers(on) {
+            if (on) {
+                if (routeTimerList.length) return;
+                routeTimerList = [
+                    setInterval(() => publishEta(now => (tomtomOn() ? ttRoute(now) : null)), 2000),
+                    setInterval(lookupAddresses, 5000),
+                    setInterval(incidentTick, 10000),
+                    setInterval(routeTick, 10000),
+                ];
+            } else {
+                routeTimerList.forEach((t) => clearInterval(t));
+                routeTimerList = [];
+            }
+        }
         function syncMode() {
-            if (liveRoute() && tomtomOn()) {
+            const on = !!(liveRoute() && tomtomOn());
+            if (on !== routeOn) {
+                routeOn = on;
+                routeTimers(on);
+                if (!on) publishEta(() => null);   // also at the first check: an ETA file left by an earlier run is cleared
+            }
+            if (on) {
                 startPosition();
                 controller.tick();
                 controller.refreshLabel();
@@ -398,6 +499,8 @@ mgu.run({
             const ageS = Math.round((now - dataAt) / 1000);
             const cv = shifted(ctx.canvas(W, H).clear(t.bg));
             tabs(cv, t);
+            const nt = nextTurnNow(now);
+            if (nt && (nt.text || nt.shown)) cv.text('Next turn: ' + (nt.shown ? nt.shown + '  ' : '') + trim(nt.text, 70), 48, 100, 28, t.text, { font: 'bold' });
 
             if (stale) cv.raw.text('STALE: last data ' + ageS + ' s old', 1552, 56, 22, LEVEL.heavy.c, { align: 'right' });
 
@@ -575,14 +678,14 @@ mgu.run({
                 incState = 'failed: ' + (e && e.message ? e.message : e);
             }).then(() => { incBusy = false; });
         }
-        setInterval(() => {
+        function incidentTick() {
             const r = controller.route;
             if (!r) return;
             // the TomTom incident request: every 5 min. A new route in between (a turn passed) only places the incidents
             // already fetched on it: no request
             if (Date.now() - incAt > 300000) { incRoute = r; fetchIncidents(); }
             else if (r !== incRoute) { incRoute = r; if (incRaw.length) incList = INC.onRoute(incRaw, r.refPoints, 60); }
-        }, 10000);
+        }
         const SEVERITY_C = { 3: LEVEL.queue.c, 2: LEVEL.heavy.c, 1: LEVEL.slow.c };
         // the incidents ahead of the car, in order along the route (the widget shows the first three)
         function aheadIncidents() {
@@ -763,7 +866,6 @@ mgu.run({
                 controller.note('stop address failed: ' + (e && e.message ? e.message : e));
             }).then(() => { addrBusy = false; });
         }
-        setInterval(lookupAddresses, 5000);
 
         // touch: a drag on the EVENTS page scrolls the list (the kit gives the whole gesture when true is returned)
         if (ctx.onTouch) ctx.onTouch((phase, x, y) => {
@@ -857,7 +959,7 @@ mgu.run({
         applyTz();
         ctx.signals.watch('com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime', 'Inst1', {
             current: (v) => setCarClock(v),
-        }, log, { pollMs: 60000 }).then((s2) => log.info('car clock ' + (s2 && s2.error ? 'error: ' + s2.error : 'subscribed')));
+        }, log).then((s2) => log.info('car clock ' + (s2 && s2.error ? 'error: ' + s2.error : 'subscribed')));
         // a test's result goes to the app's log (QR log) and to the LOG page, so it can be read on the car
         const both = (m) => { log.info(m); controller.note(m); };
         // The head unit's resolver does not reach the internet; an allowed app resolves names through the DNS servers
@@ -940,16 +1042,30 @@ mgu.run({
                 live.allDest = v;
                 maybeRoute();
             },
+            nextIntersection: (v) => {
+                const nt = nextTurnOf(v);
+                const prevM = live.nextTurn ? live.nextTurn.m : null;
+                live.nextTurn = nt;
+                live.nextTurnAt = Date.now();
+                // the turn list is asked when the intersection changes (a turn passed, or a new one ahead), or when the
+                // distance to it jumps up (a turn passed to the same name: the next one is farther than the last was)
+                const key = nt ? nt.text : '';
+                const jumped = prevM !== null && nt && nt.m !== null && nt.m - prevM > TURN_JUMP_M;
+                if (key !== lastNextKey || jumped) {
+                    lastNextKey = key;
+                    rawLog(log, 'nextIntersection', v);
+                    askTurns();
+                }
+            },
             finalDestinationInfo: (v) => {
                 rawLog(log, 'finalDestinationInfo', v);
                 live.dest = v;
                 live.destAt = Date.now();
+                syncMode();
                 maybeRoute();
             },
         }, log).then((s) => controller.note('guidance signal ' + (s.error ? 'error ' + s.error : 'subscribed')));
 
-        setInterval(syncMode, SYNC_MS);
-        setInterval(() => publishEta(now => (tomtomOn() ? ttRoute(now) : null)), 2000);
         // the turn list, asked once a second while a route runs. A turn passed: a new TomTom route from where the car is now
         let evProxy = null, evAsking = false, evFailedAt = -Infinity, evErr = '';
         function askTurns() {
@@ -973,7 +1089,6 @@ mgu.run({
                 })
                 .then(() => { evAsking = false; });
         }
-        setInterval(askTurns, 2000);   // (ttRoute, tomtomOn are defined in start())
         syncMode();
         // 4 ticks a second; a frame is drawn only when due: 1 s with a destination, 5 s without one. Scrolling and taps draw at once.
         ctx.loop('MAIN', 4, async () => {
