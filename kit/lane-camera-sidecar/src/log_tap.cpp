@@ -15,7 +15,13 @@ namespace {
 const size_t kKeep = 400;        // lines kept
 const size_t kLineMax = 240;     // a longer line is cut
 std::mutex g_mu;
-std::deque<std::string> g_lines;
+// 0.1.53: each line keeps its time as epoch seconds; the clock stamp is made when the line is shown, so it
+// follows the time zone the app sends (tz line), also for lines written before that.
+struct Line {
+    time_t t;
+    std::string text;
+};
+std::deque<Line> g_lines;
 std::string g_partial;
 std::function<void(const std::string &)> g_listener;   // 0.1.31
 int g_out = -1;                  // the original stderr
@@ -32,17 +38,20 @@ void write_all(int fd, const char *p, size_t n) {
     }
 }
 
+std::string shown(const Line &l) {
+    char stamp[16];
+    struct tm tm;
+    localtime_r(&l.t, &tm);
+    std::strftime(stamp, sizeof stamp, "%H:%M:%S ", &tm);
+    return std::string(stamp) + l.text;
+}
+
 void push_line(std::vector<std::string> *fresh) {
     if (g_partial.empty()) return;
-    char stamp[16];
-    time_t t = time(nullptr);
-    struct tm tm;
-    localtime_r(&t, &tm);
-    std::strftime(stamp, sizeof stamp, "%H:%M:%S ", &tm);
-    std::string line = stamp + g_partial.substr(0, kLineMax);
+    Line l{time(nullptr), g_partial.substr(0, kLineMax)};
     g_partial.clear();
-    g_lines.push_back(line);
-    if (fresh) fresh->push_back(line);
+    if (fresh) fresh->push_back(shown(l));
+    g_lines.push_back(l);
     if (g_lines.size() > kKeep) g_lines.pop_front();
 }
 
@@ -92,7 +101,7 @@ std::string LogTap::dump(size_t max_lines) const {
     if (g_lines.empty()) return "(no sidecar log lines yet)\n";
     size_t n = g_lines.size() < max_lines ? g_lines.size() : max_lines;
     std::string out;
-    for (size_t i = g_lines.size() - n; i < g_lines.size(); ++i) out += g_lines[i] + "\n";
+    for (size_t i = g_lines.size() - n; i < g_lines.size(); ++i) out += shown(g_lines[i]) + "\n";
     return out;
 }
 
