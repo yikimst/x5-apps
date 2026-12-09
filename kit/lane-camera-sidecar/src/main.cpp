@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // 0.1.46: rear check: the minimum box height is 0.06 of the half (29 rows, was 0.10): farther vehicles count.
+// 0.1.49: rear zones (DetectRule::zone_left, zone_right) extended to the frame edges; the right one is mirrored for the left.
+// 0.1.49: side zones (DetectRule::side_zone_left, side_zone_right) replace the side band; the left one is mirrored.
 // 0.1.48: the UI app sends the car's local offset ("tz" line, minutes); the log and status times use it.
 // 0.1.47: log and status times in America/Los_Angeles (POSIX TZ rule with daylight saving).
 // 0.1.45: the sampling rate (5, 3 or 2 fps per recorder pair) is set by the UI app ("fps" line on the command socket),

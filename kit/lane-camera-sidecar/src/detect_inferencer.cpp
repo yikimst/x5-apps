@@ -44,10 +44,11 @@ float DetectInferencer::height_rows(const Detection &d) const {
     return (d.y2 - d.y1) * (float)(rule_.roi_r1 - rule_.roi_r0) / (float)h_;
 }
 
-bool DetectInferencer::in_band(const Detection &d) const {
+bool DetectInferencer::in_band(const Detection &d, int half) const {
     if (!is_vehicle(d.cls) || d.score < conf_) return false;
-    const float by = bottom_frac(d);
-    return by >= rule_.band_y1 && by <= rule_.band_y2;
+    const float bx = (d.x1 + d.x2) * 0.5f / (float)w_;   // bottom-centre, fraction of the width
+    const std::vector<Point> &zone = half == 0 ? rule_.side_zone_left : rule_.side_zone_right;
+    return in_zone(bx, bottom_frac(d), zone);
 }
 
 bool DetectInferencer::qualifies(const Detection &d, Blinker side) const {
@@ -89,7 +90,7 @@ Verdict DetectInferencer::infer(const std::vector<Frame> &frames, Blinker side) 
         if (hit) rear_hits++;
     }
 
-    // side pictures: band check on the half of the signalled side
+    // side pictures: side-zone check on the half of the signalled side
     size_t side_hits = 0;
     double side_best = 0.0;
     for (size_t i = 0; i < sides.size(); ++i) {
@@ -101,7 +102,7 @@ Verdict DetectInferencer::infer(const std::vector<Frame> &frames, Blinker side) 
         for (int half = 0; half < 2; ++half) {
             nv12_roi_chw_into(f, half, w_, h_, rule_.roi_r0, rule_.roi_r1, chw_);
             for (const Detection &d : det_.detect(chw_, w_, h_)) {
-                if (half == side_half && in_band(d)) {
+                if (half == side_half && in_band(d, half)) {
                     hit = true;
                     if (d.score > side_best) side_best = d.score;
                 }
@@ -147,7 +148,7 @@ bool DetectInferencer::side_hit(const Frame &f, Blinker side, double *score) {
     bool hit = false;
     double best = 0.0;
     for (const Detection &d : det_.detect(chw_, w_, h_)) {
-        if (!in_band(d)) continue;
+        if (!in_band(d, half)) continue;
         hit = true;
         if (d.score > best) best = d.score;
     }
