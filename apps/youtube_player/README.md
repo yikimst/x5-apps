@@ -37,8 +37,8 @@ main.js drawFrame ─> screen.js(screens.js 그리기) ─> renderd.js(RenderCli
 | `screen.js` | `screens.js`를 `record.js`로 그려 한 프레임을 만듭니다 (Recorder 재사용) |
 | `renderd.js`, `record.js`, `canvas.js`, `fonts.js`, `LICENSE` | 렌더러 kit 사본 (VIDEO op 19 지원). `fonts.js`만 폰트 경로를 `kit/fonts`로 바꿨습니다 |
 | `yt-dlp.wad` | yt-dlp zipapp. 차에서는 mgu-python으로 실행 (SHA-256 `72dc239e…b26d`) |
-| `ffmpeg.wad` | 정적 ffmpeg 바이너리 (`ffmpeg/build.sh`로 빌드, `--disable-network`) |
-| `ffmpeg/` | ffmpeg 빌드 스크립트와 README (`build.sh`, `README.md`, `.gitignore`의 `build/`는 커밋하지 않음) |
+| `ffmpeg.wad` | 정적 ffmpeg 바이너리 (`kit/youtube-ffmpeg/build.sh`로 빌드, `--disable-network`) |
+| `kit/youtube-ffmpeg/` (앱 밖) | ffmpeg 빌드 스크립트 `build.sh`, README, `.gitignore`(`build/`). 빌드 결과를 `apps/youtube_player/ffmpeg.wad`로 복사합니다. 앱 밖에 둔 이유: `build.py`가 앱 하위 폴더를 모두 `.pack`으로 묶기 때문입니다 |
 | `icon.png` | 앱 아이콘 140×140 PNG (YouTube 로고, 원본 980×980 WebP를 축소). 빌드 스크립트가 `apps/<id>/icon.png`를 아이콘 원본으로 씁니다 |
 | `data/ntfy.json` | 삭제됨. 토픽은 `main.js`의 `NTFY_TOPIC` 상수로 옮겼습니다 |
 
@@ -201,19 +201,18 @@ main.js drawFrame ─> screen.js(screens.js 그리기) ─> renderd.js(RenderCli
 
 ## 알려진 문제
 
-1. **`ffmpeg/` 폴더가 빌드에 들어갈 수 있습니다.** `build.py`는 앱 루트의 하위 폴더를 모두 JSON 전용 `.pack`으로 묶습니다. `ffmpeg/`에는 `build/`(FFmpeg 소스 tar.xz와 빌드 트리, 바이너리 포함)가 있어서 빌드가 느려지거나 실패할 수 있습니다. 빌드 전에 `ffmpeg/`를 앱 밖으로 옮기거나 제외 규칙을 추가해야 합니다. 이번 커밋에서는 옮기지 않았습니다.
-2. **재생 중 멈춤 감시가 없습니다.** 네트워크가 멈추면 ffmpeg가 입력을 기다리며 계속 남아 있습니다. 재생 시간 초과 감시를 넣어야 합니다.
-3. **직링크 만료는 30분 재추출로만 막습니다.** 만료된 URL로 HTTP 403이 오면 `ERROR`로 끝납니다 (자동 재추출은 없습니다).
-4. **302 리다이렉트를 따르지 않습니다.** 응답이 200이 아니면 실패로 끝납니다.
-5. **`NTFY_TOPIC`은 저장소에 있습니다.** 토픽이 알려지면 누구나 링크를 보낼 수 있습니다.
-6. **오디오 포커스와 PCM 출력은 구현되지 않았습니다.**
-7. **화면 배치(PLACE)와 제목 줄 제거의 여백**은 차에서 확인하지 않았습니다.
-8. 속도 단위가 km/h라는 가정(`lane_change_alert`와 같은 전제)은 차에서 확인하지 않았습니다.
+1. **재생 중 멈춤 감시가 없습니다.** 네트워크가 멈추면 ffmpeg가 입력을 기다리며 계속 남아 있습니다. 재생 시간 초과 감시를 넣어야 합니다.
+2. **직링크 만료는 30분 재추출로만 막습니다.** 만료된 URL로 HTTP 403이 오면 `ERROR`로 끝납니다 (자동 재추출은 없습니다).
+3. **302 리다이렉트를 따르지 않습니다.** 응답이 200이 아니면 실패로 끝납니다.
+4. **`NTFY_TOPIC`은 저장소에 있습니다.** 토픽이 알려지면 누구나 링크를 보낼 수 있습니다.
+5. **오디오 포커스와 PCM 출력은 구현되지 않았습니다.**
+6. **화면 배치(PLACE)와 제목 줄 제거의 여백**은 차에서 확인하지 않았습니다.
+7. 속도 단위가 km/h라는 가정(`lane_change_alert`와 같은 전제)은 차에서 확인하지 않았습니다.
 
 ## 빌드와 배포
 
 - 빌드: WSL 또는 PC에서 `kit/tools/build.py`를 씁니다 (`mgu-repo.json`). 배포는 GitHub로 합니다 (`dist/`로 배포하지 않습니다).
-- 빌드 전에 "알려진 문제 1"을 확인합니다.
+- ffmpeg 바이너리는 `kit/youtube-ffmpeg/README.md`대로 Docker에서 빌드한 뒤 `ffmpeg.wad`로 복사합니다.
 - 커밋은 요청이 있을 때만 합니다. 푸시는 사용자가 직접 합니다.
 
 ## 변경 이력

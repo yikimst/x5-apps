@@ -282,9 +282,9 @@ mgu.run({
 
         function startPlayback(streamUrl) {
             if (play) return;
-            const ffmpegBin = path.join(__dirname, 'ffmpeg.wad');   // the static ffmpeg (ffmpeg/build.sh), at the app root
+            const ffmpegBin = path.join(__dirname, 'ffmpeg.wad');   // the static ffmpeg (kit/youtube-ffmpeg/build.sh), copied to the app root
             if (!fs.existsSync(ffmpegBin)) {
-                setPhase('ERROR', 'ffmpeg.wad is missing (see ffmpeg/README.md)');
+                setPhase('ERROR', 'ffmpeg.wad is missing (see kit/youtube-ffmpeg/README.md)');
                 return;
             }
             const servers = readDnsServers(ctx.dataDir);

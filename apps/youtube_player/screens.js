@@ -6,7 +6,7 @@
  */
 const DESIGN = { w: 1600, h: 520 };
 
-// the video area: the decoder's output size (ffmpeg/build.sh and playback.js: 854 x 480 at 30 fps)
+// the video area: the decoder's output size (kit/youtube-ffmpeg/build.sh and playback.js: 854 x 480 at 30 fps)
 const VIDEO = { id: 1, x: 48, y: 20, w: 854, h: 480 };
 
 const COLORS = { bg: '#000000', text: '#f2f2f2', dim: '#8b9099', track: '#2a2d33' };
