@@ -493,9 +493,12 @@ int main(int argc, char **argv) {
         if (r.hit || warn != last_warn || r.t_s - last_log_s >= 1.0) {   // the log: changes, hits, and once a second
             last_warn = warn;
             last_log_s = r.t_s;
+            // 0.1.69: a picture that FFmpeg gave after the GPU failed also says why the GPU failed
+            const std::string dec_txt = r.decoded ? (r.gpu_why.empty() ? std::string("ok") : "ok, GPU: " + r.gpu_why)
+                                                  : "no picture, " + r.why;
             std::fprintf(stderr, "%s analysis %lu: %s, %s hit %d, score %.2f, decode %.0f ms (%s), infer %.1f ms, side %s\n",
                          r.decoder, analysed, warn ? "WARN" : "clear", r.pair == 0 ? "rear" : "side", r.hit ? 1 : 0, r.score,
-                         r.decode_ms, r.decoded ? "ok" : ("no picture, " + r.why).c_str(), r.infer_ms,
+                         r.decode_ms, dec_txt.c_str(), r.infer_ms,
                          r.side == Blinker::Left ? "left" : (r.side == Blinker::Right ? "right" : "none"));
         }
     }

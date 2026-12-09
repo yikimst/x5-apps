@@ -27,5 +27,5 @@ private:
     size_t scan_ = 0;               // where the next search for a start code resumes (nothing before it is searched again)
     StreamPicture cur_;
     bool open_ = false;
-    bool skip_ = false;             // NAL units are skipped until the next AUD (after drop_picture)
+    bool skip_ = false;             // NAL units are skipped until the next picture starts (after drop_picture, 0.1.66)
 };

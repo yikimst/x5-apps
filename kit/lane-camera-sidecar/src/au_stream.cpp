@@ -14,15 +14,19 @@ const size_t kMaxPending = 1u << 20;   // input without a usable start code is d
 void AnnexBStream::take_nal(const uint8_t *p, size_t len, std::vector<StreamPicture> &out) {
     if (len == 0) return;
     const int type = p[0] & 0x1f;
+    const bool slice = type == 1 || type == 5;
+    const bool first_slice = slice && len > 1 && (p[1] & 0x80);
     if (skip_) {                    // the rest of a damaged picture
-        if (type != 9) return;
+        // 0.1.66: the camera's stream has no AUD, so the damaged picture ends at the next picture's start: an AUD,
+        // a parameter set, a SEI (the recovery point of an intra picture) or its first slice. Waiting only for an
+        // AUD dropped every NAL after a lost packet, so no picture was ever made again (status: nocam).
+        const bool next_picture = type == 9 || type == 6 || type == 7 || type == 8 || first_slice;
+        if (!next_picture) return;
         skip_ = false;
     }
-    const bool slice = type == 1 || type == 5;
     // a new picture starts at an AUD, or, in a stream without AUDs (the camera's RTP stream), at a parameter
     // set, a SEI or a first slice (first_mb_in_slice == 0: the first bit of the slice header is 1) once the
     // picture has a slice: the picture before it is complete
-    const bool first_slice = slice && len > 1 && (p[1] & 0x80);
     const bool new_pic = type == 9 || (cur_.slices > 0 && (type == 6 || type == 7 || type == 8 || first_slice));
     if (!open_ || new_pic) {
         if (open_ && cur_.slices > 0) out.push_back(std::move(cur_));

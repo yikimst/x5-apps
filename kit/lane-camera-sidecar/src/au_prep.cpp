@@ -51,7 +51,23 @@ bool is_intra_picture(const std::vector<uint8_t> &annexb) {
     return false;
 }
 
-std::vector<uint8_t> prepare_picture(const std::vector<uint8_t> &annexb) {
+std::vector<uint8_t> prepare_picture(const std::vector<uint8_t> &input) {
+    // 0.1.67: an access unit delimiter (AUD) first, unless the picture has one. The camera's stream has no AUDs, so the
+    // decoder could not tell where a picture ends; with the AUD each picture is complete when it is fed.
+    static const uint8_t kAud[] = {0x00, 0x00, 0x00, 0x01, 0x09, 0xF0};
+    std::vector<uint8_t> with_aud;
+    {
+        const std::vector<size_t> first = start_codes(input);
+        const bool has_aud = !first.empty() && first[0] < input.size() && (input[first[0]] & 0x1f) == 9;
+        if (has_aud) {
+            with_aud = input;
+        } else {
+            with_aud.reserve(input.size() + sizeof kAud);
+            with_aud.insert(with_aud.end(), kAud, kAud + sizeof kAud);
+            with_aud.insert(with_aud.end(), input.begin(), input.end());
+        }
+    }
+    const std::vector<uint8_t> &annexb = with_aud;
     if (!is_intra_picture(annexb)) return annexb;
     // recovery point SEI: 06 (SEI), 06 (recovery point), 01 (size), C4 (ue(0), exact=1, broken=0, slice group 0), 80
     static const uint8_t kRecoveryPoint[] = {0x00, 0x00, 0x00, 0x01, 0x06, 0x06, 0x01, 0xC4, 0x80};

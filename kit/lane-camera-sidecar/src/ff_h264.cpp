@@ -302,7 +302,10 @@ int FfH264Decoder::decode(const uint8_t *data, size_t n, FrameFn fn, void *user)
     av_packet_unref(pkt);
     if (r == AVERROR(EAGAIN) && ++errors_ <= 3) std::fprintf(stderr, "decoder: picture not accepted after drain\n");
     if (r < 0 && r != AVERROR(EAGAIN)) {
+        // 0.1.68: a refused picture leaves the decoder's buffered state behind; flush it, so the next picture
+        // (an intra one with its recovery point) starts clean instead of failing on the same leftovers
         if (++errors_ <= 3) std::fprintf(stderr, "decoder: picture refused, error %d\n", r);
+        avcodec_flush_buffers(ctx);
         return frames;
     }
     frames += drain();

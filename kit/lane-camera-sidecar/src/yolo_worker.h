@@ -63,6 +63,9 @@ struct SampleResult {
     Blinker side = Blinker::None;   // the side the check was for
     const char *decoder = "none";   // 0.1.62: MSDK or FFmpeg, the decoder that gave this sample's picture (or tried it)
     std::string why;                // 0.1.63: why no picture came out (empty when decoded)
+    bool gpu_tried = false;         // 0.1.67: the GPU (MSDK) decoder was asked for this picture
+    bool gpu_ok = false;            // 0.1.67: the GPU gave the picture itself (no fallback needed)
+    std::string gpu_why;            // 0.1.69: why the GPU gave no picture (set when it failed, also if FFmpeg then gave one)
 };
 
 // Results from the workers to the main thread.
@@ -122,6 +125,8 @@ private:
 
     // 0.1.43: timing window (reset every kStatEvery samples)
     unsigned long stat_n_ = 0, stat_ok_ = 0;
+    unsigned long stat_gpu_n_ = 0, stat_gpu_ok_ = 0;   // 0.1.67: GPU tries and GPU pictures in the timing window
+    std::map<std::string, unsigned long> stat_gpu_why_;   // 0.1.69: the GPU's no-picture reasons in the timing window
     double stat_dec_sum_ = 0.0, stat_dec_max_ = 0.0, stat_inf_sum_ = 0.0, stat_inf_max_ = 0.0;
     std::map<std::string, unsigned long> stat_why_;   // 0.1.63: no-picture reasons in the timing window
     std::vector<double> bench_dec_, bench_inf_;   // 0.1.44: every sample of the --bench-live run

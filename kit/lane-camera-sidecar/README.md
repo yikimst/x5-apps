@@ -1095,3 +1095,42 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 확인: 호스트에서 `src/detect_inferencer.cpp`를 직접 include하는 시험(정사각 존 기준)을 돌렸습니다. 안에 있음, 변에 닿음, 멀리 떨어짐, 변만 가로지름, 존 위쪽, 존 전체를 감쌈, 존 바로 아래: 7개 전부 기대값과 같았습니다. 문법 검사는 `-std=c++14 -Wall -Wextra -Werror`로 통과했습니다.
 - 주의: 교집합 판정은 전에 비해 히트가 늘어납니다(박스가 존 가장자리를 스치기만 해도 경고). 차에서 경고 빈도가 늘었는지 로그의 `WARN` 줄과 `side hit`/`rear hit` 개수로 확인합니다.
 - 이 변경은 커밋하지 않았습니다. 사이드카 버전 0.1.65.
+
+## 0.1.66: 손상된 그림을 버린 뒤 카메라 그림이 다시 나오지 않던 문제
+
+- 증상(차, 12:05:53): `camera: packet lost (2 missing so far), damaged picture dropped (1 so far), 1 NAL unit(s) cut` 뒤로 분석 줄이 끊겼습니다. 상태 화면은 `state nocam, recv 1, analyse none`, 입력은 `receive on, none`이고, DR 수신기는 `receiving picture data`였습니다. 즉 패킷은 들어오는데 사이드카가 그림을 하나도 만들지 못했습니다.
+- 원인: 패킷이 빠지면 `drop_picture()`가 `skip_`을 켜고, 그 상태에서는 AUD(NAL 9)가 올 때까지 모든 NAL을 버립니다. 그런데 카메라 RTP 스트림에는 AUD가 없습니다(0.1.55 주석의 가정). 그래서 한 번 손상되면 다음 그림이 시작될 기회가 없었습니다.
+- 고침: 손상된 그림은 다음 그림의 시작에서 끝나는 것으로 봅니다. 시작 표시는 AUD, SPS(7), PPS(8), SEI(6, 복구 지점), 또는 첫 슬라이스(`first_mb_in_slice == 0`)입니다. 복구 SEI는 인트라 그림 앞에 붙으므로(0.1.55) 여기서 다시 시작하면 그림이 디코더에 들어갑니다.
+- 확인: `make host`(-Werror)와 `au_stream.cpp` 문법 검사는 통과했습니다. 실제 차 스트림으로는 아직 확인하지 않았습니다.
+- 알고 있는 것: `make stream-test`에서 `RTP: lost fragment ...` 검사 하나가 이 변경 전 HEAD에서도 똑같이 실패합니다. 이번 변경 때문이 아니며, 원인은 아직 보지 않았습니다.
+- 차에서 확인할 것: 같은 상황에서 `state nocam`이 풀리고 분석 줄이 다시 찍히는지, 그리고 손상 그림 이후 `decode` 실패 줄이 늘지 않는지.
+
+## 0.1.67: AUD 삽입과 GPU 성공 횟수 로그
+
+- 확인된 현상(차, 12:13): MSDK와 FFmpeg 분석 줄이 두 번에 한 번씩 번갈아 나왔습니다. GPU가 그림의 절반 정도를 못 내고(`MORE_DATA: picture taken, no frame out`), 그 그림은 FFmpeg가 대신 디코드한 것입니다. 타이밍 줄의 `(50 decoded)`는 합계라서 GPU가 얼마나 실패했는지 보이지 않았습니다.
+- 가설: 카메라 스트림에는 AUD가 없어서 MSDK가 그림이 끝난 것을 다음 그림이 올 때까지 알 수 없고, 그래서 출력이 한 장씩 밀립니다. (확인되지 않은 가설입니다.)
+- 고침 1: `prepare_picture`가 그림마다 AUD(NAL 9)를 맨 앞에 넣습니다. 이미 AUD가 있으면 그대로 둡니다. 복구 SEI는 AUD 뒤, 첫 슬라이스 앞에 들어갑니다. MSDK 디코드와 GPU가 실패했을 때의 FFmpeg 대체 디코드가 이 함수를 씁니다. FFmpeg를 주 디코더로 쓸 때는 원래 그림을 그대로 넘깁니다(0.1.67에서 바꾸지 않았습니다).
+- 고침 2: 타이밍 줄 뒤에 `timing rear: GPU (MSDK) gave the picture for A of B samples, FFmpeg for the rest`를 찍습니다. B는 GPU를 요청한 샘플 수, A는 GPU가 스스로 그림을 낸 수입니다.
+- 차에서 볼 것: (1) GPU 성공 비율이 50%에서 올라가는지, (2) 올라가지 않으면 AUD를 넣어도 같은 `MORE_DATA`가 나는지, (3) 0.1.66의 멈춤 재발 여부.
+- 확인: `make host`(-Werror) 통과. 실제 디코더 결과는 차에서만 확인할 수 있습니다.
+
+## 0.1.68: 멈춤을 만들 수 있는 상태를 전부 점검
+
+0.1.66의 멈춤(손상 그림 뒤 AUD를 영영 기다림)과 같은 종류가 있는지 입력부터 디코더까지 다시 봤습니다.
+
+- `au_stream.cpp`: 손상 뒤 건너뛰기는 0.1.66에서 고쳤습니다. 주석의 "다음 AUD"도 "다음 그림의 시작"으로 고쳤습니다. 나머지 상태(`pending_`, `scan_`, `kMaxPicture`, `kMaxPending`)는 조건이 끝나면 풀리고, 되돌아가지 않는 상태는 없습니다.
+- `rtp_h264.cpp`: FU-A 조각 상태(`fu_active_`, `fu_buf_`)는 새 시작 조각, 패킷 손실, 끝 조각에서 모두 풀립니다. 손실은 `take_loss`로 한 번만 알립니다. 멈춤 원인은 아니었습니다.
+- `au_frame_num.cpp`: `next_`는 참조 그림에서만 올라가고, 보낸 그림이 없으면 그대로 둡니다. 손상으로 버린 그림은 세지 않으므로 멈춤 원인이 아니었습니다.
+- `msdk_decoder.cpp`: 오류가 나면 `hard_fail`로 디코더를 멈추고(`stop`), 다음 그림에서 다시 시작합니다. `open_ok`는 세션이 한 번 열리면 유지되므로, 세션이 열리지 못한 경우에만 FFmpeg로 넘어갑니다(시작 줄에 기록됨). 영구 정지는 없습니다.
+- `ff_h264.cpp`: 거부된 그림 뒤에 버퍼를 비우지 않아서, 남은 상태 때문에 같은 실패가 이어질 수 있었습니다. 0.1.68부터 거부 때 `avcodec_flush_buffers`를 호출합니다. 다음 그림(복구 SEI가 붙은 I 그림)부터 깨끗하게 시작합니다.
+- `yolo_worker.cpp`: 워커 루프에 샘플을 버리고 빠져나가는 경로는 없습니다. 디코더가 없으면 결과만 실패로 기록합니다.
+
+확인: `ff_h264.cpp`와 `au_stream.cpp`를 `-Werror`로 문법 검사했습니다(FFmpeg 헤더는 `build/ffmpeg-root/include`). 호스트 빌드는 통과했습니다. `make stream-test`는 0.1.65와 같이 `RTP: lost fragment` 검사 하나만 실패합니다(이 실패는 이번 변경과 무관하며 아직 원인을 보지 않았습니다). 차에서 손상 뒤 멈춤이 다시 나오는지가 최종 확인입니다.
+
+## 0.1.69: GPU가 그림을 못 낸 이유를 로그에 (FFmpeg가 대신 그림을 내도 남김)
+
+- 빠져 있던 것: 0.1.63의 노픽처 이유는 그림이 완전히 없을 때만 찍혔습니다. GPU가 실패하고 FFmpeg가 그림을 내면 GPU의 이유가 지워져서, 차에서 두 번에 한 번씩 나온 GPU 실패는 이유 없이 `FFmpeg analysis ... (ok)`로만 보였습니다.
+- 고침 1: GPU가 실패한 샘플은 GPU의 이유를 `gpu_why`에 따로 둡니다. FFmpeg가 그림을 내도 지우지 않습니다.
+- 고침 2: 분석 줄은 FFmpeg가 대신 낸 그림이면 `(ok, GPU: MORE_DATA: picture taken, no frame out)`처럼 GPU 이유를 붙입니다.
+- 고침 3: 타이밍 줄(50샘플마다)에 GPU 실패 이유별 개수를 찍습니다: `timing rear: GPU (MSDK) no picture: 23 x MORE_DATA: picture taken, no frame out; ...`. 0.1.67의 `GPU (MSDK) gave the picture for A of B` 줄과 함께 보면 GPU가 왜 못 냈는지 바로 나옵니다.
+- 확인: `make host`(-Werror) 통과. 차에서 확인할 것은 `GPU (MSDK) no picture:` 줄의 이유가 `MORE_DATA`인지, `VPP holds the frame`인지, 아니면 다른 이유인지입니다.

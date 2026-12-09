@@ -269,7 +269,11 @@ void YoloPairWorker::process(const SampleJob &job, Blinker side) {
     const std::vector<uint8_t> picture = renumber_.apply(job.annexb);
     if (d) r.decoder = d == hw_ ? "MSDK" : "FFmpeg";
     r.decoded = d && d->decode(picture, f);
+    r.gpu_tried = d && d == hw_;
+    r.gpu_ok = r.gpu_tried && r.decoded;
     if (!r.decoded && d) r.why = d->no_frame_reason();
+    // 0.1.69: the GPU's reason is kept even when FFmpeg then gives the picture (it was lost before)
+    if (r.gpu_tried && !r.decoded) r.gpu_why = r.why.empty() ? std::string("no reason given") : r.why;
     // 0.1.62: the GPU gave no picture (it waits for more input, or it failed): this picture goes to the software decoder
     // too. The software decoder can start only at an intra picture (with its recovery point SEI); a P picture needs the
     // pictures before it, which this decoder does not have when it is not the one in use.
@@ -301,6 +305,11 @@ void YoloPairWorker::account(const SampleResult &r) {
         if (bench_dec_.size() == g_bench_live) bench_report();
     }
     stat_dec_sum_ += r.decode_ms;
+    if (r.gpu_tried) {
+        ++stat_gpu_n_;
+        if (r.gpu_ok) ++stat_gpu_ok_;
+        else ++stat_gpu_why_[r.gpu_why];
+    }
     if (!r.decoded) ++stat_why_[r.why];
     if (r.decode_ms > stat_dec_max_) stat_dec_max_ = r.decode_ms;
     if (r.decoded) {
@@ -312,6 +321,20 @@ void YoloPairWorker::account(const SampleResult &r) {
     std::fprintf(stderr, "timing %s: %lu samples, decode avg %.1f max %.1f ms, infer avg %.1f max %.1f ms (%lu decoded)\n",
                  pair_ == 0 ? "rear" : "side", stat_n_, stat_dec_sum_ / stat_n_, stat_dec_max_,
                  stat_ok_ ? stat_inf_sum_ / stat_ok_ : 0.0, stat_inf_max_, stat_ok_);
+    if (stat_gpu_n_) {   // 0.1.67: how often the GPU itself gave the picture (the rest went to FFmpeg)
+        std::fprintf(stderr, "timing %s: GPU (MSDK) gave the picture for %lu of %lu samples, FFmpeg for the rest\n",
+                     pair_ == 0 ? "rear" : "side", stat_gpu_ok_, stat_gpu_n_);
+    }
+    if (!stat_gpu_why_.empty()) {   // 0.1.69: why the GPU gave no picture, in this window
+        std::string s;
+        for (const auto &kv : stat_gpu_why_) {
+            if (!s.empty()) s += "; ";
+            s += std::to_string(kv.second) + " x " + kv.first;
+        }
+        std::fprintf(stderr, "timing %s: GPU (MSDK) no picture: %s\n", pair_ == 0 ? "rear" : "side", s.c_str());
+        stat_gpu_why_.clear();
+    }
+    stat_gpu_n_ = stat_gpu_ok_ = 0;
     if (!stat_why_.empty()) {   // 0.1.63: the reasons for the samples without a picture, in this window
         std::string s;
         for (const auto &kv : stat_why_) {
