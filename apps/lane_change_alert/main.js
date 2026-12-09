@@ -25,6 +25,7 @@
  *       connection to the sidecar's event socket, which pushes each status change and log line as it happens (sidecar 0.1.31).
  * 0.1.78: the Log page text is twice as big (32 px, was 16): 9 rows, 88 characters a row, so it still fits the screen.
  * 0.1.77: * 0.1.77: the Log page shows every line in full: a long line wraps onto more rows (no cut at the right edge).
+ * 0.1.83: the Log page wraps at the panel's right edge (measured width), not at a fixed character count.
  * 0.1.76: * 0.1.76: the Status page's Sidecar row is shorter (recv, map), so it fits the row; the Analysis row is the sidecar's short line (sidecar 0.1.27).
  * 0.1.75: * 0.1.75: the speed unit is km/h end to end: the car signal is km/h (premise), the Settings threshold is km/h, the sidecar
  *       speed line is km/h. The raw-to-km/h scale is one named constant (CAR_SPEED_KMH_PER_RAW); no unit conversion is applied.
@@ -238,22 +239,41 @@ mgu.run({
 
         // the Log page: the sidecar's own log lines (its newest, read every second over the status socket, 0.1.73)
         // 0.1.77: every line in full; a line longer than LOG_CHARS wraps onto the next rows (continuation indented)
-        const LOG_CHARS = 88;
+        // 0.1.83: wrap by the measured width (the text ends at the panel's right edge), not by a character count
+        const LOG_TEXT_X = 76, LOG_TEXT_W = 1452, LOG_SIZE = 30;   // panel 48..1552, text from x 76, 24 px margin
+        let logMeasure = null;   // set by drawLog from the canvas's textWidth
+        function wrapLogLine(l) {
+            const measure = logMeasure || ((str) => str.length * 16);
+            const out = [];
+            let rest = l, indent = '';
+            while (measure(indent + rest) > LOG_TEXT_W) {
+                const room = LOG_TEXT_W - measure(indent);
+                let n = rest.length;
+                while (n > 1 && measure(rest.slice(0, n)) > room) n--;
+                let cut = rest.lastIndexOf(' ', n);
+                if (cut <= 0) cut = n;
+                out.push(indent + rest.slice(0, cut).replace(/ +$/, ''));
+                rest = rest.slice(cut).replace(/^ +/, '');
+                indent = '    ';
+            }
+            out.push(indent + rest);
+            return out;
+        }
         function logRows() {
             const out = [];
-            for (const l of sidecarLines)
-                for (let i = 0; i < l.length; i += LOG_CHARS) out.push((i ? '    ' : '') + l.slice(i, i + LOG_CHARS));
+            for (const l of sidecarLines) for (const r of wrapLogLine(l)) out.push(r);
             return out;
         }
         function drawLog(cv, t) {
             panel(cv, 48, 116, 1504);
+            logMeasure = (str) => cv.textWidth(str, LOG_SIZE);
             const rows = logRows();
             const n = rows.length, max = Math.max(0, n - LOG_ROWS);
             logY = Math.max(0, Math.min(max, logY));
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
             const state = sidecarLinesAt ? '' : ' (no answer from the sidecar)';
             cv.text('Sidecar log, rows ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 76, 150, 20, t.dim);
-            rows.slice(start, end).forEach((l, i) => cv.text(l, 76, 186 + i * LOG_LINE_H, 30, t.text));
+            rows.slice(start, end).forEach((l, i) => cv.text(l, LOG_TEXT_X, 186 + i * LOG_LINE_H, LOG_SIZE, t.text));
         }
         const stats = {
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
