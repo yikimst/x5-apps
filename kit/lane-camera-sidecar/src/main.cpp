@@ -165,7 +165,7 @@ void kick_status() {
 // 7th or 8th (the average is exact). The rate is saved as one line "fps=N".
 const int kPicturesPerS = 15;
 
-bool valid_fps(int v) { return v == 5 || v == 3 || v == 2; }
+bool valid_fps(int v) { return v == 5 || v == 4 || v == 3 || v == 2; }
 
 int load_fps(const std::string &path) {
     FILE *f = std::fopen(path.c_str(), "r");
@@ -410,7 +410,7 @@ int main(int argc, char **argv) {
             }
             if (line.compare(0, 4, "fps\t") == 0) {   // 0.1.45: the sampling rate from the UI app (5, 3 or 2 fps per pair)
                 const int v = std::atoi(line.c_str() + 4);
-                if (!valid_fps(v)) return std::string("err\tfps must be 5, 3 or 2\n");
+                if (!valid_fps(v)) return std::string("err\tfps must be 5, 4, 3 or 2\n");
                 if (v != feed.fps.load()) {   // saved only on a change (the app repeats the value now and then)
                     feed.fps = v;
                     std::fprintf(stderr, "sampling: %d fps per pair (saved)\n", v);
