@@ -11,6 +11,12 @@ void RtpH264::nal(const uint8_t *p, size_t len, std::vector<uint8_t> &out) {
     out.insert(out.end(), p, p + len);
 }
 
+void RtpH264::drop_fragments() {
+    if (fu_active_) discarded_++;
+    fu_active_ = false;
+    fu_buf_.clear();
+}
+
 bool RtpH264::feed(const uint8_t *p, size_t n, std::vector<uint8_t> &out) {
     if (n < 12 || (p[0] >> 6) != 2) return false;
     size_t off = 12 + 4 * (size_t)(p[0] & 0x0f);          // fixed header and CSRC list
@@ -28,9 +34,10 @@ bool RtpH264::feed(const uint8_t *p, size_t n, std::vector<uint8_t> &out) {
     const uint16_t seq = (uint16_t)((p[2] << 8) | p[3]);
     if (have_seq_) {
         const uint16_t gap = (uint16_t)(seq - last_seq_ - 1);
-        if (gap > 0 && gap < 1000) {                       // packets missing: a fragment in progress is broken
+        if (gap > 0 && gap < 1000) {                       // packets missing: a NAL unit cut by them is dropped
             lost_ += gap;
-            fu_active_ = false;
+            loss_pending_ = true;
+            drop_fragments();
         }
     }
     have_seq_ = true;
@@ -54,15 +61,19 @@ bool RtpH264::feed(const uint8_t *p, size_t n, std::vector<uint8_t> &out) {
     } else if (type == 28) {                               // FU-A: indicator, FU header, fragment
         if (len < 2) return true;
         const uint8_t fu = q[1];
-        if (fu & 0x80) {                                   // start: the NAL header is rebuilt from both headers
-            start_code(out);
-            out.push_back((uint8_t)((q[0] & 0xe0) | (fu & 0x1f)));
+        if (fu & 0x80) {                                   // start: a NAL unit still unfinished is dropped
+            drop_fragments();
+            fu_buf_.push_back((uint8_t)((q[0] & 0xe0) | (fu & 0x1f)));   // the NAL header rebuilt from both headers
             fu_active_ = true;
         } else if (!fu_active_) {
             return true;                                   // the start was lost: drop the rest of this NAL unit
         }
-        out.insert(out.end(), q + 2, q + len);
-        if (fu & 0x40) fu_active_ = false;                 // end
+        fu_buf_.insert(fu_buf_.end(), q + 2, q + len);
+        if (fu & 0x40) {                                   // end: the whole NAL unit is here, pass it on
+            nal(fu_buf_.data(), fu_buf_.size(), out);
+            fu_active_ = false;
+            fu_buf_.clear();
+        }
     }
     return true;
 }

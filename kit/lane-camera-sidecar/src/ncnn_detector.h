@@ -28,6 +28,9 @@ public:
     bool usable() const;
 
     std::vector<Detection> detect(const std::vector<float> &chw, int w, int h) override;
+    // 0.1.60: load the model in folder dir (or reuse it when another detector already has it loaded). Keeps the
+    // current model when the new one fails to load.
+    bool reload(const std::string &dir, std::string *err) override;
 
 private:
     struct Impl;

@@ -12,7 +12,6 @@
 // lane-camera-sidecar 0.1.42: threads get a 1 MB stack by default (was 8 MB); with the page lock the stacks were resident in full.
 // 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
 // 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
-// 0.1.39: the process's pages are locked in RAM (mlockall) so a warning never waits for a page-in.
 // 0.1.38: one shared ncnn model for both pair detectors; malloc arenas limited to 2 (0.1.37 below).
 // 0.1.37: camera (AVB) -> every third picture of each recorder pair (5 fps) -> one worker thread per
 // pair (own decoder and own YOLO11n INT8 320x160 detector, pinned to its own CPU: rear pair 9 checks the rear camera,
@@ -31,7 +30,6 @@
 #include <atomic>
 #include <cerrno>
 #include <pthread.h>
-#include <sys/mman.h>
 #include <unistd.h>
 #include <chrono>
 #include <condition_variable>
@@ -201,6 +199,7 @@ struct CameraFeed {
     std::atomic<int> fps{3};   // 0.1.45: samples per second per recorder pair (5, 3 or 2)
     int credit[2] = {0, 0};    // 0.1.45: fps is added per picture; a sample when it reaches kPicturesPerS
     unsigned long packets = 0, pictures = 0, recorder = 0;
+    unsigned long damaged = 0;   // 0.1.59: pictures dropped because a packet was lost
     bool sps_logged = false;
 };
 
@@ -210,6 +209,12 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     f->input->note_packet(now_s());
     f->annexb.clear();
     const bool rtp = f->rtp.feed(data, size, f->annexb);
+    if (f->rtp.take_loss()) {   // 0.1.59: a packet is missing: the picture being built is damaged, so it is dropped
+        f->stream.drop_picture();
+        if (f->damaged++ % 50 == 0)
+            std::fprintf(stderr, "camera: packet lost (%lu missing so far), damaged picture dropped (%lu so far), %lu NAL unit(s) cut\n",
+                         f->rtp.lost(), f->damaged, f->rtp.discarded());
+    }
     const uint8_t *in = rtp ? f->annexb.data() : data;   // a packet that is not RTP is taken as Annex B
     const size_t inn = rtp ? f->annexb.size() : size;
     if (!f->sps_logged) {   // the stream's size and rate, once, from its SPS (log only)
@@ -249,7 +254,7 @@ int main(int argc, char **argv) {
     mallopt(M_ARENA_MAX, 2);
 #endif
     // 0.1.42: every thread created from now on (std::thread uses the default attributes) gets a 1 MB stack instead of 8 MB.
-    // The stack is resident in full under the page lock (MCL_FUTURE), so the default was 8 MB of RAM per thread. 1 MB is far
+    // The stack used to be resident in full under the page lock, so the default was 8 MB of RAM per thread. 1 MB is far
     // above what the threads use (no deep recursion). If setting it fails, the default stays and the sidecar goes on.
     {
         pthread_attr_t attr;
@@ -257,16 +262,7 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "thread stack size: default kept (pthread_setattr_default_np failed)\n");
         pthread_attr_destroy(&attr);
     }
-    // 0.1.39: lock every page of the process (code, shared libraries, heap, the ring buffers) in RAM, now and later, so the
-    // kernel never swaps or drops a page of the sidecar (a page-in would delay a warning). Locks all pages, not a fixed 30 MB:
-    // the locked size is the resident size (expected 40-50 MB with the binary's code). Needs CAP_IPC_LOCK or a RLIMIT_MEMLOCK
-    // that covers it; if refused, the sidecar goes on unlocked and says so.
-#if defined(__linux__)
-    if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
-        std::fprintf(stderr, "mlockall failed (%s): running with unlocked pages\n", std::strerror(errno));
-    else
-        std::fprintf(stderr, "pages locked in RAM (mlockall)\n");
-#endif
+    // No page lock (mlockall removed): the kernel pages memory as usual, so untouched pages are not resident.
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
     std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status and log lines
@@ -314,26 +310,30 @@ int main(int argc, char **argv) {
     g_notifier = &notifier;
     std::thread([&notifier]() { notifier.run(); }).detach();
 
-    // one decoder and one detector per worker (each is used by one thread only)
-    std::unique_ptr<FrameDecoder> decoder[2];
-    for (int p = 0; p < 2; ++p) decoder[p].reset(new NullFrameDecoder());
+    // one decoder of each kind and one detector per worker (each is used by one thread only). 0.1.57: both decoders when
+    // built: the Intel Media SDK (GPU, 0.1.50) and FFmpeg (software); the UI's H/W GPU decoder setting picks one.
+    std::unique_ptr<FrameDecoder> hw_dec[2], sw_dec[2];
 #ifdef LCS_MSDK
-    // 0.1.50: the unit's Intel Media SDK (GPU), ridetube's ytdec settings; replaces ffmpeg in the unit build
     for (int p = 0; p < 2; ++p) {
         std::unique_ptr<MsdkFrameDecoder> md(new MsdkFrameDecoder());
         std::string err;
-        if (md->open(&err)) decoder[p] = std::move(md);
-        else std::fprintf(stderr, "decoder %d: %s\n", p, err.c_str());
+        if (md->open(&err)) hw_dec[p] = std::move(md);
+        else std::fprintf(stderr, "decoder %d (GPU): %s\n", p, err.c_str());
     }
 #endif
 #ifdef LCS_FFMPEG
     for (int p = 0; p < 2; ++p) {
         std::unique_ptr<FfFrameDecoder> ff(new FfFrameDecoder());
         std::string err;
-        if (ff->open(&err, true, false)) decoder[p] = std::move(ff);   // colour: the detector reads the chroma planes
-        else std::fprintf(stderr, "decoder %d: %s\n", p, err.c_str());
+        if (ff->open(&err, true, false)) sw_dec[p] = std::move(ff);   // colour: the detector reads the chroma planes
+        else std::fprintf(stderr, "decoder %d (software): %s\n", p, err.c_str());
     }
 #endif
+    // 0.1.60: the folder of the model folders (the default's parent), where the UI's INT8 / FP16 / FP32 choice is found
+    {
+        const size_t slash = model_dir.find_last_of('/');
+        set_model_root(slash == std::string::npos ? std::string() : model_dir.substr(0, slash + 1));
+    }
     std::unique_ptr<Detector> detector[2];
     for (int p = 0; p < 2; ++p) detector[p].reset(new NullDetector());
 #ifdef LCS_NCNN
@@ -361,8 +361,8 @@ int main(int argc, char **argv) {
     DetectInferencer engine_side(*detector[1], 320, 0.25f, 0.45f, rule);
 
     ResultQueue results;
-    YoloPairWorker worker_rear(0, cpu_rear, *decoder[0], engine_rear, input, results);
-    YoloPairWorker worker_side(1, cpu_side, *decoder[1], engine_side, input, results);
+    YoloPairWorker worker_rear(0, cpu_rear, hw_dec[0].get(), sw_dec[0].get(), engine_rear, input, results);
+    YoloPairWorker worker_side(1, cpu_side, hw_dec[1].get(), sw_dec[1].get(), engine_side, input, results);
     CameraFeed feed;
     feed.fps = load_fps(fps_path);
     std::fprintf(stderr, "sampling: %d fps per pair (%s)\n", feed.fps.load(), fps_path.c_str());
@@ -416,6 +416,15 @@ int main(int argc, char **argv) {
                     std::fprintf(stderr, "sampling: %d fps per pair (saved)\n", v);
                     if (!save_fps(fps_path, v)) std::fprintf(stderr, "sampling: could not save to %s\n", fps_path.c_str());
                 }
+                return std::string("ok\n");
+            }
+            if (line.compare(0, 8, "decoder\t") == 0) {   // the UI's H/W GPU decoder setting: 1 = GPU, 0 = software
+                set_decoder_hw(line.size() > 8 && line[8] == '1');
+                return std::string("ok\n");
+            }
+            if (line.compare(0, 6, "model\t") == 0) {   // 0.1.60: the UI's detection model (int8, fp16 or fp32)
+                std::string err;
+                if (!set_model_choice(line.substr(6), &err)) return std::string("err\t" + err + "\n");
                 return std::string("ok\n");
             }
             if (line.compare(0, 6, "speed\t") == 0) {   // the car speed from the UI app (kept for the status line)

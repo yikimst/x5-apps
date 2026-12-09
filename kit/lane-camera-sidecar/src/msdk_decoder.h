@@ -24,6 +24,10 @@ public:
     bool open(std::string *err);
     // Decodes one picture (access unit, Annex B). Returns false when no frame came out of it.
     bool decode(const std::vector<uint8_t> &annexb, Frame &out) override;
+    // False when the session did not open. A picture that fails does not make it unusable (0.1.58).
+    bool usable() const override;
+    // True when the last picture hit an error (not just "no frame yet").
+    bool failed_last() const override;
     // Closes the decoder and VPP so the next picture starts clean (the session stays open).
     void reset() override;
 

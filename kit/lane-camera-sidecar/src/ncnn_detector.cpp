@@ -3,6 +3,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
 
 #include "net.h"
 
@@ -12,8 +14,75 @@ const size_t kChannels = 84;   // 4 box values + 80 COCO classes (YOLO11n)
 
 }  // namespace
 
+// 0.1.60: the loaded models by folder. Both pair detectors use the same copy of a model; a model is freed when no
+// detector holds it any more (a switch to another model releases the previous one).
+namespace {
+
+std::mutex g_cache_m;
+std::map<std::string, std::weak_ptr<ncnn::Net>> g_cache;
+
+std::shared_ptr<ncnn::Net> load_net(const std::string &dir, int threads, std::string *err) {
+    std::lock_guard<std::mutex> g(g_cache_m);
+    auto it = g_cache.find(dir);
+    if (it != g_cache.end()) {
+        if (auto alive = it->second.lock()) return alive;
+    }
+    std::shared_ptr<ncnn::Net> net = std::make_shared<ncnn::Net>();
+    net->opt.use_vulkan_compute = false;   // CPU only: the head unit has no Vulkan
+    net->opt.num_threads = threads;
+    net->opt.use_packing_layout = true;
+    net->opt.flush_denormals = 3;   // 0.1.37: DAZ and FTZ on (no denormal stalls); no change measured on host
+
+    const std::string param = dir + "/model.ncnn.param";
+    const std::string bin = dir + "/model.ncnn.bin";
+    if (net->load_param(param.c_str()) != 0) {
+        if (err) *err = "load_param failed: " + param;
+        return nullptr;
+    }
+    if (net->load_model(bin.c_str()) != 0) {
+        if (err) *err = "load_model failed: " + bin;
+        return nullptr;
+    }
+    g_cache[dir] = net;
+    return net;
+}
+
+// 0.1.60: a new model must take the same input and give the (1, 84, N) output that detect() reads. Another shape
+// would fail every sample, so it is refused here and the current model stays.
+bool probe_net(ncnn::Net &net, int w, int h, std::string *err) {
+    ncnn::Mat in(w, h, 3);
+    in.fill(0.5f);
+    ncnn::Extractor ex = net.create_extractor();
+    if (ex.input("in0", in) != 0) {
+        if (err) *err = "input in0 not accepted at " + std::to_string(w) + "x" + std::to_string(h);
+        return false;
+    }
+    ncnn::Mat res;
+    if (ex.extract("out0", res) != 0) {
+        if (err) *err = "output out0 could not be computed";
+        return false;
+    }
+    // release the output and the extractor's blobs before the net can be freed (ncnn aborts otherwise)
+    const int rc = res.c, rh = res.h, rw = res.w;
+    res.release();
+    ex.clear();
+    size_t anchors = 0;
+    for (int s : {8, 16, 32}) anchors += static_cast<size_t>((h / s) * (w / s));
+    const bool rows_are_h = rc == 1 && static_cast<size_t>(rh) == kChannels;
+    const bool rows_are_c = static_cast<size_t>(rc) == kChannels && rh == 1;
+    if (!(rows_are_h || rows_are_c) || static_cast<size_t>(rw) != anchors) {
+        if (err) *err = "output shape differs from the detector's (expected 84 rows of " + std::to_string(anchors) + ")";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 struct NcnnDetector::Impl {
     std::shared_ptr<ncnn::Net> net;   // 0.1.38: shared between detectors opened with open_shared
+    std::string dir;                  // 0.1.60: the model folder of net
+    int threads = 1;
     bool loaded = false;
     ncnn::Mat in;                     // 0.1.40: the input picture, reused (create() keeps the memory when the size is the same)
     std::vector<float> flat;          // 0.1.40: the output rows, reused
@@ -38,22 +107,22 @@ bool NcnnDetector::open(const std::string &dir, int w, int h, float conf, float 
     conf_ = conf;
     iou_ = iou;
 
-    impl_->net = std::make_shared<ncnn::Net>();
-    impl_->net->opt.use_vulkan_compute = false;   // CPU only: the head unit has no Vulkan
-    impl_->net->opt.num_threads = threads;
-    impl_->net->opt.use_packing_layout = true;
-    impl_->net->opt.flush_denormals = 3;   // 0.1.37: DAZ and FTZ on (no denormal stalls); no change measured on host
+    std::shared_ptr<ncnn::Net> net = load_net(dir, threads, err);
+    if (!net) return false;
+    impl_->net = net;
+    impl_->dir = dir;
+    impl_->threads = threads;
+    impl_->loaded = true;
+    return true;
+}
 
-    const std::string param = dir + "/model.ncnn.param";
-    const std::string bin = dir + "/model.ncnn.bin";
-    if (impl_->net->load_param(param.c_str()) != 0) {
-        if (err) *err = "load_param failed: " + param;
-        return false;
-    }
-    if (impl_->net->load_model(bin.c_str()) != 0) {
-        if (err) *err = "load_model failed: " + bin;
-        return false;
-    }
+bool NcnnDetector::reload(const std::string &dir, std::string *err) {
+    if (usable() && impl_->dir == dir) return true;
+    std::shared_ptr<ncnn::Net> net = load_net(dir, impl_->threads, err);
+    if (!net) return false;   // the current model stays
+    if (!probe_net(*net, w_, h_, err)) return false;   // the current model stays
+    impl_->net = net;
+    impl_->dir = dir;
     impl_->loaded = true;
     return true;
 }
@@ -69,6 +138,8 @@ bool NcnnDetector::open_shared(const NcnnDetector &src, int w, int h, float conf
     conf_ = conf;
     iou_ = iou;
     impl_->net = src.impl_->net;   // same weights and options; the reference count keeps them alive
+    impl_->dir = src.impl_->dir;
+    impl_->threads = src.impl_->threads;
     impl_->loaded = true;
     return true;
 }

@@ -13,10 +13,20 @@
 #include <mutex>
 #include <vector>
 
+#include "au_frame_num.h"
 #include "detect_inferencer.h"
 #include "frame_decoder.h"
 #include "input_state.h"
 #include "lane_logic.h"
+
+// The UI's H/W GPU decoder setting: true = the Intel Media SDK decoder, false = the FFmpeg one (set by the 'decoder' line).
+void set_decoder_hw(bool hw);
+
+// 0.1.60: the folder that holds the model folders (with a trailing '/'), from the default or --model path.
+void set_model_root(const std::string &root);
+// 0.1.60: the UI's detection model: "int8", "fp16" or "fp32" (the 'model' line). Each worker switches its detector
+// between two samples; a model that fails to load keeps the previous one. false: unknown name or no root.
+bool set_model_choice(const std::string &name, std::string *err);
 
 // 0.1.44: --bench-live N (0 = off): work the live stream as if a request were on, N samples per pair, then report and exit.
 extern unsigned long g_bench_live;
@@ -61,7 +71,8 @@ private:
 class YoloPairWorker {
 public:
     // pair: 0 = rear (rear check), 1 = side (side check). cpu: CPU to pin to (-1 = not pinned).
-    YoloPairWorker(int pair, int cpu, FrameDecoder &decoder, DetectInferencer &engine, InputState &input,
+    // hw: the Intel Media SDK decoder, sw: the FFmpeg decoder (either may be null); the UI's setting picks one
+    YoloPairWorker(int pair, int cpu, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine, InputState &input,
                    ResultQueue &out);
     // camera thread: a sampled picture of this pair (never blocks for decoding)
     void push(SampleJob &&job);
@@ -72,12 +83,17 @@ public:
 private:
     void apply_request(bool active, Blinker side, double now);
     void process(const SampleJob &job, Blinker side);
+    void sync_model();                      // 0.1.60: switch this worker's detector to the model the UI asked for
+    FrameDecoder *pick_decoder();           // the decoder the UI's setting asks for, else the other one
     void account(const SampleResult &r);   // 0.1.43: timing window on stderr
     void bench_report();                    // 0.1.44: statistics of the --bench-live run, exits after both pairs
 
     int pair_;
     int cpu_;
-    FrameDecoder &decoder_;
+    FrameDecoder *hw_;
+    FrameDecoder *sw_;
+    FrameDecoder *last_dec_ = nullptr;   // the decoder of the last sample (a switch resets the new one)
+    FrameNumRenumber renumber_;   // the pictures this decoder sees get consecutive frame_num
     Frame frame_;   // 0.1.40: the decoded picture, reused for every sample (only the worker's thread uses it)
     DetectInferencer &engine_;
     InputState &input_;
@@ -90,6 +106,7 @@ private:
     // worker thread only
     std::deque<std::shared_ptr<const SampleJob>> ring_;     // the last kRingS seconds of samples
     std::deque<std::shared_ptr<const SampleJob>> pending_;  // to work, oldest first
+    unsigned long model_gen_seen_ = 0;   // 0.1.60: the model generation this worker has applied
     bool active_ = false;
     Blinker side_ = Blinker::None;
     unsigned long dropped_ = 0;

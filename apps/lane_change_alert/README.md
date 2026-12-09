@@ -211,3 +211,30 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 
 - 설정 "Gong sound"의 목록을 카탈로그(`someip-interfaces.json`, `GongPlayerTypes.GongType`)의 값 48개 전부로 늘렸습니다. 이전 4개(CWA, WA, IWA, SAMPLE_GONG)는 그 일부였습니다. 기본값은 CWA입니다.
 - 값마다 소리가 다르고, 일부는 이 차에서 울리지 않거나 거부될 수 있습니다(주차, 차선 이탈 등 다른 기능용 음일 수 있음). TEST 버튼으로 하나씩 확인하고, 상태 줄과 로그의 REFUSED 여부를 기록해 주세요.
+
+## 0.1.92: 사이드카 샘플링 4 fps 설정이 보이도록 버전 올림
+
+- 설정 "Sidecar sampling rate"의 목록은 `[5, 4, 3, 2]`로 소스에 들어 있었지만, 차에 설치된 앱이 0.1.91이라 4가 보이지 않았습니다. 설치 도구가 같은 버전은 다시 설치하지 않을 수 있어서 버전을 올렸습니다.
+- 차에 반영하려면 `python3 kit/tools/build.py lane_change_alert`로 빌드하고 생긴 `dist/lane_change_alert@<버전>.mgu`를 설치합니다.
+
+## 0.1.93: 설정 "Lane and speed check" (정차 테스트용)
+
+- 새 설정 `gateLane`(기본 On). 값은 설정 화면에서 On/Off입니다.
+- On(기존 동작): 속도가 `speedThreshold` 이상일 때만 receive 1을 보내고, 깜박이 쪽 인접 차선이 있을 때만 그 쪽을 `side`로 보냅니다.
+- Off: 속도와 차선 조건을 무시합니다. 깜박이가 켜져 있으면 그 쪽을 `side`로 보내고, 꺼져 있으면 `side`는 `none`입니다. 깜박이 조건은 그대로 둡니다.
+- 사이드카는 속도로 판독을 막지 않으므로 사이드카 쪽 변경은 없습니다.
+- 정차 테스트 방법: Off로 두고 깜박이를 켠 상태에서 사이드카의 decode와 infer 값을 봅니다.
+
+## 0.1.94: 설정 "H/W GPU decoder" (GPU 또는 소프트웨어 디코더 선택)
+
+- 새 설정 `hwDecoder`(기본 On). On이면 사이드카가 Intel Media SDK(GPU)로 디코드하고, Off이면 FFmpeg(소프트웨어)로 디코드합니다.
+- 앱은 값이 바뀔 때와 10 s마다 사이드카에 `decoder\t1` 또는 `decoder\t0`을 보냅니다(`sendDecoderMode`).
+- 사이드카 쪽 동작(GPU 실패 시 그 픽처만 소프트웨어로, 다음 픽처에서 GPU 재시도 등)은 사이드카 README의 0.1.55 항목에 있습니다.
+- 차에서 확인: Off로 바꾸면 사이드카 로그에 `decoder: software (FFmpeg) requested`가 찍히는지, 다시 On으로 바꾸면 `decoder: GPU (Intel Media SDK) requested`가 찍히는지 봅니다.
+
+## 0.1.95: 설정 "Detection model" (INT8 / FP16 / FP32)
+
+- 새 설정 `detectModel`(기본 INT8, 선택지 INT8, FP16, FP32). 앱은 값이 바뀔 때와 10 s마다 사이드카에 `model\tint8|fp16|fp32`를 보냅니다(`sendDetectModel`).
+- 사이드카는 각 워커가 샘플 사이에 자기 검출기의 모델을 바꿉니다. 모델 폴더는 사이드카 실행 파일 옆 `models/`의 `yolo11n_320x160_int8_ncnn`, `yolo11n_320x160_fp16_ncnn`, `yolo11n_320x160_ncnn`(FP32)입니다.
+- 버전을 올렸으므로 설치 도구로 다시 설치해야 설정 목록에 보입니다(0.1.92와 같은 이유).
+- 차에서 확인: 설정을 바꾸면 사이드카 로그에 `model: <int8|fp16|fp32> requested`와 `worker rear/side: model .../yolo11n_320x160_...`가 찍히는지, 그 뒤 추론 시간(infer)이 어떻게 바뀌는지 봅니다. 모델 파일을 못 읽으면 `model not changed`가 찍히고 이전 모델을 계속 씁니다.

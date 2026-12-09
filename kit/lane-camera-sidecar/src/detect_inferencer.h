@@ -62,6 +62,7 @@ public:
     bool rear_hit(const Frame &f, Blinker side, double *score);
     bool side_hit(const Frame &f, Blinker side, double *score);
     const DetectRule &rule() const { return rule_; }
+    Detector &detector() { return det_; }   // 0.1.60: the worker switches the model of its detector
 private:
     bool qualifies(const Detection &d, Blinker side) const;   // rear picture: zone
     bool in_band(const Detection &d, int half) const;        // side picture: side zone of that half (0 left, 1 right)

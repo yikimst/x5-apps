@@ -404,10 +404,16 @@ mgu.run({
         // 0.1.86: no adjacent lane on the blinker side (corner, road edge): no detection request on that side.
         // Lane existence probability below ADJ_LANE_MIN (0.4); no lane data yet: the request is sent as before.
         const ADJ_LANE_MIN = 0.4;
-        let sentSide = null;
+        let sentSide = null, sentRecv = null;
+        // 0.1.93: Settings "Lane and speed check" (gateLane, default On). On: receive while the speed is at or above the
+        // threshold, and check only the turn side with an adjacent lane (below). Off: no speed and no lane check; the
+        // turn signal still decides: the check runs on the signalled side, and nothing is asked without a signal.
+        function gateOn() { return settings.get('gateLane') !== false; }
+        function wantReceive() { return !gateOn() || (speedKmh !== null && speedKmh >= speedThreshold()); }
         // the side the sidecar is asked to check now: none without receive, without a turn signal, or without an adjacent lane
         function sidecarSide() {
-            const receive = speedKmh !== null && speedKmh >= speedThreshold();
+            if (!gateOn()) return turnShown || 'none';
+            const receive = wantReceive();
             if (!receive || !turnShown) return 'none';
             const p = laneProb(turnShown === 'left' ? 'laneLeft' : 'laneRight');
             if (typeof p === 'number' && p < ADJ_LANE_MIN) return 'none';
@@ -417,7 +423,7 @@ mgu.run({
         // the lane data and the turn signal are checked every 200 ms; a change is sent at once
         setInterval(() => {
             const changed = updateTurnSide();
-            if (changed || sidecarSide() !== sentSide) sendSidecar();
+            if (changed || sidecarSide() !== sentSide || wantReceive() !== sentRecv) sendSidecar();
         }, 200);
         // 0.1.85: the sampling rate (5, 4, 3 or 2 fps per pair) from the Settings. Sent when it changes and every 10 s,
         // so a restarted sidecar gets it again; the sidecar saves it only when it changes.
@@ -457,12 +463,38 @@ mgu.run({
                 tzSentAt = now;
             }
         }
-        setInterval(() => { sendSampleFps(); sendTimeZone(); }, 1000);
+        // 0.1.94: the H/W GPU decoder setting (hwDecoder, default On): 1 = the Intel Media SDK (GPU), 0 = software FFmpeg.
+        // Sent when it changes and every 10 s, like the sampling rate.
+        let hwSent = null, hwSentAt = 0;
+        function sendDecoderMode() {
+            const v = settings.get('hwDecoder') !== false;
+            const now = Date.now();
+            if (v !== hwSent || now - hwSentAt >= 10000) {
+                sendSidecarLine('decoder\t' + (v ? 1 : 0) + '\n');
+                hwSent = v;
+                hwSentAt = now;
+            }
+        }
+        // 0.1.95: the detection model (detectModel: INT8, FP16 or FP32; default INT8). Sent when it changes and every
+        // 10 s, like the decoder setting; the sidecar switches its model between two samples.
+        let modelSent = null, modelSentAt = 0;
+        function sendDetectModel() {
+            const m = String(settings.get('detectModel') || 'int8');
+            const v = ['int8', 'fp16', 'fp32'].indexOf(m) >= 0 ? m : 'int8';
+            const now = Date.now();
+            if (v !== modelSent || now - modelSentAt >= 10000) {
+                sendSidecarLine('model\t' + v + '\n');
+                modelSent = v;
+                modelSentAt = now;
+            }
+        }
+        setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectModel(); }, 1000);
         function sendSidecar() {
             updateTurnSide();
-            const receive = speedKmh !== null && speedKmh >= speedThreshold();
+            const receive = wantReceive();
             const side = sidecarSide();
             sentSide = side;
+            sentRecv = receive;
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
             // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
             sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');

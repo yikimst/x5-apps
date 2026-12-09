@@ -17,6 +17,9 @@ class AnnexBStream {
 public:
     // Adds bytes of the stream (any split, a start code may come in two pieces); returns the finished pictures.
     std::vector<StreamPicture> feed(const uint8_t *data, size_t n);
+    // 0.1.59: the picture being built is damaged (a packet was lost): it is dropped, and its remaining NAL units
+    // are skipped up to the next access unit delimiter
+    void drop_picture();
 private:
     void take_nal(const uint8_t *p, size_t len, std::vector<StreamPicture> &out);
     std::vector<uint8_t> pending_;  // bytes from the unfinished NAL unit's start code on (none before the first)
@@ -24,4 +27,5 @@ private:
     size_t scan_ = 0;               // where the next search for a start code resumes (nothing before it is searched again)
     StreamPicture cur_;
     bool open_ = false;
+    bool skip_ = false;             // NAL units are skipped until the next AUD (after drop_picture)
 };

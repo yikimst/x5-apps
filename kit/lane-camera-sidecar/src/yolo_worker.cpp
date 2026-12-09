@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "yolo_worker.h"
 
+#include "au_prep.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -14,6 +16,7 @@
 unsigned long g_bench_live = 0;
 
 namespace {
+std::atomic<bool> g_want_hw{true};   // the UI's H/W GPU decoder setting (on by default)
 std::atomic<int> g_bench_done{0};   // 0.1.44: pairs that finished the --bench-live run
 
 // avg, median, 95th percentile and max of a list of times (ms)
@@ -58,9 +61,72 @@ bool ResultQueue::pop(SampleResult &r, int timeout_ms) {
     return true;
 }
 
-YoloPairWorker::YoloPairWorker(int pair, int cpu, FrameDecoder &decoder, DetectInferencer &engine, InputState &input,
-                               ResultQueue &out)
-    : pair_(pair), cpu_(cpu), decoder_(decoder), engine_(engine), input_(input), out_(out) {}
+void set_decoder_hw(bool hw) {
+    const bool was = g_want_hw.exchange(hw);
+    if (was != hw) std::fprintf(stderr, "decoder: %s requested\n", hw ? "GPU (Intel Media SDK)" : "software (FFmpeg)");
+}
+
+namespace {
+std::mutex g_model_m;
+std::string g_model_root;           // 0.1.60: folder of the model folders, with a trailing '/'
+std::string g_model_want;           // 0.1.60: the model folder the UI asked for
+unsigned long g_model_gen = 0;      // 0.1.60: bumped on each change of g_model_want
+}  // namespace
+
+void set_model_root(const std::string &root) {
+    std::lock_guard<std::mutex> g(g_model_m);
+    g_model_root = root;
+}
+
+bool set_model_choice(const std::string &name, std::string *err) {
+    std::string folder;
+    if (name == "int8") folder = "yolo11n_320x160_int8_ncnn";
+    else if (name == "fp16") folder = "yolo11n_320x160_fp16_ncnn";
+    else if (name == "fp32") folder = "yolo11n_320x160_ncnn";
+    else {
+        if (err) *err = "model must be int8, fp16 or fp32";
+        return false;
+    }
+    std::lock_guard<std::mutex> g(g_model_m);
+    // an empty root (--model given as a bare folder name) means the folders are found relative to the working directory
+    const std::string dir = g_model_root + folder;
+    if (dir == g_model_want) return true;   // the UI repeats its choice now and then
+    g_model_want = dir;
+    ++g_model_gen;
+    std::fprintf(stderr, "model: %s requested (%s)\n", name.c_str(), dir.c_str());
+    return true;
+}
+
+void YoloPairWorker::sync_model() {
+    std::string dir;
+    unsigned long gen = 0;
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        dir = g_model_want;
+        gen = g_model_gen;
+    }
+    if (dir.empty() || gen == model_gen_seen_) return;
+    model_gen_seen_ = gen;   // a failed load is not retried until the UI asks again
+    std::string err;
+    if (engine_.detector().reload(dir, &err)) {
+        std::fprintf(stderr, "worker %s: model %s\n", pair_ == 0 ? "rear" : "side", dir.c_str());
+    } else {
+        std::fprintf(stderr, "worker %s: model not changed: %s\n", pair_ == 0 ? "rear" : "side", err.c_str());
+    }
+}
+
+YoloPairWorker::YoloPairWorker(int pair, int cpu, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine,
+                               InputState &input, ResultQueue &out)
+    : pair_(pair), cpu_(cpu), hw_(hw), sw_(sw), engine_(engine), input_(input), out_(out) {}
+
+FrameDecoder *YoloPairWorker::pick_decoder() {
+    // the setting's decoder when it works; the other one when it does not (not built, or failed for good)
+    FrameDecoder *first = g_want_hw.load() ? hw_ : sw_;
+    FrameDecoder *second = g_want_hw.load() ? sw_ : hw_;
+    if (first && first->usable()) return first;
+    if (second && second->usable()) return second;
+    return nullptr;
+}
 
 void YoloPairWorker::push(SampleJob &&job) {
     std::lock_guard<std::mutex> g(m_);
@@ -89,13 +155,31 @@ void YoloPairWorker::apply_request(bool active, Blinker side, double now) {
 }
 
 void YoloPairWorker::process(const SampleJob &job, Blinker side) {
+    sync_model();   // 0.1.60: between two samples, so the detector is never changed while it runs
     SampleResult r;
     r.pair = pair_;
     r.t_s = job.t_s;
     r.side = side;
     Frame &f = frame_;
     double t0 = now_s();
-    r.decoded = decoder_.decode(job.annexb, f);
+    // the decoder sees only the samples it is given, so their frame_num is made consecutive here
+    FrameDecoder *d = pick_decoder();
+    if (d != last_dec_) {   // a switch: the old decoder releases its state (the GPU surfaces), the new one starts clean
+        if (last_dec_) last_dec_->reset();
+        last_dec_ = d;
+        if (d) {
+            d->reset();
+            std::fprintf(stderr, "worker %s: decoder %s\n", pair_ == 0 ? "rear" : "side",
+                         d == hw_ ? "GPU (Intel Media SDK)" : "software (FFmpeg)");
+        }
+    }
+    const std::vector<uint8_t> picture = renumber_.apply(job.annexb);
+    r.decoded = d && d->decode(picture, f);
+    // 0.1.58: the GPU hit an error on this picture (it is tried again on the next one): this picture goes to the
+    // software decoder, which decodes each intra picture on its own (with its recovery point SEI).
+    if (!r.decoded && d == hw_ && d && d->failed_last() && sw_ && sw_->usable()) {
+        r.decoded = sw_->decode(prepare_picture(picture), f);
+    }
     r.decode_ms = ms_since(t0);
     if (!r.decoded) {
         // 0.1.52: no picture is normal for the MSDK decoder (it waits for a key frame); keep its state.

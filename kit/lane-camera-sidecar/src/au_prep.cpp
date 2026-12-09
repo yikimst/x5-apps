@@ -56,9 +56,15 @@ std::vector<uint8_t> prepare_picture(const std::vector<uint8_t> &annexb) {
     // recovery point SEI: 06 (SEI), 06 (recovery point), 01 (size), C4 (ue(0), exact=1, broken=0, slice group 0), 80
     static const uint8_t kRecoveryPoint[] = {0x00, 0x00, 0x00, 0x01, 0x06, 0x06, 0x01, 0xC4, 0x80};
     std::vector<size_t> sc = start_codes(annexb);
-    // insert before the second NAL unit (the first one is the AUD)
-    size_t at = sc.size() >= 2 ? sc[1] - 3 : annexb.size();
-    if (at > 0 && annexb[at - 1] == 0) at--;   // keep a 4-byte start code of the next NAL intact
+    // insert right before the first slice: an SEI must come after the AUD, SPS and PPS and before the first VCL NAL
+    // (the camera's pictures are AUD, SPS, PPS, SEI, slice)
+    size_t at = annexb.size();
+    for (size_t k = 0; k < sc.size(); ++k) {
+        const size_t b = sc[k];
+        const size_t e = k + 1 < sc.size() ? sc[k + 1] - 3 : annexb.size();
+        if (b < e && ((annexb[b] & 0x1f) == 1 || (annexb[b] & 0x1f) == 5)) { at = b - 3; break; }
+    }
+    if (at > 0 && annexb[at - 1] == 0) at--;   // keep a 4-byte start code of the slice intact
     std::vector<uint8_t> out;
     out.reserve(annexb.size() + sizeof kRecoveryPoint);
     out.insert(out.end(), annexb.begin(), annexb.begin() + at);

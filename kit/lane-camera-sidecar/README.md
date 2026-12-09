@@ -957,3 +957,102 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 
 - `fps` 명령과 저장된 설정에 4를 추가했습니다(5, 4, 3, 2). 4 fps는 주기 250 ms라서 추론 평균 170 ms에 여유가 약 80 ms입니다.
 
+
+## 0.1.55 (작업 중: 미빌드, 미커밋)
+
+component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 있고, 빌드와 차 확인 뒤에 버전을 올려 커밋합니다.
+
+### frame_num 연속화 (`src/au_frame_num.{h,cpp}`)
+
+- 원인: 워커는 샘플 픽처만 디코더에 넘깁니다(쌍마다 3 fps면 5장 중 1장). 그래서 픽처의 frame_num이 건너뛰고, 디코더는 이를 참조 프레임 손실로 보고 gap 처리를 합니다(`msdk`의 DPB에는 가짜 non-existing 프레임이 들어갑니다).
+- 바꾼 것: `FrameNumRenumber`가 워커마다 `next_`를 가지고, 디코더에 들어가는 픽처마다 frame_num을 0, 1, 2 ... (mod MaxFrameNum)로 다시 씁니다. IDR은 0입니다. 참조 픽처(nal_ref_idc ≠ 0)만 `next_`를 올립니다. 슬라이스 헤더의 frame_num 비트만 바뀌고(길이 같음), 에뮬레이션 방지 바이트는 다시 넣습니다.
+- 지원 범위: SPS의 profile이 고프로파일이고 chroma 3(separate colour plane)이거나 scaling matrix가 있으면 바꾸지 않고 그대로 넘깁니다. 이 카메라 스트림은 Constrained Baseline(66)이라 해당하지 않습니다.
+- 워커 연결: `yolo_worker.cpp`의 `process()`에서 디코더 호출 전에 적용합니다. 번호를 샘플이 실제 디코더에 들어가는 순서로 매기므로, 버려진 샘플이 있어도 디코더 입장에서는 연속입니다. `Makefile` SRC에 `src/au_frame_num.cpp`를 넣었습니다.
+- 호스트 검증(20초 클립, VM, ffmpeg로 디코드):
+  - 5 fps 샘플(쌍당 100장): 재번호 없이는 후방 gap 경고 117회, 측방 148회였고, 재번호 후에는 0회였습니다. 프레임 수는 후방 99/100, 측방 100/100입니다.
+  - 3 fps 샘플(쌍당 60장): 재번호 없이는 후방 18장(gap 85회), 측방 6장(gap 114회)만 나왔고, 재번호 후에는 두 쌍 모두 60장(gap 0회)입니다.
+  - 재번호 비용: 픽처당 약 166 µs(VM 기준). 차(Atom)에서는 더 크겠지만 샘플 수(쌍당 3~5개/s)에 비해 작습니다.
+- 주의: 검증은 ffmpeg로 했습니다. MSDK 디코더가 같은 방식으로 받는지는 차 벤치에서 확인해야 합니다(`decode` 수 60/60 가까이 나오는지).
+
+### MSDK: SPS 대체 시작과 recovery point SEI (`src/msdk_decoder.cpp`)
+
+- 원인: 카메라 스트림에는 IDR이 없고 I 픽처만 있어서, `MFXVideoDECODE_DecodeHeader`가 IDR을 찾지 못해 항상 `MFX_ERR_MORE_DATA`를 냈습니다(차 벤치에서 `decode 0 ms (no picture)`).
+- 바꾼 것: (1) DecodeHeader가 MORE_DATA면 픽처의 SPS(`find_sps`)로 `mfxFrameInfo`(NV12, 1280x480, 프로파일과 레벨)를 채우고 시작합니다. (2) 디코드 입력은 `prepare_picture()`를 거칩니다. I 픽처에 recovery point SEI(recovery_frame_cnt 0)를 넣어서, 디코더가 그 픽처에서 시작할 수 있게 합니다. SEI는 첫 슬라이스 바로 앞에 넣습니다(카메라 픽처 순서 AUD, SPS, PPS, SEI, 슬라이스 뒤, 슬라이스 앞). 처음에는 AUD 뒤에 넣었는데, 그러면 SEI가 SPS와 PPS보다 앞에 와서 순서 규칙에 어긋났습니다(시뮬레이션에서 `9 6 7 8 6 1`로 확인). 지금은 `9 7 8 6 6 1`입니다.
+- 확인: 로컬 시뮬레이션에서 샘플된 I 픽처 22장 모두에 SEI가 들어갔고(순서 수정 뒤에도 22/22), SPS 해석은 profile 66, level 3.1, 1280x480이었습니다. 재번호와 SEI를 함께 적용한 스트림은 ffmpeg로 5 fps 샘플 100장과 3 fps 샘플 60장이 모두 디코드되었고 gap은 0회였습니다. 차에서 MSDK가 이 픽처로 시작하는지는 아직 확인하지 못했습니다.
+
+### 패킷 손실 처리: 잘린 NAL 단위를 넘기지 않음 (`src/rtp_h264.*`, `src/au_stream.*`, `src/main.cpp`)
+
+- 원인: FU-A 조각이 패킷 손실로 빠지면, 이미 쓴 앞부분이 잘린 NAL 단위로 디코더에 들어갔습니다. 그 슬라이스는 디코더 오류(GPU 실패, FFmpeg 대체)를 일으키고, 픽처 일부가 빠진 채로 샘플링될 수 있었습니다.
+- 바꾼 것 (1) FU-A는 끝 조각이 도착했을 때 한 NAL 단위로 완성해서 넘깁니다(`fu_buf_`). 중간에 손실이 나면 그 NAL 단위는 버립니다. 시작 조각 없이 온 조각도 버립니다(기존과 같음).
+- 바꾼 것 (2) 시퀀스 번호 공백(패킷 손실)이 감지되면 `take_loss()`로 알리고, 메인은 쌓이고 있던 픽처를 `drop_picture()`로 버립니다. 그 뒤 남은 NAL 단위는 다음 AUD가 올 때까지 건너뜁니다. 손상된 픽처는 샘플링되지 않습니다.
+- 로그: 50번에 한 번씩 `camera: packet lost (N missing so far), damaged picture dropped (M so far), K NAL unit(s) cut`.
+- 검증(호스트, 20초 클립을 RTP로 쪼갠 뒤 패킷을 일정 간격으로 버림, `rtp_test`): 손실 없음이면 픽처 605장과 NAL 3025개가 모두 원본과 같습니다. 97패킷마다 하나씩 버리면(손실 524) 픽처 78장, 잘못된 NAL 0개입니다. 13패킷마다 버리면 모든 픽처가 손상되어 0장이지만, 잘못된 NAL은 0개입니다.
+- 알려진 한계: AUD 패킷 자체가 빠지면 앞 픽처가 멀쩡해도 그 뒤 한 픽처까지 버립니다(보수적인 쪽). 손실이 실제로 얼마나 나는지는 차에서 로그로 확인합니다.
+
+### 메모리 잠금 해제 (`src/main.cpp`)
+
+- `mlockall(MCL_CURRENT | MCL_FUTURE)` 호출을 지웠습니다(`sys/mman.h` include도 지움). 0.1.39의 목적은 페이지 폴트로 경고가 늦어지는 것을 막는 것이었지만, 잠금이 모든 페이지(쓰지 않은 스택, 쓰지 않은 라이브러리 코드 포함)를 RAM에 올려서 RSS를 키웠습니다. 하드웨어 디코더로 바꾼 뒤 잠금의 이득보다 비용이 커서 풀었습니다.
+- 차에서 확인: `grep -E "VmRSS|RssAnon|RssFile|VmLck" /proc/$(pidof lane-camera-sidecar)/status`. `VmLck`는 0이어야 하고, 10분 이상 돌린 뒤 `RssAnon`이 계속 오르는지 봅니다. 0.1.39 이전(153 MB 관찰) 값과 비교합니다.
+
+### 디코더 선택: GPU 또는 소프트웨어 (`src/yolo_worker.*`, `src/main.cpp`, `src/frame_decoder.h`)
+
+- 앱 설정 `hwDecoder`(기본 On)에 따라 사이드카가 쓸 디코더를 고릅니다. 앱은 `decoder\t1` 또는 `decoder\t0`을 바뀔 때와 10 s마다 cmd.sock에 보냅니다. 1은 GPU(Intel Media SDK), 0은 소프트웨어(FFmpeg)입니다. 사이드카는 값을 저장하지 않고, 앱이 보내기 전까지 GPU로 시작합니다.
+- 두 디코더는 시작할 때 모두 엽니다(`hw_dec[2]`, `sw_dec[2]`). 빌드에 `LCS_MSDK`와 `LCS_FFMPEG`가 모두 있으면 두 가지가 다 들어갑니다. `Makefile`은 `build/ffmpeg-root/lib/libavcodec.a`가 있으면 FFmpeg 소스(`ff_frame_decoder.cpp`, `ff_h264.cpp`)와 정적 링크를 자동으로 넣습니다. 없으면 GPU만 들어갑니다.
+- 전환: `pick_decoder()`가 설정한 쪽을 고르고, 그쪽이 `usable()`이 아니면 다른 쪽을 씁니다. 디코더가 바뀌면 이전 디코더를 `reset()`해서 GPU 서피스 풀과 VPP를 해제하고, 새 디코더도 `reset()`해서 깨끗하게 시작합니다. 로그: `decoder: software (FFmpeg) requested`, `worker rear: decoder software (FFmpeg)`.
+- 메모리: 두 디코더를 항상 열어 두므로 FFmpeg 컨텍스트만큼 메모리가 더 듭니다. 측정 후 필요하면 FFmpeg를 처음 Off가 될 때 열도록 바꿉니다.
+
+### GPU 실패 처리: 그 픽처만 소프트웨어, 다음 픽처에서 GPU 재시도 (`src/msdk_decoder.cpp`, `src/yolo_worker.cpp`)
+
+- 이전 방식의 문제: 복구 불가 오류가 나면 `failed = true`로 영구히 GPU를 끄고, 설정이 GPU여도 재시도하지 않았습니다. 일시적인 오류여도 사이드카를 재시작해야만 GPU가 돌아왔습니다. 이 방식은 기각합니다.
+- 지금 방식: 오류가 난 픽처는 `hard_fail`로 표시되고 `decode()`가 false를 돌려줍니다. 래퍼가 `stop()`으로 MSDK 디코더와 VPP를 닫고 서피스 풀을 비웁니다(세션은 유지). 다음 픽처가 들어오면 `start()`가 다시 초기화합니다. 그래서 GPU는 픽처마다 다시 시도합니다.
+- 소프트웨어 대체: 워커는 GPU가 `failed_last()`일 때만, 그 픽처를 `prepare_picture()`를 거쳐 FFmpeg로 한 번 더 디코드합니다. 아직 프레임이 없는 경우(MORE_DATA)는 대체하지 않습니다.
+- 로그: 실패는 50번에 한 번씩 `msdk: picture failed (...), N so far; the GPU is tried again on the next picture`로 남깁니다.
+- 비용: 오류가 계속 나면 매 픽처마다 재초기화와 FFmpeg 디코드가 같이 돕니다. 재초기화 시간은 아직 재지 않았습니다.
+- frame_num: 실패 뒤 재시작한 GPU 디코더는 이전 참조가 없으므로 frame_num이 건너뛰어도 gap으로 보지 않습니다. 워커의 `renumber_`는 디코더 재시작과 무관하게 계속 이어집니다. FFmpeg 경로는 `ff_h264.cpp`의 `rewrite_frame_num`이 자기 카운터(`frame_count_`, 받은 픽처 수)로 frame_num을 다시 씁니다. 대체로 들어가는 픽처가 모두 독립적인 I 픽처라서 참조에는 영향이 없습니다.
+
+### 메모리 점검 (정적 검토, 차 측정 없음)
+
+- 주요 버퍼는 모두 크기 또는 시간으로 제한되어 있습니다: 카메라 수신 버퍼(패킷마다 비우고 재사용), `AnnexBStream`의 `pending_`(1 MB)과 픽처(1 MB), 워커의 `incoming_`(루프마다 비움), `ring_`(1.5 s), `pending_`(6개), 로그(400줄 × 240자), 이벤트 클라이언트(실패 시 제거), `Frame`과 ncnn 버퍼(재사용).
+- 확인된 미수정 항목: `log_tap`의 `g_partial`은 개행이 없으면 계속 커집니다. 길이 상한을 두어야 합니다.
+- glibc: `M_ARENA_MAX = 2`만 있고 mmap 임계값은 고정하지 않았습니다. 잠금을 풀었으니 freed 힙이 RSS에 남는지 차에서 본 뒤에 정합니다.
+
+### 추론 비용에 대해
+
+- 히트존 크기는 추론 비용과 무관합니다. 입력은 고정 ROI(320x160)이고, 구역은 검출 뒤에 중심점이 폴리곤 안인지 판정하는 데만 씁니다. 마지막 구역 변경은 0.1.49(0f0682d)입니다.
+- 샘플 수가 늘면 추론 부하가 비례해서 늘어납니다. 3 fps에서 4 fps로 바꾸면 샘플이 33% 늘어납니다. 같은 fps에서 `infer avg`를 비교하면 원인을 나눠 볼 수 있습니다.
+
+### 차에서 확인할 것
+
+1. `msdk: decoder 1280x480`과 `decoder: GPU (Intel Media SDK)` 줄이 뜨고, decode 수가 샘플 수에 가깝게 나오는지(0.1.52 벤치는 24/50이었음).
+2. `hwDecoder`를 Off로 바꾸면 `decoder: software (FFmpeg) requested` 다음에 decode가 0이 아닌지, 그리고 다시 On으로 바꿨을 때 GPU가 돌아오는지.
+3. `msdk: picture failed` 로그가 얼마나 자주 나는지, 나온다면 그 픽처에서 FFmpeg 대체가 성공하는지.
+4. `VmLck`(0), `RssAnon`, `RssFile`의 변화(잠금 해제 효과).
+5. 0.1.52 기준으로 남은 `-10`(MORE_DATA)이 정상 대기인지.
+
+### 미확인 가정
+
+- 카메라 스트림의 모든 픽처에 SPS가 있다는 가정(20초 클립에서 확인: 605개 픽처에 SPS 606개). 다른 스트림에서는 재시작 직후 픽처에 SPS가 없을 수 있습니다.
+- MSDK가 recovery point SEI로 I 픽처에서 시작하는지(차 미확인).
+
+## 0.1.60: 검출 모델 선택 (INT8 / FP16 / FP32, 앱 설정 detectModel)
+
+- 앱의 `model\tint8|fp16|fp32` 줄을 받습니다(`set_model_choice`). 모델 폴더는 실행 파일 옆 `models/`에서 찾습니다: `yolo11n_320x160_int8_ncnn`(INT8), `yolo11n_320x160_fp16_ncnn`(FP16, 새로 만듦), `yolo11n_320x160_ncnn`(FP32).
+- 바뀌면 워커마다 샘플 사이에 자기 검출기를 `Detector::reload`로 바꿉니다(`YoloPairWorker::sync_model`). 추론 중에는 바꾸지 않습니다.
+- 모델 로드는 `load_net`이 맡고, 같은 폴더는 한 벌만 올립니다(두 워커가 공유, 약한 참조 캐시). 바꾸면 쓰지 않는 쪽 모델은 메모리에서 내려갑니다.
+- 로드에 실패하면 이전 모델을 그대로 씁니다. 그 샘플 뒤로는 UI가 다시 요청할 때까지 재시도하지 않습니다.
+- FP16 모델: FP32 모델을 `ncnnoptimize ... 65536`으로 변환했습니다. 가중치 파일 10.5 MB -> 5.3 MB, 레이어 수와 입출력 이름(`in0`, `out0`)은 그대로입니다. 정확도와 차 위 속도는 아직 재지 않았습니다.
+- 차에서 확인할 것: 로그 `model: fp16 requested`, `worker rear: model ...`, 그 뒤 infer 시간과 RSS. FP16 저장 가중치를 Atom에서 어떻게 실행하는지(변환 시 fp32로 풀리는지)는 미확인입니다.
+- 사이드카 component 버전은 아직 올리지 않았습니다(0.1.55 작업과 함께 올릴 때 정합니다).
+- 호스트 점검: `g++ -std=c++14 -Wall -Wextra -Werror -DLCS_NCNN -fsyntax-only`로 `ncnn_detector.cpp`, `yolo_worker.cpp`, `main.cpp`, `detect_inferencer.cpp`가 통과합니다. `tools/yolo_worker_test.cpp`와 `tools/yolo_clip_test.cpp`는 이 변경 전부터 맞지 않는 생성자/클래스를 써서 컴파일되지 않습니다(이번 변경과 무관).
+- 0.1.60 점검에서 고친 것: (1) 모델 교체 전에 한 번 추론해서 출력 모양(84 x 1050 등)이 검출기와 같은지 확인합니다(`probe_net`). 다르면 교체하지 않고 이전 모델을 씁니다. 전에는 모양이 다른 모델이 들어오면 샘플마다 실패 로그가 찍혔습니다. (2) `--model`을 폴더 이름만으로 주면 모델 루트가 비어 모든 `model` 요청이 실패하던 문제: 빈 루트는 작업 디렉터리 기준 상대 경로로 씁니다.
+- 호스트 시험(`reload_test`, ncnn 호스트 빌드 + glibc 심볼 대체 코드): int8 -> fp16 -> fp32 -> fp16 -> 없는 폴더 -> 크기 다른 모델 -> int8 교체가 모두 기대대로 됐고, 실패한 교체 뒤에도 검출기는 사용 가능한 상태였습니다. 교체 시간은 40~70 ms입니다. 무작위 입력이라 검출 결과 자체는 검증하지 못했습니다.
+- 알려진 잔여 문제: 크기가 다른 모델을 시험 추론할 때 ncnn이 `pool allocator destroyed too early` 경고를 찍습니다(시험에서는 종료 코드 0, 중단 없음). 배포 폴더의 모델은 고정이라 정상 경로에서는 나오지 않습니다. 차에서 로그로 확인합니다.
+- 모델을 바꾸는 시점에 두 모델이 잠깐 같이 메모리에 있습니다(FP32는 약 10 MB 추가). 차에서 VmRSS로 확인합니다.
+
+## TODO: OpenVINO CPU 플러그인 검토 (미결정)
+
+- 확인됨: OpenVINO 2026.5.1 Linux 런타임(wheel)이 요구하는 최대 심볼 버전은 GLIBC_2.27, GLIBCXX_3.4.22입니다. 차(glibc 2.27, GLIBCXX 3.4.24)와 맞습니다. 필요한 시스템 라이브러리는 libc, libm, libdl, libpthread, libgcc_s, libstdc++뿐이고 libtbb와 libhwloc은 패키지에 들어 있습니다.
+- 확인 안 됨: 차의 Atom x7-A3960(Goldmont, SSE4.2까지, AVX 없음)에서 CPU 플러그인이 시작되는지, 그리고 ncnn INT8/FP32 대비 추론 시간과 메모리.
+- 차 GPU 경로는 해당 없음: 차에는 Vulkan 라이브러리, ICD, OpenCL 벤더 설정이 없습니다(/dev/dri 노드만 있음).
+- 다음 할 일: OpenVINO C++ SDK(헤더 포함)를 받아 Docker 빌드 이미지(gcc 7.5, glibc 2.27)에서 시험 프로그램을 빌드하고, 차에서 시작 여부와 같은 INT8 모델의 추론 시간을 ncnn과 비교합니다. 결정 전까지 사이드카 코드에는 OpenVINO 백엔드를 넣지 않습니다.
+

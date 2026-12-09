@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "msdk_decoder.h"
+#include "au_prep.h"
+#include "sps.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -116,7 +118,8 @@ struct MsdkFrameDecoder::Impl {
     bool open_ok = false;
     bool running = false;              // decoder and VPP are initialised for the stream's format
     int more_logged = 0;               // 0.1.52: first few MORE_DATA results are logged
-    bool failed = false;               // the runtime failed for good: the decoder is not used any more
+    bool hard_fail = false;            // the last picture hit an error: the decoder restarts clean on the next one (0.1.58)
+    unsigned long fail_count = 0;      // pictures that hit an error (the log shows every 50th)
     std::string error;
 
     mfxVideoParam dec, vpp;
@@ -133,7 +136,7 @@ struct MsdkFrameDecoder::Impl {
 
     bool fail(const std::string &msg) {
         error = msg;
-        failed = true;
+        hard_fail = true;
         std::fprintf(stderr, "msdk: %s\n", msg.c_str());
         stop();
         return false;
@@ -194,8 +197,27 @@ struct MsdkFrameDecoder::Impl {
         dec.mfx.CodecId = MFX_CODEC_AVC;
         mfxStatus sts = e.dec_header(session, bs, &dec);
         bs->DataOffset = 0;   // DecodeHeader moves the read position; the picture is decoded from its start
-        if (sts == MFX_ERR_MORE_DATA) return false;
-        if (sts < MFX_ERR_NONE) {
+        if (sts == MFX_ERR_MORE_DATA) {
+            // 0.1.54: no IDR in this sample (the camera sends non-IDR intra pictures, so DecodeHeader finds none):
+            // the picture format comes from the SPS instead (the SPS is in every picture)
+            SpsInfo info;
+            if (!find_sps(bs->Data, bs->DataLength, info) || info.width <= 0 || info.height <= 0) return false;
+            mfxFrameInfo &fi = dec.mfx.FrameInfo;
+            std::memset(&fi, 0, sizeof fi);
+            fi.FourCC = MFX_FOURCC_NV12;
+            fi.ChromaFormat = MFX_CHROMAFORMAT_YUV420;
+            fi.PicStruct = MFX_PICSTRUCT_PROGRESSIVE;
+            fi.CropX = 0;
+            fi.CropY = 0;
+            fi.CropW = static_cast<mfxU16>(info.width);
+            fi.CropH = static_cast<mfxU16>(info.height);
+            fi.Width = align16(info.width);
+            fi.Height = align16(info.height);
+            fi.FrameRateExtN = 30;
+            fi.FrameRateExtD = 1;
+            dec.mfx.CodecProfile = static_cast<mfxU16>(info.profile);
+            dec.mfx.CodecLevel = static_cast<mfxU16>(info.level);
+        } else if (sts < MFX_ERR_NONE) {
             error = code("MFXVideoDECODE_DecodeHeader", sts);
             return false;
         }
@@ -287,6 +309,7 @@ struct MsdkFrameDecoder::Impl {
 
     bool fail_ret(const std::string &msg) {
         error = msg;
+        hard_fail = true;
         return false;
     }
 
@@ -330,7 +353,23 @@ struct MsdkFrameDecoder::Impl {
         return true;
     }
 
+    // 0.1.58: an error on a picture stops the decoder (its state is released); the next picture starts it again, so
+    // the GPU is tried on every picture. The picture that failed returns false (the worker's software fallback).
     bool decode(const std::vector<uint8_t> &annexb, Frame &out) {
+        hard_fail = false;
+        const bool ok = decode_picture(annexb, out);
+        if (hard_fail) {
+            if (fail_count++ % 50 == 0)
+                std::fprintf(stderr, "msdk: picture failed (%s), %lu so far; the GPU is tried again on the next picture\n",
+                             error.c_str(), fail_count);
+            stop();
+        }
+        return ok;
+    }
+
+    bool decode_picture(const std::vector<uint8_t> &annexb_in, Frame &out) {
+        // 0.1.54: a recovery point SEI in front of an intra picture lets the decoder start at it (au_prep.h)
+        const std::vector<uint8_t> annexb = prepare_picture(annexb_in);
         mfxBitstream bs;
         std::memset(&bs, 0, sizeof bs);
         bs.Data = const_cast<mfxU8 *>(annexb.data());
@@ -363,7 +402,7 @@ struct MsdkFrameDecoder::Impl {
                 return false;
             }
             if (sts == MFX_ERR_INCOMPATIBLE_VIDEO_PARAM) {
-                std::fprintf(stderr, "msdk: DecodeFrameAsync incompatible (%d), decoder restarts on the next sample\n", (int)sts);
+                hard_fail = true;
                 stop();                                    // a new format: the next picture starts again
                 return false;
             }
@@ -397,10 +436,14 @@ bool MsdkFrameDecoder::open(std::string *err) {
 }
 
 bool MsdkFrameDecoder::decode(const std::vector<uint8_t> &annexb, Frame &out) {
-    if (impl_->failed || !impl_->open_ok) return false;
+    if (!impl_->open_ok) return false;
     return impl_->decode(annexb, out);
 }
 
 void MsdkFrameDecoder::reset() { impl_->stop(); }
+
+bool MsdkFrameDecoder::usable() const { return impl_ && impl_->open_ok; }
+
+bool MsdkFrameDecoder::failed_last() const { return impl_ && impl_->hard_fail; }
 
 const std::string &MsdkFrameDecoder::last_error() const { return impl_->error; }

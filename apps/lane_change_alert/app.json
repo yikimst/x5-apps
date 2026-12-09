@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.91",
+  "version": "0.1.95",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -112,6 +112,12 @@
       ]
     },
     {
+      "key": "gateLane",
+      "label": "Lane and speed check (Off: always check, for stopped tests)",
+      "type": "bool",
+      "default": true
+    },
+    {
       "key": "sampleFps",
       "label": "Sidecar sampling rate (fps per camera pair)",
       "type": "number",
@@ -122,6 +128,23 @@
         4,
         3,
         2
+      ]
+    },
+    {
+      "key": "hwDecoder",
+      "label": "H/W GPU decoder (Off: software FFmpeg)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "detectModel",
+      "label": "Detection model (INT8, FP16 or FP32)",
+      "type": "choice",
+      "default": "int8",
+      "options": [
+        ["int8", "INT8"],
+        ["fp16", "FP16"],
+        ["fp32", "FP32"]
       ]
     },
     {

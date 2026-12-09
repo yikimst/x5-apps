@@ -21,4 +21,8 @@ public:
     virtual bool decode(const std::vector<uint8_t> &annexb, Frame &out) = 0;
     // Drops the decoder's state after a failed picture, so the next picture starts clean (0.1.20).
     virtual void reset() {}
+    // False when the decoder cannot be used at all (not opened).
+    virtual bool usable() const { return true; }
+    // True when the last picture hit an error (a real failure, not "no frame yet").
+    virtual bool failed_last() const { return false; }
 };

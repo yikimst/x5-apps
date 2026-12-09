@@ -20,7 +20,7 @@ JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
 # 0.1.36: the run path is the YOLO path (two pair workers, src/yolo_worker.cpp). The motion check (pipeline.cpp,
 # motion_flow.cpp) is not built any more; its sources stay in src/.
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp src/yolo_worker.cpp src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp src/au_frame_num.cpp src/yolo_worker.cpp src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
 IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
@@ -55,7 +55,7 @@ DET_SRC = src/ncnn_detector.cpp
 
 $(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/msdk_decoder.cpp src/msdk_decoder.h $(NCNN_INSTALL)/lib/libncnn.a
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(MSDK_CXX) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/msdk_decoder.cpp $(NCNN_INSTALL)/lib/libncnn.a -pthread -ldl
+	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(MSDK_CXX) $(FF_FLAGS) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/msdk_decoder.cpp $(FF_SRCS) $(NCNN_INSTALL)/lib/libncnn.a $(FF_LINK) -pthread -ldl
 	strip $@
 
 # ncnn (CPU, the head unit's SSE4.2 path). The library is built once by tools/build_ncnn.sh into
@@ -89,6 +89,12 @@ FF_CXX = -DLCS_FFMPEG -I$(FFMPEG_ROOT)/include
 # 0.1.50: the unit build decodes with the Intel Media SDK (src/msdk_decoder.cpp), not ffmpeg
 MSDK_CXX = -DLCS_MSDK
 FF_LD = -L$(FFMPEG_ROOT)/lib -Wl,-Bstatic -lavcodec -lavutil -Wl,-Bdynamic -lm -lpthread
+# 0.1.57: when the FFmpeg libraries are built (make ffmpeg), the unit binary also has the software decoder; the UI's
+# H/W GPU decoder setting picks between the two. Without them the binary has the Intel Media SDK decoder only.
+FF_ON = $(wildcard $(FFMPEG_ROOT)/lib/libavcodec.a)
+FF_FLAGS = $(if $(FF_ON),$(FF_CXX),)
+FF_SRCS = $(if $(FF_ON),src/ff_frame_decoder.cpp src/ff_h264.cpp,)
+FF_LINK = $(if $(FF_ON),$(FF_LD),)
 
 # Host-only offline tool: splits a recorder clip into pictures, reads the SEI tags.
 tool: $(BUILD)/host/clip_inspect
