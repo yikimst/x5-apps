@@ -98,7 +98,8 @@ void YoloPairWorker::process(const SampleJob &job, Blinker side) {
     r.decoded = decoder_.decode(job.annexb, f);
     r.decode_ms = ms_since(t0);
     if (!r.decoded) {
-        decoder_.reset();
+        // 0.1.52: no picture is normal for the MSDK decoder (it waits for a key frame); keep its state.
+        // A real failure is still reset inside the decoder's own error path.
     } else {
         t0 = now_s();
         r.hit = pair_ == 0 ? engine_.rear_hit(f, side, &r.score) : engine_.side_hit(f, side, &r.score);

@@ -115,6 +115,7 @@ struct MsdkFrameDecoder::Impl {
     mfxSession session = nullptr;
     bool open_ok = false;
     bool running = false;              // decoder and VPP are initialised for the stream's format
+    int more_logged = 0;               // 0.1.52: first few MORE_DATA results are logged
     bool failed = false;               // the runtime failed for good: the decoder is not used any more
     std::string error;
 
@@ -357,8 +358,12 @@ struct MsdkFrameDecoder::Impl {
                 continue;
             }
             busy = 0;
-            if (sts == MFX_ERR_MORE_DATA) return false;   // the picture is consumed, no frame came out
+            if (sts == MFX_ERR_MORE_DATA) {               // the picture is consumed, no frame came out
+                if (more_logged++ < 3) std::fprintf(stderr, "msdk: DecodeFrameAsync more data (%d)\n", (int)sts);
+                return false;
+            }
             if (sts == MFX_ERR_INCOMPATIBLE_VIDEO_PARAM) {
+                std::fprintf(stderr, "msdk: DecodeFrameAsync incompatible (%d), decoder restarts on the next sample\n", (int)sts);
                 stop();                                    // a new format: the next picture starts again
                 return false;
             }

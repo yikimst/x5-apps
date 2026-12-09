@@ -939,3 +939,12 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 - 바꾼 것: 헤더를 ridetube의 API 1.24 헤더(`third_party/mfx/mfxdefs.h`, `mfxstructures.h`, `mfxvideo.h`, `mfxplugin.h`)로 바꾸고, 세션 버전을 1.24로 요청합니다. `MFXInitEx`가 실패하면 `MFXInit`으로 한 번 더 시도하고, 두 에러 코드를 모두 로그에 남깁니다.
 - 확인: 호스트 `-Werror` 문법 검사 통과, 빌드 바이너리 생성. 차 벤치 결과는 이 커밋 뒤에 확인해야 합니다(`msdk: session open`, 디코딩 50개 성공 여부).
 - 남은 파일: `third_party/mfx/mfxcommon.h`, `mfxsession.h`, `mfxvstructures.h`는 1.35 헤더의 잔여물로 소스에서 쓰지 않습니다. 삭제는 나중에 합니다.
+
+## 0.1.52: MSDK 디코더가 그림을 냄 (차 벤치 실측)
+
+- 0.1.51 벤치: 두 쌍 모두 `msdk: session open`과 `decoder 1280x480`이 찍혔지만 디코드된 그림이 0장이었습니다.
+- 원인: `yolo_worker`가 그림이 없을 때마다 `decoder_.reset()`을 불러서, MSDK 디코더가 샘플마다 닫혔다가 다시 열렸습니다(`decoder 1280x480`이 샘플마다 찍힘).
+- 바꾼 것: 그림이 없는 결과(MFX_ERR_MORE_DATA)에서는 디코더를 리셋하지 않습니다. MORE_DATA 상태 코드는 처음 3번만 로그에 남깁니다. `INCOMPATIBLE_VIDEO_PARAM`을 만나면 그 코드도 로그에 남깁니다.
+- 차 벤치(50개 샘플, 쌍별): 디코드 24/50, 디코드 평균 4.5~4.9 ms, 추론 평균 169~177 ms(디코드된 샘플 기준). 나머지 26개는 `more data (-10)`이었습니다.
+- 확인할 것: 실제 주행에서 검출 누락이 없는지, `-10`이 정상 대기인지, 추론 시간이 0.1.44 기록(126 ms)보다 긴 이유.
+
