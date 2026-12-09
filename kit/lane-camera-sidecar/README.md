@@ -932,3 +932,10 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 - 확인: 호스트에서 `-std=c++14 -Wall -Wextra -Werror` 문법 검사만 통과했습니다(third_party 헤더 사용). 차에서 실행하지 않았습니다.
 - 차에서 확인할 것: 로그 `msdk: session open`과 `msdk: decoder 1280x480`, 상태 줄 `decoded`가 0이 아닌지, 디코드 시간(분석 줄의 `decode N ms`), `msdk:` 오류가 없는지. 차에서 `MFXVideoDECODE_DecodeFrameAsync`가 -16을 내면 이전과 같은 문제이니 ytdec의 다른 설정(예: 재시도 변형)을 확인합니다.
 - 두 픽처 디코더(쌍 9, 쌍 10)가 각각 세션을 엽니다. 차에서 두 세션이 함께 동작하는지 확인합니다.
+
+## 0.1.51: MSDK API 1.24로 세션 열기 (차 라이브러리와 맞춤)
+
+- 원인: 0.1.50은 `MFXInitEx`가 `MFX_ERR_UNSUPPORTED(-3)`을 내서 두 디코더 모두 열리지 않았고, 열리지 않은 디코더는 그림을 내지 않아 검출이 전부 0으로 남았습니다(차 벤치 실측).
+- 바꾼 것: 헤더를 ridetube의 API 1.24 헤더(`third_party/mfx/mfxdefs.h`, `mfxstructures.h`, `mfxvideo.h`, `mfxplugin.h`)로 바꾸고, 세션 버전을 1.24로 요청합니다. `MFXInitEx`가 실패하면 `MFXInit`으로 한 번 더 시도하고, 두 에러 코드를 모두 로그에 남깁니다.
+- 확인: 호스트 `-Werror` 문법 검사 통과, 빌드 바이너리 생성. 차 벤치 결과는 이 커밋 뒤에 확인해야 합니다(`msdk: session open`, 디코딩 50개 성공 여부).
+- 남은 파일: `third_party/mfx/mfxcommon.h`, `mfxsession.h`, `mfxvstructures.h`는 1.35 헤더의 잔여물로 소스에서 쓰지 않습니다. 삭제는 나중에 합니다.

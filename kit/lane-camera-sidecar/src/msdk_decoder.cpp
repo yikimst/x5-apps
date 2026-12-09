@@ -9,12 +9,12 @@
 #include <cstring>
 
 #include <mfx/mfxvideo.h>
-#include <mfx/mfxsession.h>
 
 namespace {
 
 // Each entry point is looked up by name, so nothing links against the dispatcher (see h264_decoder.cpp).
 typedef mfxStatus (*InitExFn)(mfxInitParam, mfxSession *);
+typedef mfxStatus (*InitFn)(mfxIMPL, mfxVersion *, mfxSession *);
 typedef mfxStatus (*CloseFn)(mfxSession);
 typedef mfxStatus (*SetHandleFn)(mfxSession, mfxHandleType, mfxHDL);
 typedef mfxStatus (*SyncFn)(mfxSession, mfxSyncPoint, mfxU32);
@@ -29,6 +29,7 @@ typedef mfxStatus (*VppRunFn)(mfxSession, mfxFrameSurface1 *, mfxFrameSurface1 *
 struct Entry {
     void *lib = nullptr;
     InitExFn init_ex = nullptr;
+    InitFn init = nullptr;                   // MFXInit: the fallback when MFXInitEx refuses (ridetube does the same)
     CloseFn close = nullptr;                 // MFXClose
     SetHandleFn set_handle = nullptr;
     SyncFn sync = nullptr;
@@ -64,7 +65,7 @@ bool load_entry(Entry &e, std::string *err) {
         return false;
     }
     void *l = e.lib;
-    if (!sym(l, "MFXInitEx", e.init_ex) || !sym(l, "MFXClose", e.close) ||
+    if (!sym(l, "MFXInitEx", e.init_ex) || !sym(l, "MFXInit", e.init) || !sym(l, "MFXClose", e.close) ||
         !sym(l, "MFXVideoCORE_SetHandle", e.set_handle) || !sym(l, "MFXVideoCORE_SyncOperation", e.sync) ||
         !sym(l, "MFXVideoDECODE_DecodeHeader", e.dec_header) ||
         !sym(l, "MFXVideoDECODE_QueryIOSurf", e.dec_query_io) || !sym(l, "MFXVideoDECODE_Init", e.dec_init) ||
@@ -157,9 +158,11 @@ struct MsdkFrameDecoder::Impl {
             return false;
         }
         // ytdec's session: hardware through VA-API, GPU copy on (the VPP output is copied by the GPU)
+        // API 1.24 = the unit's MSDK (ridetube's ytdec requests the same). The third_party headers are 1.35;
+        // asking the 1.24 library for 1.35 is refused with MFX_ERR_UNSUPPORTED (-3), which is what the car showed.
         mfxVersion ver;
-        ver.Major = MFX_VERSION_MAJOR;
-        ver.Minor = MFX_VERSION_MINOR;
+        ver.Major = 1;
+        ver.Minor = 24;
         mfxInitParam ip;
         std::memset(&ip, 0, sizeof ip);
         ip.Implementation = MFX_IMPL_HARDWARE | MFX_IMPL_VIA_VAAPI;
@@ -167,8 +170,12 @@ struct MsdkFrameDecoder::Impl {
         ip.GPUCopy = MFX_GPUCOPY_ON;
         mfxStatus sts = e.init_ex(ip, &session);
         if (sts < MFX_ERR_NONE || !session) {
-            *err = code("MFXInitEx", sts);
-            return false;
+            const mfxStatus first = sts;
+            sts = e.init(MFX_IMPL_HARDWARE | MFX_IMPL_VIA_VAAPI, &ver, &session);
+            if (sts < MFX_ERR_NONE || !session) {
+                *err = code("MFXInitEx", first) + ", " + code("MFXInit", sts);
+                return false;
+            }
         }
         sts = e.set_handle(session, MFX_HANDLE_VA_DISPLAY, va_dpy);
         if (sts < MFX_ERR_NONE) {
