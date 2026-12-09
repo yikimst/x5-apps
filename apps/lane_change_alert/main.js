@@ -11,7 +11,7 @@
  *       and the Lane Warning page shows that lane in yellow (state 'oncoming').
  * 0.1.88: the log times use the car's local clock (AutoTime current, DST included) and the sidecar gets the same time zone (tz line).
  * 0.1.87: the log times (app log, Status and Log pages) are America/Los_Angeles time (PST/PDT, US daylight saving).
- * 0.1.86: no detection request on the blinker side when the adjacent lane is not there (lane existence probability < 0.5).
+ * 0.1.86: no detection request on the blinker side when the adjacent lane is not there (lane existence probability < 0.4).
  * 0.1.85: the Settings item Sidecar sampling rate (5, 3, 2 fps per camera pair) is sent to the sidecar.
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
  * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
@@ -382,8 +382,8 @@ mgu.run({
         }
         // the lever is read every 200 ms (internal state only; the sidecar is not polled): a change or the end of a hold is sent
         // 0.1.86: no adjacent lane on the blinker side (corner, road edge): no detection request on that side.
-        // Lane existence probability below ADJ_LANE_MIN (0.5); no lane data yet: the request is sent as before.
-        const ADJ_LANE_MIN = 0.5;
+        // Lane existence probability below ADJ_LANE_MIN (0.4); no lane data yet: the request is sent as before.
+        const ADJ_LANE_MIN = 0.4;
         let sentSide = null;
         // the side the sidecar is asked to check now: none without receive, without a turn signal, or without an adjacent lane
         function sidecarSide() {
@@ -789,8 +789,8 @@ mgu.run({
             const l = one(pk(ld, name));
             return l ? pk(l, 'lane_existence_probability') : undefined;
         }
-        // 0.1.89: the neighbour lane is the oncoming direction (laneType ONCOMING = 3) with a type probability of at least 0.5
-        const ONCOMING_TYPE = 3, ADJ_TYPE_MIN = 0.5;
+        // 0.1.89: the neighbour lane is the oncoming direction (laneType ONCOMING = 3) with a type probability of at least 0.4
+        const ONCOMING_TYPE = 3, ADJ_TYPE_MIN = 0.4;
         function laneOncoming(name) {
             const ld = one(dg.lanesDet && dg.lanesDet.value);
             const l = one(pk(ld, name));
