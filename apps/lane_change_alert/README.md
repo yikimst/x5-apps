@@ -283,3 +283,38 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - log.sock에 연결할 때마다 사이드카가 최근 200줄을 보낸다. 전에는 목록을 비우지 않아서, 다시 연결할 때마다 같은 줄이 또 쌓였다. 이제 연결 시점에 목록을 비운다.
 - Log 페이지 주석을 실제 동작(log.sock 푸시)에 맞게 고쳤다.
 - 검증: main.js 문법 검사 (node). 차에서는 log.sock을 끊었다 다시 붙였을 때 Log 페이지 줄이 중복되지 않는지 본다.
+
+## 0.1.103: 워밍이 꺼지면 스탑 공을 항상 보냄
+
+- 워밍 0이 GONG_STOP_HOLD_MS(1초) 이어지면 gongPlaying 플래그와 관계없이 stopGong을 보낸다. 플래그가 true로 남아 있으면 이후 워밍에도 requestGong이 나가지 않았다 (차 화면: 마지막 요청이 requestGong, 스탑 없음, 이후 소리 없음).
+- 로그에 "warning off: stopGong sent"를 남긴다.
+- 검증: main.js 문법 검사 (node). 차에서 워밍 후 스탑이 나가는지, 다음 워밍에 소리가 나는지 본다. 깜박이가 켜진 동안 차가 소리를 억제하는지는 별도 확인이 필요하다.
+
+## 0.1.104: 경고 플래그와 1초 풀링으로 경고음을 낸다 (사용자 로직)
+
+- 전역 warnFlag (시작 0). 사이드카 상태의 warn 1이면 플래그를 1로 세팅하고 requestGong을 보낸 뒤 1초 풀링(gongPoll)을 올린다. 풀링은 플래그가 1인 동안 requestGong을 계속 보낸다. 플래그가 0이 되어도 풀링은 멈추지 않는다.
+- 블라인드 스팟 요청(사이드카 set 줄의 side)이 none에서 방향으로 바뀌면 플래그를 0으로 초기화한다. 사이드카 상태는 바뀔 때만 오므로, 요청이 있을 때마다 초기화하면 warn 1이 이어져도 플래그가 0에 머문다.
+- 요청이 none인 상태가 BLIND_STOP_MS(3초) 이어지면 풀링을 멈추고 stopGong을 무조건 보내고 플래그를 0으로 바꾼다. 사이드카 warn이 멈춰 1로 남아도 깜박이를 끄면 이 경로로 경고음이 멈춘다.
+- 0.1.99 ~ 0.1.103의 정지 유예(GONG_STOP_HOLD_MS), 소켓 끊김 정지(SOCKET_LOST_STOP_MS), gongPlaying 플래그는 없앴다. 소켓이 끊겨도 플래그는 그대로이고, 정지는 블라인드 스팟 요청이 끊길 때만 나간다.
+- 확인할 것: 차에서 requestGong을 1초마다 보내면 소리가 끊기거나 다시 시작되는지. 차 로그 "blind spot request off for 3000 ms: stopGong sent"가 나오는지.
+- 검증: main.js 문법 검사 (node --check).
+
+## 0.1.105: 모든 requestGong을 주행 로그에 남긴다
+
+- gongRequest마다 "requestGong #N CWA INTERMITTENT (warn flag 1)"을 주행 로그(fileLog)에 쓴다. 풀링 재요청이 차에서 소리를 재시작시키는지 로그의 시각 간격으로 확인한다.
+- 번호(gongReqN)는 앱이 켜진 뒤 누적된다.
+- 검증: main.js 문법 검사 (node --check).
+
+## 0.1.106: 깜박이를 끄면 즉시 스탑 공과 플래그 초기화
+
+- 블라인드 스팟 요청이 방향에서 none으로 바뀌면(깜박이 꺼짐) 바로 blindSpotStopped를 부른다: 풀링을 멈추고, stopGong을 보내고, warnFlag를 0으로 한다. 3초 타이머(BLIND_STOP_MS)는 없앴다.
+- 짧은 깜박이는 사이드카 요청을 3초(TURN_HOLD_MS) 유지한 뒤 none이 되므로, 그 시점이 깜박이 꺼짐이다.
+- 앱이 켜진 직후에는 요청이 없었으므로 stopGong을 보내지 않는다.
+- 검증: main.js 문법 검사 (node --check).
+
+## 0.1.107: 깜박이가 꺼진 뒤의 늦은 warn 1은 무시한다
+
+- 사이드카 warn은 마지막 분석 뒤 1초 동안 1로 남는다. 깜박이를 끈 직후 그 1초 안에 warn 1 줄이 오면 플래그가 다시 1이 되어 풀링이 다음 깜박이까지 계속 돌았다.
+- 고침: 상태 줄의 warn은 블라인드 스팟 요청(sentSide)이 none이 아니고 null도 아닐 때만 반영한다.
+- 검증: main.js 문법 검사 (node --check).
+

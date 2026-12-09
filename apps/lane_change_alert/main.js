@@ -504,6 +504,13 @@ mgu.run({
             updateTurnSide();
             const receive = wantReceive();
             const side = sidecarSide();
+            // 0.1.104: a new blind-spot request (none -> a side) resets the warn flag; the sidecar's status sets it again.
+            // 0.1.106: a request that goes from a side to none stops the gong at once (blindSpotStopped).
+            if (side !== 'none') {
+                if (sentSide === 'none' || sentSide === null) warnFlag = 0;
+            } else if (sentSide !== null && sentSide !== 'none') {
+                blindSpotStopped();   // 0.1.106: the request goes to none (the turn signal is off): stop at once
+            }
             sentSide = side;
             sentRecv = receive;
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
@@ -515,73 +522,21 @@ mgu.run({
         //       change and each log line as it happens; warn 1 starts the CWA gong (INTERMITTENT, until warn is 0).
         //       A dropped connection (no sidecar) is made again after 1 s. Off unless Settings "warnSound". -----
         const EVENT_SOCK = '/dev/shm/lane-camera-sidecar/event.sock';
-        let sidecarWarn = false, gongPlaying = false;
-        let gongStopTimer = null;   // 0.1.99: the stop of the gong waits GONG_STOP_HOLD_MS with the warning off
-        let sidecarSeen = null;   // { at, f }: the last status line; f = its fields, or null when there is no sidecar
-        function sidecarText() {
-            if (!sidecarSeen) return 'not read yet';
-            if (!sidecarSeen.f) return 'no answer (not running?), last try ' + ago(sidecarSeen.at, Date.now());
-            const f = sidecarSeen.f;
-            return 'state ' + f[2] + ', recv ' + f[3] + ', analyse ' + f[4] + ', phase ' + f[5] +
-                ', map ' + f[6] + ', score ' + f[7] + ', warn ' + f[8];
-        }
-        // the camera link (status field 10, from sidecar 0.1.3): off, err, wait, ok, lost; an older sidecar has none
-        function cameraText() {
-            if (!sidecarSeen) return 'not read yet';
-            if (!sidecarSeen.f) return 'no sidecar answer';
-            const c = sidecarSeen.f[9];
-            const names = {
-                off: 'off (not used)',
-                err: 'refused by the bridge (see the sidecar journal)',
-                wait: 'joined the stream, no picture data yet',
-                ok: 'receiving picture data',
-                lost: 'joined, but no picture data for over 1 s',
-                na: 'unknown',
-            };
-            return names[c] || 'unknown (sidecar too old?)';
-        }
-        // the last analysis of the sidecar (status field 11, from sidecar 0.1.14): its full text
-        function analysisText() {
-            if (!sidecarSeen) return 'not read yet';
-            if (!sidecarSeen.f) return '-';
-            const a = sidecarSeen.f[10];
-            if (a === undefined) return 'sidecar too old (no analysis field)';
-            return a === 'na' ? 'no analysis yet' : a;
-        }
-        // 0.1.96: the decoder and the model, as asked and in use / loaded (status fields 13 and 14, sidecar 0.1.61)
-        function decModelText() {
-            if (!sidecarSeen) return 'not read yet';
-            if (!sidecarSeen.f) return '-';
-            if (sidecarSeen.f[12] === undefined) return 'sidecar too old (no decoder/model field)';
-            return sidecarSeen.f[12] + '  |  ' + sidecarSeen.f[13];
-        }
-        // what the sidecar received from this app, and when (status field 12, sidecar 0.1.31)
-        function sidecarInputText() {
-            if (!sidecarSeen) return 'not read yet';
-            if (!sidecarSeen.f) return 'no sidecar answer';
-            if (sidecarSeen.f[11] === undefined) return 'sidecar too old (no input field)';
-            return sidecarSeen.f[11];
-        }
-        const LOG_KEEP = 400;
+        let warnFlag = 0;           // 0.1.104: the warn flag, 0 at start; set from the sidecar's status warn field
+        let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the flag is 1
+        let sidecarSeen = null;     // { at, f }: the last status line; f = its fields, or null when there is no sidecar
         function onSidecarLine(line) {
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');
                 sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
-                if (socketLostTimer) { clearTimeout(socketLostTimer); socketLostTimer = null; }
-                const warn = !!sidecarSeen.f && f[8] === '1';
-                if (warn !== sidecarWarn) {
-                    sidecarWarn = warn;
-                    // 0.1.99: the gong starts at once with the warning; it stops only when the warning has been off for
-                    // GONG_STOP_HOLD_MS (a warning that comes back within that time keeps the gong on)
-                    if (warn) {
-                        cancelGongStop();
-                        updateGong(true);
-                    } else if (!gongStopTimer) {
-                        gongStopTimer = setTimeout(() => {
-                            gongStopTimer = null;
-                            if (!sidecarWarn) updateGong(false);
-                        }, GONG_STOP_HOLD_MS);
-                    }
+                // 0.1.107: a warn only counts while a blind-spot request is on (a late warn 1 after the turn signal went off is ignored)
+                const warn = !!sidecarSeen.f && f[8] === '1' && sentSide !== null && sentSide !== 'none';
+                if (warn && warnFlag === 0) {
+                    warnFlag = 1;
+                    gongRequest();
+                    if (!gongPoll) gongPoll = setInterval(gongTick, 1000);
+                } else if (!warn && warnFlag === 1) {
+                    warnFlag = 0;
                 }
             } else if (line.startsWith('log\t')) {
                 sidecarLines.push(line.slice(4));
@@ -589,10 +544,6 @@ mgu.run({
                 sidecarLinesAt = Date.now();
             }
         }
-        // 0.1.100: a lost event socket does not stop the gong at once (the sidecar may still warn): the gong stops only
-        // when no status has come for SOCKET_LOST_STOP_MS. A status after the reconnect decides as usual.
-        const SOCKET_LOST_STOP_MS = 3000;
-        let socketLostTimer = null;
         function connectEvents() {
             let buf = '';
             const c = net.connect(EVENT_SOCK);
@@ -609,18 +560,7 @@ mgu.run({
             c.on('error', () => { /* no sidecar: the close below makes the next try */ });
             c.on('close', () => {
                 sidecarSeen = { at: Date.now(), f: null };
-                fileLog('sidecar event socket closed (warn ' + (sidecarWarn ? 1 : 0) + ')');
-                if (!socketLostTimer) {
-                    socketLostTimer = setTimeout(() => {
-                        socketLostTimer = null;
-                        if (sidecarSeen.f === null && sidecarWarn) {
-                            fileLog('no sidecar status for ' + SOCKET_LOST_STOP_MS + ' ms: gong stopped');
-                            cancelGongStop();
-                            sidecarWarn = false;
-                            updateGong(false);
-                        }
-                    }, SOCKET_LOST_STOP_MS);
-                }
+                fileLog('sidecar event socket closed (warn flag ' + warnFlag + ')');
                 setTimeout(connectEvents, 1000);
             });
         }
@@ -682,23 +622,26 @@ mgu.run({
         }
         setInterval(pollDrRx, 3000);
         function gongType() { return settings.get('gongSound') || 'CWA'; }
-        const GONG_STOP_HOLD_MS = 1000;   // 0.1.99: the warning must be off this long before the gong stops
-        function cancelGongStop() {
-            if (gongStopTimer) clearTimeout(gongStopTimer);
-            gongStopTimer = null;
+        // 0.1.104: the gong by the warn flag. warn 0 -> 1 sets the flag, sends requestGong and starts the 1 s poll; the poll
+        // re-sends requestGong while the flag is 1. The stop is sent only when the blind-spot request has been off for
+        // the request goes to none (the turn signal is off): the poll stops, stopGong is sent, and the flag goes to 0.
+        let gongReqN = 0;   // 0.1.105: every requestGong goes to the drive log (a re-request restarts the car's gong?)
+        function gongRequest() {
+            if (settings.get('warnSound') !== true) return;
+            gongReqN++;
+            fileLog('requestGong #' + gongReqN + ' ' + gongType() + ' INTERMITTENT (warn flag ' + warnFlag + ')');
+            sendGong('sidecar requestGong ' + gongType() + ' INTERMITTENT', 'requestGong', {
+                location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
+                duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 });
         }
-        function updateGong(warn) {
-            const want = warn && settings.get('warnSound') === true;
-            if (want && !gongPlaying) {
-                gongPlaying = true;
-                sendGong('sidecar requestGong ' + gongType() + ' INTERMITTENT', 'requestGong', {
-                    location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
-                    duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 })
-                    .then(() => { if (stats.lastGongResult === 'REFUSED') gongPlaying = false; });   // sendGong reports its own errors
-            } else if (!want && gongPlaying) {
-                gongPlaying = false;
-                sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
-            }
+        function gongTick() {
+            if (warnFlag === 1) gongRequest();
+        }
+        function blindSpotStopped() {
+            if (gongPoll) { clearInterval(gongPoll); gongPoll = null; }
+            warnFlag = 0;
+            fileLog('blind spot request off (turn signal off): stopGong sent');
+            sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
         }
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
@@ -924,11 +867,11 @@ mgu.run({
         function drawWarn(cv, t) {
             panel(cv, 48, 116, 1504);
             const lever = leverSide();
-            const state = paintWarn(cv, t, { lever: lever, warn: sidecarWarn, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), ocl: laneOncoming('laneLeft'), ocr: laneOncoming('laneRight') });
+            const state = paintWarn(cv, t, { lever: lever, warn: warnFlag === 1, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), ocl: laneOncoming('laneLeft'), ocr: laneOncoming('laneRight') });
             cv.text('Sidecar: ' + trim(sidecarText(), 110), 76, 532, 20, t.dim);
             if (state !== warnState) {
                 warnState = state;
-                fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' sidecar warn ' + (sidecarWarn ? 1 : 0));
+                fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' sidecar warn ' + warnFlag);
             }
         }
 
