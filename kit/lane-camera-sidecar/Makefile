@@ -51,11 +51,11 @@ $(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h
 # (motion check, 0.1.22); their sources stay in src/ and the ncnn bench target below, but the unit build does not
 # compile or link them, so it needs no ncnn library. Needs the FFmpeg libraries (make ffmpeg).
 NCNN_INSTALL ?= $(BUILD)/ncnn-target
-DET_SRC = src/ff_frame_decoder.cpp src/ncnn_detector.cpp
+DET_SRC = src/ncnn_detector.cpp
 
-$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/ff_h264.cpp src/ff_h264.h src/ff_frame_decoder.h $(NCNN_INSTALL)/lib/libncnn.a
+$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/msdk_decoder.cpp src/msdk_decoder.h $(NCNN_INSTALL)/lib/libncnn.a
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(FF_CXX) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/ff_h264.cpp $(NCNN_INSTALL)/lib/libncnn.a $(FF_LD) -pthread -ldl
+	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(MSDK_CXX) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/msdk_decoder.cpp $(NCNN_INSTALL)/lib/libncnn.a -pthread -ldl
 	strip $@
 
 # ncnn (CPU, the head unit's SSE4.2 path). The library is built once by tools/build_ncnn.sh into
@@ -86,6 +86,8 @@ INTERP = /lib/ld-linux-x86-64.so.2
 # FFmpeg for the unit (make ffmpeg): static libavcodec and libavutil, linked into the binary (software decode)
 FFMPEG_ROOT ?= build/ffmpeg-root
 FF_CXX = -DLCS_FFMPEG -I$(FFMPEG_ROOT)/include
+# 0.1.50: the unit build decodes with the Intel Media SDK (src/msdk_decoder.cpp), not ffmpeg
+MSDK_CXX = -DLCS_MSDK
 FF_LD = -L$(FFMPEG_ROOT)/lib -Wl,-Bstatic -lavcodec -lavutil -Wl,-Bdynamic -lm -lpthread
 
 # Host-only offline tool: splits a recorder clip into pictures, reads the SEI tags.

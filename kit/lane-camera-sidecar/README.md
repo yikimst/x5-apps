@@ -921,3 +921,14 @@ GRAY: 현재 빌드에서 동작하지 않습니다(0.1.32 정정 참고). FAST:
 - 차에서 확인: 후방 픽처에서 차량이 구역 안에 들어오는 시점이 이전보다 빨라졌는지, 오경보가 늘지 않았는지 봅니다.
 - 측방 판정도 띠(높이 0.65~0.99)에서 구역으로 바꿨습니다(`DetectRule::side_zone_left`, `side_zone_right`). 바닥 중앙점이 깜박이 쪽 절반의 구역 안에 있으면 측방 차량입니다. 오른쪽 구역은 클립 20261205_103946 측방 프레임에 그린 것이고, 왼쪽은 가운데 세로선 기준으로 뒤집은 것입니다.
 - 차에서 확인: 측방 경고가 구역 모서리(화면 왼쪽 끝, 오른쪽 끝)에서도 나는지, 띠 때보다 오경보가 늘지 않았는지 봅니다.
+
+## 0.1.50: 디코드를 Intel Media SDK로 교체 (ffmpeg 대신)
+
+- 목적: 차의 GPU로 H.264를 디코드해 CPU 부하를 줄입니다. ffmpeg 소프트웨어 디코드는 차에서 픽처당 16~20 ms였습니다.
+- 참고한 구현: ridetube `native/ytdec`(차에서 재생되는 디코더). 같은 설정을 씁니다. `MFXInitEx`에 `MFX_IMPL_HARDWARE | MFX_IMPL_VIA_VAAPI`와 GPU copy(`MFX_GPUCOPY_ON`), VA 디스플레이(`/dev/dri/renderD128`), `DecodedOrder = 0`, 출력 `OUT_OPAQUE_MEMORY`, `AsyncDepth = 1`, VPP는 `IN_OPAQUE → OUT_SYSTEM`으로 NV12를 시스템 메모리에 복사합니다.
+- 크기: VPP는 크기를 바꾸지 않습니다. 입력(1280x480 모자이크)과 같은 크기로 NV12를 내보내고, 검출기가 그 안의 ROI(행 240~480)를 잘라 씁니다.
+- 파일: `src/msdk_decoder.{h,cpp}`(`MsdkFrameDecoder : FrameDecoder`, dlopen으로 `libmfxhw64`와 `libva`를 엽니다), `src/main.cpp`(`LCS_MSDK`일 때 이 디코더를 만듭니다), `Makefile`(target 빌드는 `-DLCS_MSDK`, ffmpeg 소스 `src/ff_h264.cpp`와 `ff_frame_decoder.cpp`는 빌드에서 뺌).
+- ffmpeg 코드(`ff_h264.*`, `ff_frame_decoder.*`)는 지우지 않았습니다. `LCS_FFMPEG`로 다시 빌드할 수 있습니다.
+- 확인: 호스트에서 `-std=c++14 -Wall -Wextra -Werror` 문법 검사만 통과했습니다(third_party 헤더 사용). 차에서 실행하지 않았습니다.
+- 차에서 확인할 것: 로그 `msdk: session open`과 `msdk: decoder 1280x480`, 상태 줄 `decoded`가 0이 아닌지, 디코드 시간(분석 줄의 `decode N ms`), `msdk:` 오류가 없는지. 차에서 `MFXVideoDECODE_DecodeFrameAsync`가 -16을 내면 이전과 같은 문제이니 ytdec의 다른 설정(예: 재시도 변형)을 확인합니다.
+- 두 픽처 디코더(쌍 9, 쌍 10)가 각각 세션을 엽니다. 차에서 두 세션이 함께 동작하는지 확인합니다.

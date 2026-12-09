@@ -57,6 +57,9 @@
 #include "status.h"
 #include "status_server.h"
 #include "yolo_worker.h"
+#ifdef LCS_MSDK
+#include "msdk_decoder.h"
+#endif
 #ifdef LCS_FFMPEG
 #include "ff_frame_decoder.h"
 #endif
@@ -314,6 +317,15 @@ int main(int argc, char **argv) {
     // one decoder and one detector per worker (each is used by one thread only)
     std::unique_ptr<FrameDecoder> decoder[2];
     for (int p = 0; p < 2; ++p) decoder[p].reset(new NullFrameDecoder());
+#ifdef LCS_MSDK
+    // 0.1.50: the unit's Intel Media SDK (GPU), ridetube's ytdec settings; replaces ffmpeg in the unit build
+    for (int p = 0; p < 2; ++p) {
+        std::unique_ptr<MsdkFrameDecoder> md(new MsdkFrameDecoder());
+        std::string err;
+        if (md->open(&err)) decoder[p] = std::move(md);
+        else std::fprintf(stderr, "decoder %d: %s\n", p, err.c_str());
+    }
+#endif
 #ifdef LCS_FFMPEG
     for (int p = 0; p < 2; ++p) {
         std::unique_ptr<FfFrameDecoder> ff(new FfFrameDecoder());
