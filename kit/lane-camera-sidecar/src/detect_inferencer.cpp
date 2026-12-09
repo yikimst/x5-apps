@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "detect_inferencer.h"
 
+#include <algorithm>
+
 #include "nv12.h"
 
 namespace {
@@ -19,13 +21,9 @@ Detection to_mosaic(const Detection &d, const Frame &f, int half, int w, int h, 
     m.y2 = r0 + d.y2 * (float)(r1 - r0) / h;
     return m;
 }
-}  // namespace
 
-DetectInferencer::DetectInferencer(Detector &det, int size, float conf, float iou, const DetectRule &rule)
-    : det_(det), w_(size), h_(rule.input_h > 0 ? rule.input_h : size), conf_(conf), iou_(iou), rule_(rule) {}
-
-// Ray casting (even-odd rule).
-bool DetectInferencer::in_zone(float x, float y, const std::vector<Point> &poly) const {
+// 0.1.65: a point inside a polygon (ray casting, even-odd rule).
+bool inside_poly(float x, float y, const std::vector<Point> &poly) {
     bool inside = false;
     const size_t n = poly.size();
     for (size_t i = 0, j = n - 1; i < n; j = i++) {
@@ -35,10 +33,57 @@ bool DetectInferencer::in_zone(float x, float y, const std::vector<Point> &poly)
     return inside;
 }
 
-float DetectInferencer::bottom_frac(const Detection &d) const {
-    const float row = rule_.roi_r0 + d.y2 * (float)(rule_.roi_r1 - rule_.roi_r0) / (float)h_;
-    return row / kHalfH;
+// 0.1.65: do the segments a-b and c-d touch or cross?
+bool segs_touch(const Point &a, const Point &b, const Point &c, const Point &d) {
+    auto orient = [](const Point &p, const Point &q, const Point &r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    };
+    const float d1 = orient(c, d, a), d2 = orient(c, d, b);
+    const float d3 = orient(a, b, c), d4 = orient(a, b, d);
+    if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0)) return false;
+    if ((d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0)) return false;
+    if (d1 == 0 && d2 == 0 && d3 == 0 && d4 == 0) {   // collinear: the two segments must overlap on the line
+        return std::max(a.x, b.x) >= std::min(c.x, d.x) && std::max(c.x, d.x) >= std::min(a.x, b.x) &&
+               std::max(a.y, b.y) >= std::min(c.y, d.y) && std::max(c.y, d.y) >= std::min(a.y, b.y);
+    }
+    return true;
 }
+
+// 0.1.65: does the rectangle (fractions of the half: left, top, right, bottom) share any point with the polygon?
+// Three tests: a corner of the rectangle inside the polygon, a vertex of the polygon inside the rectangle,
+// or an edge of the polygon crossing an edge of the rectangle. Any one of them means an intersection.
+bool rect_hits_poly(float lx, float ty, float rx, float by, const std::vector<Point> &poly) {
+    if (poly.size() < 3) return false;
+    const Point corners[4] = {{lx, ty}, {rx, ty}, {rx, by}, {lx, by}};
+    for (const Point &c : corners) {
+        if (inside_poly(c.x, c.y, poly)) return true;
+    }
+    for (const Point &v : poly) {
+        if (v.x >= lx && v.x <= rx && v.y >= ty && v.y <= by) return true;
+    }
+    const size_t n = poly.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        for (int k = 0; k < 4; ++k) {
+            if (segs_touch(poly[j], poly[i], corners[k], corners[(k + 1) % 4])) return true;
+        }
+    }
+    return false;
+}
+
+// 0.1.65: a detected box (input pixels of the w x h input, rows r0..r1 of the half) against a zone of the half.
+// The whole box counts, not only its bottom-centre: any overlap with the zone is a hit.
+bool box_hits(const Detection &d, int w, int h, int r0, int r1, const std::vector<Point> &zone) {
+    const float rows = (float)(r1 - r0);
+    const float lx = std::min(d.x1, d.x2) / (float)w;
+    const float rx = std::max(d.x1, d.x2) / (float)w;
+    const float ty = (r0 + std::min(d.y1, d.y2) * rows / (float)h) / kHalfH;
+    const float by = (r0 + std::max(d.y1, d.y2) * rows / (float)h) / kHalfH;
+    return rect_hits_poly(lx, ty, rx, by, zone);
+}
+}  // namespace
+
+DetectInferencer::DetectInferencer(Detector &det, int size, float conf, float iou, const DetectRule &rule)
+    : det_(det), w_(size), h_(rule.input_h > 0 ? rule.input_h : size), conf_(conf), iou_(iou), rule_(rule) {}
 
 float DetectInferencer::height_rows(const Detection &d) const {
     return (d.y2 - d.y1) * (float)(rule_.roi_r1 - rule_.roi_r0) / (float)h_;
@@ -46,17 +91,15 @@ float DetectInferencer::height_rows(const Detection &d) const {
 
 bool DetectInferencer::in_band(const Detection &d, int half) const {
     if (!is_vehicle(d.cls) || d.score < conf_) return false;
-    const float bx = (d.x1 + d.x2) * 0.5f / (float)w_;   // bottom-centre, fraction of the width
     const std::vector<Point> &zone = half == 0 ? rule_.side_zone_left : rule_.side_zone_right;
-    return in_zone(bx, bottom_frac(d), zone);
+    return box_hits(d, w_, h_, rule_.roi_r0, rule_.roi_r1, zone);
 }
 
 bool DetectInferencer::qualifies(const Detection &d, Blinker side) const {
     if (!is_vehicle(d.cls) || d.score < conf_) return false;
     if (height_rows(d) < rule_.min_h * kHalfH) return false;
-    const float bx = (d.x1 + d.x2) * 0.5f / (float)w_;   // bottom-centre, fraction of the width
     const std::vector<Point> &zone = side == Blinker::Left ? rule_.zone_left : rule_.zone_right;
-    return in_zone(bx, bottom_frac(d), zone);
+    return box_hits(d, w_, h_, rule_.roi_r0, rule_.roi_r1, zone);
 }
 
 Verdict DetectInferencer::infer(const std::vector<Frame> &frames, Blinker side) {

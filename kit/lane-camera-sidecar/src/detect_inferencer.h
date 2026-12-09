@@ -4,10 +4,12 @@
 //   pair 10 pictures: left half = left side camera, right half = right side camera
 //   pair 9 pictures:  left half = front camera,     right half = rear camera
 // Two checks, either one warns (when the UI asks for detection, with a turn signal):
-//  - rear picture (pair 9, right half): a vehicle whose bottom-centre lies inside the left or right
-//    zone of that picture, on the side of the turn signal;
+//  - rear picture (pair 9, right half): a vehicle whose box touches the left or right zone of that picture,
+//    on the side of the turn signal;
 //  - side picture (pair 10, both halves inferred; the signalled side's half decides): a vehicle whose
-//    bottom-centre lies in the side zone of that half. 0.1.17: both halves are inferred (3 inferences).
+//    box touches the side zone of that half. 0.1.17: both halves are inferred (3 inferences).
+// 0.1.65: a box counts when it shares any area with the zone (box and zone polygon intersect), not only its
+// bottom-centre. Any overlap, even a sliver, is a hit.
 // Each check needs need_hits pictures with a qualifying vehicle.
 #pragma once
 
@@ -22,7 +24,7 @@ struct Point {
 struct DetectRule {
     // Zones in the rear picture (fractions of the rear half). The right zone is the hand-drawn one from clip
     // 20261205_103946, extended to the frame edges; the left zone is its mirror. Bottom-centre
-    // of a box must be inside. The y fraction of a 640x480 half equals that of the 640x640 input.
+    // of a box must overlap it (0.1.65: any shared area, the whole box is tested). The y fraction of a 640x480 half equals that of the 640x640 input.
     std::vector<Point> zone_left = {
         {0.0000f, 1.0000f}, {0.0594f, 1.0000f}, {0.4531f, 0.5500f}, {0.4539f, 0.5302f}, {0.3859f, 0.5333f}, {0.0000f, 0.6540f}};
     std::vector<Point> zone_right = {
@@ -31,7 +33,7 @@ struct DetectRule {
     // which dropped the smaller, farther vehicles)
     float min_h = 0.06f;
     // Side pictures (pair 10): side zones in each half (fractions of the half). A vehicle counts when its
-    // bottom-centre lies in the zone of the signalled side's half (left signal: left half, right: right half).
+    // box overlaps the zone of the signalled side's half (left signal: left half, right: right half). 0.1.65.
     // 0.1.49: the right zone is the hand-drawn one from clip 20261205_103946; the left zone is its mirror.
     std::vector<Point> side_zone_left = {
         {0.9168f, 0.5994f}, {0.4852f, 0.6525f}, {0.0049f, 0.5814f}, {0.0021f, 0.9981f}, {0.9168f, 0.9981f}};
@@ -66,8 +68,6 @@ public:
 private:
     bool qualifies(const Detection &d, Blinker side) const;   // rear picture: zone
     bool in_band(const Detection &d, int half) const;        // side picture: side zone of that half (0 left, 1 right)
-    bool in_zone(float x, float y, const std::vector<Point> &poly) const;
-    float bottom_frac(const Detection &d) const;   // bottom centre, fraction of the whole half height
     float height_rows(const Detection &d) const;   // box height in rows of the half
     Detector &det_;
     int w_;
