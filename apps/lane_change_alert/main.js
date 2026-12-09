@@ -512,6 +512,9 @@ mgu.run({
             }
         }
         setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectModel(); sendInferenceEngine(); }, 1000);
+        // 0.1.109: declared before sendSidecar, which reads them (a let read before its line runs throws at start)
+        let warnFlag = 0;           // 0.1.104: the warn flag, 0 at start; set from the sidecar's status warn field
+        let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the flag is 1
         function sendSidecar() {
             updateTurnSide();
             const receive = wantReceive();
@@ -534,9 +537,53 @@ mgu.run({
         //       change and each log line as it happens; warn 1 starts the CWA gong (INTERMITTENT, until warn is 0).
         //       A dropped connection (no sidecar) is made again after 1 s. Off unless Settings "warnSound". -----
         const EVENT_SOCK = '/dev/shm/lane-camera-sidecar/event.sock';
-        let warnFlag = 0;           // 0.1.104: the warn flag, 0 at start; set from the sidecar's status warn field
-        let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the flag is 1
-        let sidecarSeen = null;     // { at, f }: the last status line; f = its fields, or null when there is no sidecar
+        const LOG_KEEP = 400;   // 0.1.109: the newest sidecar log lines kept (restored; the 0.1.104 edit dropped it)
+        let sidecarSeen = null;
+        // the last analysis of the sidecar (status field 11, from sidecar 0.1.14): its full text
+        function analysisText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return '-';
+            const a = sidecarSeen.f[10];
+            if (a === undefined) return 'sidecar too old (no analysis field)';
+            return a === 'na' ? 'no analysis yet' : a;
+        }
+        // the camera link (status field 10, from sidecar 0.1.3): off, err, wait, ok, lost; an older sidecar has none
+        function cameraText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return 'no sidecar answer';
+            const c = sidecarSeen.f[9];
+            const names = {
+                off: 'off (not used)',
+                err: 'refused by the bridge (see the sidecar journal)',
+                wait: 'joined the stream, no picture data yet',
+                ok: 'receiving picture data',
+                lost: 'joined, but no picture data for over 1 s',
+                na: 'unknown',
+            };
+            return names[c] || 'unknown (sidecar too old?)';
+        }
+        // what the sidecar received from this app, and when (status field 12, sidecar 0.1.31)
+        function sidecarInputText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return 'no sidecar answer';
+            if (sidecarSeen.f[11] === undefined) return 'sidecar too old (no input field)';
+            return sidecarSeen.f[11];
+        }
+        // 0.1.96: the decoder and the model, as asked and in use / loaded (status fields 13 and 14, sidecar 0.1.61)
+        function decModelText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return '-';
+            if (sidecarSeen.f[12] === undefined) return 'sidecar too old (no decoder/model field)';
+            return sidecarSeen.f[12] + '  |  ' + sidecarSeen.f[13];
+        }
+        function sidecarText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return 'no answer (not running?), last try ' + ago(sidecarSeen.at, Date.now());
+            const f = sidecarSeen.f;
+            return 'state ' + f[2] + ', recv ' + f[3] + ', analyse ' + f[4] + ', phase ' + f[5] +
+                ', map ' + f[6] + ', score ' + f[7] + ', warn ' + f[8];
+        }
+        // 0.1.109: the status text helpers (dropped by the 0.1.104 edit; render() read them)     // { at, f }: the last status line; f = its fields, or null when there is no sidecar
         function onSidecarLine(line) {
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');

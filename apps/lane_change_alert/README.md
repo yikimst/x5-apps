@@ -324,3 +324,11 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - OpenVINO를 고르면 사이드카가 거부한다(0.1.77 사이드카는 OpenVINO가 없다). 거부된 명령은 사이드카 로그에만 남는다. 앱은 응답을 읽지 않는다.
 - 검증: main.js 문법 검사(node --check), app.json 파싱 확인.
 
+## 0.1.109: 시작이 안 되던 문제 (0.1.104 편집에서 빠진 것)
+
+- 0.1.104 편집 때 화면 글자 함수 다섯 개(sidecarText, cameraText, analysisText, decModelText, sidecarInputText)와 LOG_KEEP 상수가 같이 지워졌다. 화면을 그릴 때마다 ReferenceError가 나서 앱 화면이 비었고, 사이드카 로그 줄이 올 때마다 예외가 났다.
+- 고침: 다섯 함수와 LOG_KEEP(400)을 0.1.102에서 그대로 되살렸다. 필요 없어진 gong 정지 함수(updateGong, cancelGongStop)는 되살리지 않았다.
+- warnFlag와 gongPoll 선언을 sendSidecar() 앞으로 옮겼다.
+- 검증: eslint 8 (no-undef, no-use-before-define)로 0.1.109 파일에서 문제 0건. 0.1.102에서는 이 규칙으로 4건(의도한 정리에 따른 것)이 있었다. 사이드카 모의 소켓(상태 줄, 로그 줄)을 8초 붙여 실행했을 때 예외 없이 돌았다.
+- 확인 안 됨: 깜박이가 켜진 상태의 gong 경로(모의 실행에서는 깜박이 요청이 없어 0.1.107 필터에 막힘), 차에서의 실제 화면.
+
