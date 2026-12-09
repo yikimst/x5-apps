@@ -12,7 +12,7 @@
  * 0.1.88: the log times use the car's local clock (AutoTime current, DST included) and the sidecar gets the same time zone (tz line).
  * 0.1.87: the log times (app log, Status and Log pages) are America/Los_Angeles time (PST/PDT, US daylight saving).
  * 0.1.86: no detection request on the blinker side when the adjacent lane is not there (lane existence probability < 0.4).
- * 0.1.85: the Settings item Sidecar sampling rate (5, 3, 2 fps per camera pair) is sent to the sidecar.
+ * 0.1.85: the Settings item Sidecar sampling rate (5, 4, 3, 2 fps per camera pair) is sent to the sidecar.
  * 0.1.83: the Gong sound setting lists every GongType value of the catalog (someip-interfaces.json), not four.
  * 0.1.82: the Lane Warning arrow points left (the blinker side) and is cut into a shaft and a head, so the GPU path draws it whole;
  * the Settings item Gong sound picks the gong type (CWA, WA, IWA, SAMPLE_GONG) for the warning and for the Test gong button.
@@ -419,12 +419,12 @@ mgu.run({
             const changed = updateTurnSide();
             if (changed || sidecarSide() !== sentSide) sendSidecar();
         }, 200);
-        // 0.1.85: the sampling rate (5, 3 or 2 fps per pair) from the Settings. Sent when it changes and every 10 s,
+        // 0.1.85: the sampling rate (5, 4, 3 or 2 fps per pair) from the Settings. Sent when it changes and every 10 s,
         // so a restarted sidecar gets it again; the sidecar saves it only when it changes.
         let fpsSent = null, fpsSentAt = 0;
         function sendSampleFps() {
             const f = Number(settings.get('sampleFps'));
-            const v = [5, 3, 2].indexOf(f) >= 0 ? f : 3;
+            const v = [5, 4, 3, 2].indexOf(f) >= 0 ? f : 3;
             const now = Date.now();
             if (v !== fpsSent || now - fpsSentAt >= 10000) {
                 sendSidecarLine('fps\t' + v + '\n');

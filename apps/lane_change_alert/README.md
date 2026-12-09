@@ -195,7 +195,7 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 
 ## 0.1.85 (2026-12-08)
 
-- Settings: "Sidecar sampling rate" 5, 3, 2 fps per camera pair (default 5). The app sends `fps\t<n>` on the command socket when it changes and every 10 s.
+- Settings: "Sidecar sampling rate" 5, 4, 3, 2 fps per camera pair (default 5). The app sends `fps\t<n>` on the command socket when it changes and every 10 s.
 - Default 3 fps (the sidecar also uses 3 fps when no saved value exists).
 - The sidecar keeps the rate in `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf` (`fps=N`) and loads it at start; it is written only when the value changes.
 
