@@ -259,9 +259,20 @@ mgu.run({
             out.push(indent + rest);
             return out;
         }
+        // 0.1.97: the colour of a sidecar log line: WARN lines red, lines of the software (FFmpeg) decoder yellow,
+        // the rest the theme's text colour (null). A wrapped line keeps its colour on every row.
+        const LOG_RED = '#ff3b30', LOG_YELLOW = '#ffd60a';
+        function logColor(l) {
+            if (/ WARN, /.test(l)) return LOG_RED;
+            if (/FFmpeg analysis /.test(l)) return LOG_YELLOW;
+            return null;
+        }
         function logRows() {
             const out = [];
-            for (const l of sidecarLines) for (const r of wrapLogLine(l)) out.push(r);
+            for (const l of sidecarLines) {
+                const c = logColor(l);
+                for (const r of wrapLogLine(l)) out.push({ s: r, c: c });
+            }
             return out;
         }
         function drawLog(cv, t) {
@@ -273,7 +284,7 @@ mgu.run({
             const end = n - logY, start = Math.max(0, end - LOG_ROWS);
             const state = sidecarLinesAt ? '' : ' (no answer from the sidecar)';
             cv.text('Sidecar log, rows ' + (start + 1) + '-' + end + ' of ' + n + (logY ? '' : ', newest') + state, 76, 150, 20, t.dim);
-            rows.slice(start, end).forEach((l, i) => cv.text(l, LOG_TEXT_X, 186 + i * LOG_LINE_H, LOG_SIZE, t.text));
+            rows.slice(start, end).forEach((row, i) => cv.text(row.s, LOG_TEXT_X, 186 + i * LOG_LINE_H, LOG_SIZE, row.c || t.text));
         }
         const stats = {
             gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',

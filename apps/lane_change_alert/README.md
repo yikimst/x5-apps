@@ -245,3 +245,10 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 행이 11개가 되어서 행 간격을 28 px로 줄였습니다(10개 이하면 30 px 그대로).
 - 사이드카 0.1.61 이상이 필요합니다. 이전 사이드카에서는 "sidecar too old"가 나옵니다.
 
+
+## 0.1.97: 로그 페이지 색 구분
+
+- 사이드카 로그 줄을 색으로 나눕니다. `WARN,`이 있는 줄은 빨간색(`#ff3b30`), 소프트웨어(FFmpeg) 디코더의 분석 줄(`FFmpeg analysis`)은 노란색(`#ffd60a`), 그 밖의 줄은 기존 글자색입니다.
+- WARN 줄이 FFmpeg 줄이면 빨간색이 우선합니다.
+- 줄이 길어 여러 행으로 나뉘면 모든 행이 같은 색입니다.
+- 색 기준은 `logColor()`에 있습니다. 사이드카 로그 형식을 바꾸면 이 함수도 같이 봐야 합니다.
