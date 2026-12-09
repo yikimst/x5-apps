@@ -437,6 +437,11 @@ int main(int argc, char **argv) {
                 if (!set_model_choice(line.substr(6), &err)) return std::string("err\t" + err + "\n");
                 return std::string("ok\n");
             }
+            if (line.compare(0, 7, "engine\t") == 0) {   // 0.1.77: the UI's inference engine (ncnn or openvino)
+                std::string err;
+                if (!set_engine_choice(line.substr(7), &err)) return std::string("err\t" + err + "\n");
+                return std::string("ok\n");
+            }
             if (line.compare(0, 6, "speed\t") == 0) {   // the car speed from the UI app (kept for the status line)
                 double kmh = -1.0;
                 parse_speed(line, kmh);

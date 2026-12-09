@@ -34,6 +34,9 @@ void set_model_root(const std::string &root);
 // 0.1.60: the UI's detection model: "int8", "fp16" or "fp32" (the 'model' line). Each worker switches its detector
 // between two samples; a model that fails to load keeps the previous one. false: unknown name or no root.
 bool set_model_choice(const std::string &name, std::string *err);
+// 0.1.77: the UI's inference engine (ncnn or openvino); openvino is refused in a build without it
+bool set_engine_choice(const std::string &name, std::string *err);
+std::string engine_choice();
 
 // 0.1.44: --bench-live N (0 = off): work the live stream as if a request were on, N samples per pair, then report and exit.
 extern unsigned long g_bench_live;

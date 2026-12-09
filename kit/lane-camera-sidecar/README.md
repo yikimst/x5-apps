@@ -4,21 +4,53 @@
 차량 측방 존재 여부를 판정하고, 결과를 로컬 소켓으로 내보냅니다. 화면은 그리지 않습니다.
 화면은 별도 앱 `lane_change_alert`(JS)가 맡습니다.
 
-## 현재 상태 (component.json 0.1.6, 2026-12-05 기준)
+## 현재 상태 (component.json 0.1.75, 코드 전체 재분석 2026-12-09)
 
-- 명령 소켓, 상태 소켓, AVB 카메라 입력(RTP/H.264 복원과 픽처 분할), ffmpeg 소프트웨어 디코드, 파이프라인, 후방 구역 판정 코드가 있습니다.
-- 감지 런타임(ONNX Runtime, ncnn)은 PC에서 검증 중이며, 차에서 실행한 적은 없습니다.
-- 0.1.10: 카메라 → 파이프라인 → 감지기 → 상태 줄까지 하나의 바이너리로 연결했습니다(아래 '통합 (0.1.10)').
-- 호스트 빌드(`make host`)와 소켓 응답은 확인했습니다.
-- 차량 빌드(`make target`)는 waze-on-cluster와 같은 Ubuntu 18.04 빌드 이미지
-  (gcc 7.5, glibc 2.27)에서 돌고, 그 뒤 `tools/check_unit_abi.py`로 차에서 실행
-  가능한지 검사합니다. 검사는 인터프리터 경로(`/lib/ld-linux-x86-64.so.2`),
-  GLIBC 2.27, GLIBCXX 3.4.24, CXXABI 1.3.11 이하를 봅니다.
-- 호스트 빌드 결과(22.04, glibc 2.34 심볼과 `/lib64` 인터프리터)는 검사에서 실패합니다.
-  이것이 22.04에서 직접 빌드하면 안 되는 이유입니다.
-- `make target`은 WSL Ubuntu 22.04에 Docker가 있어야 합니다. 이미지 빌드 자체는
-  아직 실행해 보지 않았습니다.
-- systemd 유닛의 사용자/그룹(hmi_5000)과 소켓 권한(tm_oap_app)은 차에서 확인하지 않았습니다.
+이 절이 아래의 모든 옛 절과 어긋나면 이 절을 우선합니다. 옛 절은 기록으로 남겨 두며, 아래 "옛 기록의 정정"에 틀린 내용을 적었습니다.
+
+### 실행 파일과 설치
+
+- 바이너리 `lane-camera-sidecar`(0.1.75). 설치 목록은 `component.json`의 `files`, `units`, `enable`입니다.
+- 설치 파일: 실행 파일, 모델 세 폴더(`yolo11n_320x160_int8_ncnn/`, `yolo11n_320x160_fp16_ncnn/`, `yolo11n_320x160_ncnn/`의 `model.ncnn.param`과 `model.ncnn.bin`), 소켓 유닛과 서비스 유닛입니다.
+- 기본 모델 폴더는 실행 파일 옆의 `models/yolo11n_320x160_int8_ncnn`입니다(`--model`로 바꿉니다).
+- 샘플링 설정은 `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf`에 `fps=N`으로 저장되고, 없으면 3 fps입니다(`--fps-file`).
+
+### 입력과 디코드
+
+- 입력: AVB 카메라 스트림(`--avb`, 기본 값은 `main.cpp`), RTP/H.264 복원(`rtp_h264.cpp`), 픽처 분할과 AUD/SPS/PPS 처리(`au_stream.cpp`, `au_prep.cpp`, `msdk_decoder.cpp`의 `with_param_sets`).
+- 디코드: 기본은 Intel Media SDK GPU 디코더(`msdk_decoder.cpp`, `MsdkFrameDecoder`)입니다. 그림을 못 내면 FFmpeg 소프트웨어 디코더로 바뀝니다(`ff_frame_decoder.cpp`). 앱의 `decoder` 줄(1 = GPU, 0 = 소프트웨어)로 고릅니다.
+- 샘플링: 페어(후방, 측방)마다 픽처 15장/s 가운데 `fps` 값만큼 샘플을 뽑습니다(`main.cpp`의 credit 방식). 허용 값은 5, 4, 3, 2이고 기본은 3입니다. `yolo_worker.h`의 `kSampleEvery = 3`(5 fps 고정)은 현재 실행 경로에서 쓰지 않고 `tools/yolo_worker_test.cpp`만 씁니다.
+
+### 감지
+
+- 런타임: ncnn, `NcnnDetector`(`ncnn_detector.cpp`, `LCS_NCNN`). 페어마다 워커 하나(`yolo_worker.cpp`)이며, 워커는 자기 디텍터만 씁니다. 두 디텍터는 모델 가중치를 공유합니다(`open_shared`).
+- 입력 320x160, 임계값 conf 0.25 / IoU 0.45 (`main.cpp`).
+- 모델 선택: 앱 `model` 줄의 `int8`(기본), `fp16`, `fp32`가 위 세 폴더 중 하나를 고릅니다. 다른 값은 거부합니다(`set_model_choice`).
+- 판정 규칙(`detect_inferencer.cpp`): 깜박이 쪽 존(`zone_left`/`zone_right`)과 박스가 겹치면 히트입니다. 박스는 ROI 행 범위(`roi_r0`~`roi_r1`)와 최소 높이(`min_h`)를 넘어야 합니다. 후방은 `need_hits` 이상 히트일 때 판정합니다. 겹침은 박스 전체로 봅니다(`box_hits`, 0.1.65).
+- 경고 판정(`main.cpp`의 Judge): 깜박이가 켜진 쪽의 히트가 `kHitHoldS`(1.0 s) 안에 있으면 warn입니다. 두 페어 가운데 하나라도 히트이면 됩니다.
+
+### 상태, 명령, 소켓
+
+- 소켓(`/dev/shm/lane-camera-sidecar/`, systemd 소켓 활성화, 그룹 tm_oap_app): `ctl.sock`(상태 요청, 로그 요청 `log`), `cmd.sock`(명령 한 줄씩), `event.sock`(상태 줄 푸시, 채널 0), `log.sock`(로그 줄 푸시, 채널 1). 연결 때 event.sock과 log.sock은 스냅샷을 먼저 보내고, 스냅샷이 다 가지 않으면 클라이언트를 받지 않습니다(0.1.74).
+- 명령(`cmd.sock`, 줄 끝은 `\n`): `set <receive 0|1> <side left|right|none>`, `speed <km/h|na>`, `fps <5|4|3|2>`, `tz <분>`, `decoder <0|1>`, `model <int8|fp16|fp32>`, `engine <ncnn|openvino>`(0.1.77). 응답은 `ok` 또는 `err`입니다.
+- 상태 줄(event.sock, `ctl.sock` 응답): `status\t1\t<state>\t<receive>\t<analyse>\t<phase>\t<mapped>\t<score>\t<warn>\t<camera>\t<analysis>\t<input>\t<decoder>\t<model>`. 앱은 9번째 필드(warn)를 읽습니다(0-base로 f[8]).
+- warn 필드: 마지막 분석 결과가 warn이면 1로 보내되, 분석 뒤 `kWarnHoldS`(1.0 s)가 지나면 0입니다(`input_state.cpp`). 분석 결과가 없으면 warn은 0입니다.
+- 상태는 값이 바뀔 때만 푸시합니다(`StatusNotifier`, 200 ms마다 다시 계산). 값이 그대로면 줄이 나가지 않으므로, 소켓이 살아 있어도 상태 줄이 없으면 "멈춤"과 구별되지 않습니다. 앱은 깜박이 요청이 끊기는 것으로 정지를 판단합니다(앱 0.1.104~0.1.107).
+
+### 빌드
+
+- `make target`(Docker, Ubuntu 18.04, glibc 2.27, gcc 7.5)으로 바이너리를 만듭니다. 이 타깃은 `-DLCS_NCNN`과 `libncnn.a`를 링크하고 `src/msdk_decoder.cpp`와 FFmpeg를 함께 링크합니다.
+- ONNX Runtime(`ort_detector.cpp`)과 움직임 검사(`motion_flow.cpp`, `pipeline.cpp`)는 빌드에 들어가지 않습니다.
+
+### 옛 기록의 정정
+
+- 0.1.22~0.1.25 절의 "YOLO를 실행 경로에서 뺐다"와 "차에서 ncnn 감지가 돌지 않는다"는 옛 상태입니다. 0.1.36에서 YOLO INT8을 다시 실행 경로에 올렸고, 지금 차 바이너리(0.1.75)는 ncnn 감지를 실행합니다.
+- 0.1.25 절의 "YOLO 모델 설치를 뺐다"도 옛 상태입니다. 지금 설치 목록에는 INT8, FP16, FP32 세 모델이 있습니다.
+- "감지 런타임(ONNX Runtime, ncnn)은 차에서 실행한 적이 없다"(옛 현재 상태 절)는 옛 기록입니다.
+- 0.1.36 이전의 "5 fps 고정"(`kSampleEvery`)은 0.1.45 이후 fps 설정으로 바뀌었습니다.
+- Makefile 50~52행의 "unit build는 FFmpeg만 쓰고 ncnn을 링크하지 않는다"는 주석은 틀렸습니다. 실제 규칙은 ncnn을 링크합니다. 주석은 아직 고치지 않았습니다(코드 변경).
+- `yolo_worker.h` 4행과 41행의 `kSampleEvery` 설명(5 fps)과 `main.cpp` 16~17행의 "every third picture" 설명은 옛 것입니다.
+- 앱 쪽 0.1.67 이후 경고음 설명(정지 유예 1초, 소켓 끊김 3초 정지)은 0.1.104에서 바뀌었습니다(앱 README 참고).
 
 ## 프로토콜 v1
 
@@ -1188,3 +1220,36 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - status_test: 상태 줄의 마지막 세 필드(input, decoder, model)를 기대값에 넣었다.
 - logic_test: 롤링 창 기대값을 1.5초(30장/초, 최대 46장)로 고쳤다.
 - 검증: 위 파일들을 -Werror로 문법 검사, status_test와 logic_test를 sanitizer로 실행. stream_test의 RTP 조각 손실 실패는 그대로 남아 있다 (별도 확인 필요).
+
+## 0.1.76 문서 정리: 실행 경로 (코드 재분석, 2026-12-09)
+
+코드(main.cpp, Makefile의 SRC, component.json)를 다시 읽어 확인한 현재 실행 경로입니다. 이 절이 앞선 절과 어긋나면 이 절을 우선합니다.
+
+- 감지: YOLO11n INT8 320x160, ncnn 런타임입니다. 0.1.36에서 움직임 검사(0.1.22~0.1.35)를 실행 경로에서 뺐고, 지금은 YOLO가 경고를 냅니다. 0.1.22~0.1.25 절의 "움직임 검사만 쓴다"는 설명은 그 시점의 기록입니다.
+- 워커: 페어마다 워커 하나(yolo_worker.cpp), 디텍터는 NcnnDetector(ncnn_detector.cpp, `LCS_NCNN`). 판정은 detect_inferencer.cpp와 yolo_decode.cpp가 합니다.
+- 모델: 설치 목록(component.json)에 INT8(`yolo11n_320x160_int8_ncnn`, 기본), FP16(`yolo11n_320x160_fp16_ncnn`), FP32(`yolo11n_320x160_ncnn`) 세 폴더가 있습니다. 앱 설정 detectModel의 INT8/FP16/FP32 선택은 `model` 명령으로 바뀝니다(0.1.60).
+- 디코드: MSDK GPU 디코드가 기본이고, 그림을 못 내면 FFmpeg 소프트웨어 디코드로 바뀝니다(0.1.50, 0.1.62).
+- 빌드: 차 바이너리는 `make target`으로 만들며 `-DLCS_NCNN`과 `libncnn.a`를 링크합니다(Makefile의 target 규칙). 그래서 차 바이너리에는 ncnn 감지가 들어 있습니다.
+
+### 이 절에서 바로잡은 내용
+
+- "0.1.25에서 YOLO를 실행 경로에서 뺐다"는 0.1.25 절의 기록은 맞지 않습니다. 0.1.25는 설치 목록에서 INT8 모델을 뺀 것이고, 실행 경로에서 YOLO를 뺀 것은 0.1.22이며 0.1.36에서 YOLO를 다시 실행 경로에 올렸습니다.
+- 앞선 설명의 "현재 차에서 ncnn 감지는 돌지 않는다"는 틀렸습니다. 지금 차 바이너리(0.1.75)는 YOLO ncnn 감지를 실행합니다.
+- 현재 상태 절의 "component.json 0.1.6"과 "감지 런타임은 차에서 실행한 적 없다"는 옛 기록입니다.
+
+### 아직 고치지 않은 것 (코드 주석과 Makefile)
+
+- Makefile 21~22행: "run path is the YOLO path"라고 적혀 있어 맞지만, 50~52행의 "unit build: FFmpeg only ... does not link ncnn" 주석은 틀렸습니다. 실제 target 규칙은 ncnn을 링크합니다. 다음 작업에서 주석을 고쳐야 합니다.
+- main.cpp의 detector 기본 모델 폴더는 `yolo11n_320x160_int8_ncnn`입니다.
+- 엔진 선택(ncnn / OpenVINO) 작업은 이 실행 경로(detector.h 인터페이스와 yolo_worker)를 기준으로 합니다. OpenVINO 백엔드는 아직 없습니다.
+- 차 바이너리는 0.1.75이며 PC에서 빌드해 커밋된 것입니다. 이 README 변경은 코드를 바꾸지 않았으므로 바이너리를 다시 만들 필요는 없습니다.
+
+## 0.1.77: 추론 엔진 선택 명령 (engine)
+
+- 명령 `engine ncnn|openvino`를 받는다. 앱 설정 inferenceEngine(기본 ncnn)이 보낸다(앱 0.1.108).
+- ncnn만 이 빌드에 들어 있다. `openvino`는 LCS_OPENVINO로 빌드된 바이너리에서만 받고, 지금 바이너리는 거부한다("openvino is not built into this binary"). 거부하면 엔진은 ncnn으로 남고 로그에 남는다.
+- 현재 엔진은 모델 줄의 `model` 필드 끝에 `engine ncnn`으로 표시한다(status 줄의 14번째 필드, 형식은 그대로).
+- 아직 없는 것: OpenVINO 백엔드(Detector 구현). 필요한 것: OpenVINO C++ SDK의 헤더와 라이브러리를 Ubuntu 18.04 빌드 이미지(glibc 2.27, gcc 7.5)에서 쓸 수 있는지 확인, 그리고 IR 모델(.xml/.bin, 차 입력 320x160 INT8과 같은 판정 규칙). IR은 2026-12-05 PC 실험에서 만든 절차로 생성한다. 차에서 실행한 적은 없다.
+- 엔진 전환 시 워커가 디텍터를 다시 여는 구현은 아직 없다. 지금은 명령을 받아 기록하고 표시만 한다.
+- 검증: yolo_worker.cpp와 main.cpp를 `g++ -std=c++14 -fsyntax-only -Wall -Wextra -Werror`로 통과했다. 바이너리는 PC에서 `make target`으로 다시 만들어야 한다.
+

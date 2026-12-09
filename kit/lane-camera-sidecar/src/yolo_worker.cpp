@@ -68,6 +68,7 @@ std::string g_model_root;           // 0.1.60: folder of the model folders, with
 std::string g_model_want;           // 0.1.60: the model folder the UI asked for
 unsigned long g_model_gen = 0;      // 0.1.60: bumped on each change of g_model_want
 std::string g_model_loaded[2];      // 0.1.61: the model folder each worker has loaded (rear, side)
+std::string g_engine_want = "ncnn"; // 0.1.77: the inference engine the UI asked for (ncnn or openvino)
 std::atomic<int> g_dec_used[2];     // 0.1.61: decoder in use per worker: 0 none yet, 1 GPU, 2 software
 std::atomic<bool> g_hw_ok{false};   // 0.1.61: the Intel Media SDK decoder opened on both pairs
 std::atomic<bool> g_sw_ok{false};   // 0.1.61: the FFmpeg decoder opened on both pairs
@@ -130,7 +131,7 @@ std::string model_status_text() {
         rear = g_model_loaded[0];
         side = g_model_loaded[1];
     }
-    return std::string("asked ") + short_model(want) + ", loaded " + short_model(rear) + "/" + short_model(side);
+    return std::string("asked ") + short_model(want) + ", loaded " + short_model(rear) + "/" + short_model(side) + ", engine " + engine_choice();
 }
 
 // Logged on every change from the UI, at once (not only when a sample is worked).
@@ -181,6 +182,38 @@ bool set_model_choice(const std::string &name, std::string *err) {
     std::fprintf(stderr, "UI: model set to %s, the workers switch now\n", name.c_str());
     log_state("UI: model");
     return true;
+}
+
+// 0.1.77: the engine choice from the UI (Settings inferenceEngine). ncnn is the only backend in this build; openvino is
+// refused until a binary built with LCS_OPENVINO exists (the OpenVINO backend is not written yet).
+#ifdef LCS_OPENVINO
+constexpr bool kOpenVinoBuilt = true;
+#else
+constexpr bool kOpenVinoBuilt = false;
+#endif
+bool set_engine_choice(const std::string &name, std::string *err) {
+    if (name != "ncnn" && name != "openvino") {
+        if (err) *err = "engine must be ncnn or openvino";
+        std::fprintf(stderr, "engine: %s refused (unknown engine)\n", name.c_str());
+        return false;
+    }
+    if (name == "openvino" && !kOpenVinoBuilt) {
+        if (err) *err = "openvino is not built into this binary";
+        std::fprintf(stderr, "engine: openvino refused (not built in), engine stays %s\n", engine_choice().c_str());
+        log_state("UI: engine refused");
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        g_engine_want = name;
+    }
+    std::fprintf(stderr, "UI: engine set to %s\n", name.c_str());
+    log_state("UI: engine");
+    return true;
+}
+std::string engine_choice() {
+    std::lock_guard<std::mutex> g(g_model_m);
+    return g_engine_want;
 }
 
 void YoloPairWorker::sync_model() {
