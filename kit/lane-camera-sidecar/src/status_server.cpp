@@ -157,11 +157,13 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
 }
 
 namespace {
-std::mutex g_ev_mu;
-std::vector<int> g_ev_clients;   // connected event clients (0.1.31)
+// 0.1.71: per channel (0 status, 1 log): the connected clients and their lock
+std::mutex g_ev_mu[2];
+std::vector<int> g_ev_clients[2];
 }  // namespace
 
-int serve_events(const std::string &path, const std::function<std::string()> &snapshot) {
+int serve_events(const std::string &path, const std::function<std::string()> &snapshot, int channel) {
+    if (channel < 0 || channel > 1) return 1;
     int srv = listen_on(path);
     if (srv < 0) return 1;
     for (;;) {
@@ -171,22 +173,27 @@ int serve_events(const std::string &path, const std::function<std::string()> &sn
             return 1;
         }
         // the snapshot and the registration are one step, so no event falls between them
-        std::lock_guard<std::mutex> g(g_ev_mu);
+        std::lock_guard<std::mutex> g(g_ev_mu[channel]);
         const std::string first = snapshot();
         send_all(c, first.data(), first.size());
-        g_ev_clients.push_back(c);
+        g_ev_clients[channel].push_back(c);
     }
 }
 
-void event_send(const std::string &text) {
-    std::lock_guard<std::mutex> g(g_ev_mu);
-    for (size_t i = 0; i < g_ev_clients.size();) {
-        ssize_t n = send(g_ev_clients[i], text.data(), text.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+void event_send(const std::string &text, int channel) {
+    if (channel < 0 || channel > 1) return;
+    std::lock_guard<std::mutex> g(g_ev_mu[channel]);
+    std::vector<int> &clients = g_ev_clients[channel];
+    for (size_t i = 0; i < clients.size();) {
+        ssize_t n = send(clients[i], text.data(), text.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
         if (n == static_cast<ssize_t>(text.size())) {
             ++i;
             continue;
         }
-        close(g_ev_clients[i]);   // gone, or too slow to keep up: it reconnects and gets a snapshot
-        g_ev_clients.erase(g_ev_clients.begin() + static_cast<std::ptrdiff_t>(i));
+        // 0.1.71: say why a client is dropped (the status channel is the one the car's warning depends on)
+        std::fprintf(stderr, "event channel %d: client dropped (%s)\n", channel,
+                     n < 0 ? "send failed (buffer full or closed)" : "partial send");
+        close(clients[i]);   // gone, or too slow to keep up: it reconnects and gets a snapshot
+        clients.erase(clients.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }

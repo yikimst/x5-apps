@@ -9,6 +9,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <utility>
 
 #include <mfx/mfxvideo.h>
 
@@ -117,7 +119,18 @@ struct MsdkFrameDecoder::Impl {
     mfxSession session = nullptr;
     bool open_ok = false;
     bool running = false;              // decoder and VPP are initialised for the stream's format
-    int more_logged = 0;               // 0.1.52: first few MORE_DATA results are logged
+    int more_logged = 0;
+    static constexpr int kDrainMax = 32;     // 0.1.72: most NULL-bitstream calls in one drain
+    struct Ready {
+        Frame f;
+        mfxU64 stamp;                        // the number of the picture the frame belongs to
+    };
+    std::deque<Ready> ready;                 // 0.1.73: VPP output, with the picture number it came from
+    std::deque<mfxU64> vpp_in;               // 0.1.73: picture numbers of the decoded frames given to VPP, oldest first
+    mfxU64 next_seq = 1;                     // 0.1.73: number of the next picture (bs.TimeStamp)
+    unsigned long late = 0;                  // 0.1.73: frames that came out during another picture's call (dropped)
+    std::vector<uint8_t> sps_nal, pps_nal;   // 0.1.72: the last SPS and PPS seen (start code included)
+    unsigned long drained_ = 0;        // 0.1.70: pictures the decoder gave only after a drain (no input) call               // 0.1.52: first few MORE_DATA results are logged
     bool hard_fail = false;            // the last picture hit an error: the decoder restarts clean on the next one (0.1.58)
     unsigned long fail_count = 0;      // pictures that hit an error (the log shows every 50th)
     std::string error;
@@ -320,16 +333,63 @@ struct MsdkFrameDecoder::Impl {
             e.vpp_close(session);
             running = false;
         }
+        ready.clear();
+        vpp_in.clear();
         pool.clear();
         pool_ptrs.clear();
     }
 
+    // 0.1.72: an IDR picture that lacks the SPS or the PPS gets the last ones seen put in front, after the AUD.
+    std::vector<uint8_t> with_param_sets(const std::vector<uint8_t> &in) {
+        std::vector<size_t> sc;                        // position of each 00 00 01
+        for (size_t i = 0; i + 3 <= in.size();) {
+            if (in[i] == 0 && in[i + 1] == 0 && in[i + 2] == 1) {
+                sc.push_back(i);
+                i += 3;
+            } else {
+                i++;
+            }
+        }
+        bool has_sps = false, has_pps = false, idr = false, aud_first = false;
+        for (size_t k = 0; k < sc.size(); ++k) {
+            const size_t b = sc[k] + 3;
+            size_t ne = k + 1 < sc.size() ? sc[k + 1] : in.size();
+            while (ne > b && in[ne - 1] == 0) --ne;    // the zeros of the next start code (00 00 00 01)
+            if (b >= ne) continue;
+            const int type = in[b] & 0x1f;
+            if (k == 0 && type == 9) aud_first = true;
+            if (type == 5) idr = true;
+            if (type == 7 || type == 8) {
+                std::vector<uint8_t> &dst = type == 7 ? sps_nal : pps_nal;
+                if (type == 7) has_sps = true;
+                else has_pps = true;
+                dst.assign({0, 0, 0, 1});
+                dst.insert(dst.end(), in.begin() + b, in.begin() + ne);
+            }
+        }
+        if (!idr || (has_sps && has_pps)) return in;
+        std::vector<uint8_t> ins;
+        if (!has_sps) ins.insert(ins.end(), sps_nal.begin(), sps_nal.end());
+        if (!has_pps) ins.insert(ins.end(), pps_nal.begin(), pps_nal.end());
+        if (ins.empty()) return in;                    // missing, and none seen yet
+        size_t at = 0;
+        if (aud_first) at = sc.size() > 1 ? sc[1] : in.size();
+        std::vector<uint8_t> out;
+        out.reserve(in.size() + ins.size());
+        out.insert(out.end(), in.begin(), in.begin() + at);
+        out.insert(out.end(), ins.begin(), ins.end());
+        out.insert(out.end(), in.begin() + at, in.end());
+        return out;
+    }
+
     // VPP on a decoded surface; copies the NV12 result into out.
     bool convert(mfxFrameSurface1 *in, Frame &out) {
-        in->Info.CropX = 0;
-        in->Info.CropY = 0;
-        in->Info.CropW = w;
-        in->Info.CropH = h;
+        if (in) {                                     // nullptr input: drain VPP
+            in->Info.CropX = 0;
+            in->Info.CropY = 0;
+            in->Info.CropW = w;
+            in->Info.CropH = h;
+        }
         mfxSyncPoint sync = nullptr;
         mfxStatus sts;
         int busy = 0;
@@ -359,27 +419,71 @@ struct MsdkFrameDecoder::Impl {
 
     // 0.1.58: an error on a picture stops the decoder (its state is released); the next picture starts it again, so
     // the GPU is tried on every picture. The picture that failed returns false (the worker's software fallback).
+    // 0.1.73: returns only the frame of this picture. Frames of other pictures that come out in this call are dropped.
     bool decode(const std::vector<uint8_t> &annexb, Frame &out) {
         hard_fail = false;
         reason.clear();
-        const bool ok = decode_picture(annexb, out);
+        const mfxU64 seq = next_seq++;
+        decode_picture(annexb, seq);
         if (hard_fail) {
             if (fail_count++ % 50 == 0)
                 std::fprintf(stderr, "msdk: picture failed (%s), %lu so far; the GPU is tried again on the next picture\n",
                              error.c_str(), fail_count);
             stop();
         }
-        return ok;
+        bool found = false;
+        while (!ready.empty()) {
+            Ready r = std::move(ready.front());
+            ready.pop_front();
+            if (!found && r.stamp == seq) {
+                out = std::move(r.f);
+                found = true;
+            } else {
+                if (late++ % 50 == 0)
+                    std::fprintf(stderr, "msdk: frame of another picture dropped (%lu so far)\n", late);
+            }
+        }
+        if (found) return true;
+        if (reason.empty()) reason = "this picture's frame is still held (decoder or VPP)";
+        return false;
     }
 
-    bool decode_picture(const std::vector<uint8_t> &annexb_in, Frame &out) {
+    mfxFrameSurface1 *free_surface() {
+        for (auto &s : pool)
+            if (!s.Data.Locked) return &s;
+        return nullptr;
+    }
+
+    // 0.1.73: a decoded frame goes to VPP; its picture number (Data.TimeStamp) queues behind the frames already given.
+    void feed_vpp(mfxFrameSurface1 *s) {
+        vpp_in.push_back(s->Data.TimeStamp);
+        vpp_step(s);
+    }
+
+    // One VPP call. in is a decoded frame, or nullptr to drain. A frame that comes out is queued with the number of
+    // the picture it belongs to: VPP gives its frames in the order they were given.
+    bool vpp_step(mfxFrameSurface1 *in) {
+        Frame f;
+        if (!convert(in, f)) return false;
+        mfxU64 stamp = 0;
+        if (!vpp_in.empty()) {
+            stamp = vpp_in.front();
+            vpp_in.pop_front();
+        }
+        ready.push_back(Ready{std::move(f), stamp});
+        return true;
+    }
+
+    bool decode_picture(const std::vector<uint8_t> &annexb_in, mfxU64 seq) {
         // 0.1.54: a recovery point SEI in front of an intra picture lets the decoder start at it (au_prep.h)
-        const std::vector<uint8_t> annexb = prepare_picture(annexb_in);
+        const std::vector<uint8_t> annexb = prepare_picture(with_param_sets(annexb_in));
         mfxBitstream bs;
         std::memset(&bs, 0, sizeof bs);
         bs.Data = const_cast<mfxU8 *>(annexb.data());
         bs.DataLength = static_cast<mfxU32>(annexb.size());
         bs.MaxLength = static_cast<mfxU32>(annexb.size());
+        bs.DataFlag = MFX_BITSTREAM_COMPLETE_FRAME;   // 0.1.72: one complete picture per call
+        bs.TimeStamp = seq;                           // 0.1.73: the picture number, kept with the frame it gives
         if (!running && !start(&bs)) {
             reason = "decoder not started (no SPS/IDR accepted yet)";
             return false;
@@ -389,44 +493,60 @@ struct MsdkFrameDecoder::Impl {
             return false;
         }
 
-        int busy = 0, stalls = 0;
+        // The picture is fed until the decoder has taken all of it (MORE_DATA), as the SDK manual says. Each frame that
+        // comes out on the way is synced and given to VPP.
+        constexpr int kPictureRounds = 64;
+        int busy = 0, stalls = 0, rounds = 0;
         for (;;) {
-            mfxFrameSurface1 *work = nullptr;
-            for (auto &s : pool) {
-                if (!s.Data.Locked) {
-                    work = &s;
-                    break;
-                }
-            }
+            mfxFrameSurface1 *work = free_surface();
             if (!work) return fail_ret("no free decode surface");
             mfxFrameSurface1 *surf = nullptr;
             mfxSyncPoint sync = nullptr;
-            mfxStatus sts = e.dec_frame(session, &bs, work, &surf, &sync);
+            const mfxStatus sts = e.dec_frame(session, &bs, work, &surf, &sync);
             if (sts == MFX_WRN_DEVICE_BUSY) {
                 if (++busy > kBusyRetries) return fail_ret(code("MFXVideoDECODE_DecodeFrameAsync", sts));
                 usleep(1000);
                 continue;
             }
             busy = 0;
-            if (sts == MFX_ERR_MORE_DATA) {               // the picture is consumed, no frame came out
-                reason = "MORE_DATA: picture taken, no frame out";
-                if (more_logged++ < 3) std::fprintf(stderr, "msdk: DecodeFrameAsync more data (%d)\n", (int)sts);
-                return false;
-            }
+            if (sts == MFX_ERR_MORE_DATA) break;      // the picture is taken; the decoder wants the next one
             if (sts == MFX_ERR_INCOMPATIBLE_VIDEO_PARAM) {
                 hard_fail = true;
-                stop();                                    // a new format: the next picture starts again
+                stop();                               // a new format: the next picture starts again
                 return false;
             }
             if (sts < MFX_ERR_NONE && sts != MFX_ERR_MORE_SURFACE)
                 return fail_ret(code("MFXVideoDECODE_DecodeFrameAsync", sts));
             if (sync) {
                 stalls = 0;
-                return convert(surf, out);
+                const mfxStatus ss = e.sync(session, sync, kSyncWaitMs);
+                if (ss != MFX_ERR_NONE) return fail_ret(code("MFXVideoCORE_SyncOperation", ss));
+                feed_vpp(surf);
+            } else if (++stalls > kStallLimit) {
+                return fail_ret("MFXVideoDECODE_DecodeFrameAsync makes no progress");
             }
-            if (++stalls > kStallLimit) return fail_ret("MFXVideoDECODE_DecodeFrameAsync makes no progress");
+            if (++rounds > kPictureRounds) return fail_ret("MFXVideoDECODE_DecodeFrameAsync does not finish the picture");
         }
+
+        // The decoder can keep frames of its own (reordering): NULL bitstream until MORE_DATA, as the SDK manual says.
+        for (int n = 0; n < kDrainMax; ++n) {
+            mfxFrameSurface1 *dwork = free_surface();
+            if (!dwork) break;
+            mfxFrameSurface1 *dsurf = nullptr;
+            mfxSyncPoint dsync = nullptr;
+            const mfxStatus dsts = e.dec_frame(session, nullptr, dwork, &dsurf, &dsync);
+            if (dsts != MFX_ERR_NONE || !dsync) break;       // MORE_DATA: nothing more is held
+            if (e.sync(session, dsync, kSyncWaitMs) != MFX_ERR_NONE) break;
+            if (drained_++ % 50 == 0)
+                std::fprintf(stderr, "msdk: drained held frames (%lu so far)\n", drained_);
+            feed_vpp(dsurf);
+        }
+        // VPP can hold frames as well: NULL input until it gives no more
+        for (int n = 0; n < kDrainMax && !vpp_in.empty(); ++n)
+            if (!vpp_step(nullptr)) break;
+        return true;
     }
+
 };
 
 MsdkFrameDecoder::MsdkFrameDecoder() : impl_(new Impl()) {}

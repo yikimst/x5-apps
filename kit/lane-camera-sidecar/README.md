@@ -1134,3 +1134,42 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 고침 2: 분석 줄은 FFmpeg가 대신 낸 그림이면 `(ok, GPU: MORE_DATA: picture taken, no frame out)`처럼 GPU 이유를 붙입니다.
 - 고침 3: 타이밍 줄(50샘플마다)에 GPU 실패 이유별 개수를 찍습니다: `timing rear: GPU (MSDK) no picture: 23 x MORE_DATA: picture taken, no frame out; ...`. 0.1.67의 `GPU (MSDK) gave the picture for A of B` 줄과 함께 보면 GPU가 왜 못 냈는지 바로 나옵니다.
 - 확인: `make host`(-Werror) 통과. 차에서 확인할 것은 `GPU (MSDK) no picture:` 줄의 이유가 `MORE_DATA`인지, `VPP holds the frame`인지, 아니면 다른 이유인지입니다.
+
+## 0.1.70: MORE_DATA 뒤에 입력 없이 한 번 더 꺼내기 (GPU가 그림의 절반을 놓치던 문제 시험)
+
+- 차 로그(12:55:57): 50샘플 중 GPU가 25개만 그림을 냈고, 나머지 25개가 전부 `MORE_DATA: picture taken, no frame out`이었습니다. 정확히 절반이라 우연한 실패가 아니라 디코더 출력이 한 장씩 밀리는 구조로 보입니다. AUD(0.1.67)로는 바뀌지 않았습니다.
+- 가설: 디코더는 받은 그림의 출력을 쥐고 있다가, 입력 없이(NULL bitstream) 호출해야 내놓습니다. 지금 코드는 `MORE_DATA`에서 바로 포기합니다.
+- 고침: `MORE_DATA`가 나오면 잠기지 않은 표면으로 입력 없는 `DecodeFrameAsync`를 한 번 호출합니다. 여기서 프레임이 나오면 그것이 방금 넣은 그림이므로 GPU의 그림으로 씁니다. 나오지 않으면 전과 같이 노픽처(`MORE_DATA`)로 처리합니다.
+- 확인할 것(차): (1) `msdk: drained the held frame` 줄이 찍히는지, (2) `timing ...: GPU (MSDK) gave the picture for A of B`에서 A/B가 0.5에서 올라가는지, (3) FFmpeg 대체 줄이 줄어드는지. 올라가지 않으면 가설이 틀린 것이고, 다음은 디코더 출력 설정(AsyncDepth, DecodedOrder 등)을 봐야 합니다.
+- 확인: `msdk_decoder.cpp`를 `-Werror`로 문법 검사했습니다(MSDK 헤더는 third_party). 실제 동작은 차 빌드에서만 확인됩니다.
+
+## 0.1.71: 상태와 로그를 소켓 두 개로 나눔
+
+- `event.sock`: 상태 줄만 보냅니다(연결 때 상태 한 번, 바뀔 때마다).
+- `log.sock`: 로그 줄만 보냅니다(연결 때 최근 200줄, 그 뒤 쓰일 때마다). 앱 0.1.101이 받습니다.
+- 채널마다 클라이언트 목록과 잠금이 따로 있어서, 로그 클라이언트가 밀려 끊겨도 상태 채널은 영향이 없습니다.
+- 클라이언트를 끊을 때 `event channel N: client dropped (send failed ... | partial send)`를 stderr에 남깁니다.
+- `lane-camera-sidecar.socket`에 `ListenStream=/dev/shm/lane-camera-sidecar/log.sock`을 추가했습니다. 설치 때 소켓 파일이 함께 올라가야 합니다. 없으면 사이드카가 직접 만들지만, systemd가 소켓을 관리하지 않습니다.
+- 확인: `status_server.cpp`와 `main.cpp`를 `-Werror`로 문법 검사했습니다. 차에서 확인할 것은 `event channel 0` 끊김 줄이 줄었는지(상태 채널), 그리고 `event channel 1` 끊김이 나도 경고음이 유지되는지입니다.
+
+## 0.1.72: 드레인을 MORE_DATA까지 반복, 프레임 대기열, 완전한 그림 플래그, SPS/PPS 보충
+
+- 드레인: Media SDK 매뉴얼대로 NULL 비트스트림으로 DecodeFrameAsync를 MORE_DATA가 나올 때까지 반복한다 (최대 32번). 0.1.70은 한 번만 불렀다. 나온 프레임은 대기열(FIFO)에 넣고, decode()가 순서대로 한 장씩 돌려준다. 대기열은 stop()에서 비운다.
+- Reset: 쓰지 않는다. 드레인 뒤 Reset이 필요한지는 확인한 매뉴얼 범위에서 나오지 않았다. 연속 스트림에서 그림마다 Reset하면 재초기화 비용만 생기므로 하지 않는다.
+- bs.DataFlag = MFX_BITSTREAM_COMPLETE_FRAME: 한 번 부를 때 그림 한 장을 넣으므로 설정한다. 이 플래그로 MORE_DATA가 없어진다는 근거는 없다 (Intel 포럼 사례에서는 플래그를 써도 MORE_DATA가 났다).
+- SPS/PPS 보충: IDR 그림에 SPS나 PPS가 없으면, 마지막으로 본 것을 AUD 뒤에 넣는다 (au_prep는 그대로). 카메라가 IDR마다 SPS/PPS를 보내는지는 차에서 확인한다.
+- 적용하지 않음: DecodedOrder = 1. libvpl API 문서에는 AVC/HEVC에서 디코딩 순서로 출력하는 옵션으로 나와 있다. 다만 TimeStamp와 FrameOrder의 정확성이 보장되지 않아 무시해야 한다고 적혀 있다. 지연 실험으로 따로 빌드한다.
+- 확인 필요: 지연된 프레임이 VPP에도 있을 수 있다. VPP가 MORE_DATA를 내면 입력 프레임을 잡고 있는데, 이 경우 드레인을 하지 않아 프레임이 빠질 수 있다. 로그의 "VPP holds the frame" 횟수를 차에서 확인한다.
+- 검증: 호스트 빌드, au-prep-test, stream-test (기존 lost fragment 실패만 남아야 함), msdk_decoder.cpp -fsyntax-only -Werror. 차 빌드(make target)는 사용자 PC에서 해야 한다.
+
+## 0.1.73: 프레임을 그림 번호로 짝 맞추기 (0.1.72의 대기열 방식은 취소)
+
+- 0.1.72의 대기열(FIFO)은 틀렸다. 드레인으로 나온 프레임은 현재 그림이 아닐 수 있는데, 대기열이 그것을 현재 그림에 붙였다. 0.1.70의 드레인도 같은 문제가 있었다.
+- 그림마다 번호를 bs.TimeStamp에 넣는다 (decode() 호출마다 1씩 증가). 디코더가 내보내는 surface의 Data.TimeStamp로 어느 그림의 프레임인지 안다.
+- 그림 하나를 넣을 때마다 디코더가 MORE_DATA를 낼 때까지 넣고, 그 사이 나온 프레임은 sync 후 VPP로 보낸다 (SDK 매뉴얼의 디코딩 절차). 0.1.72까지는 프레임이 나오면 바로 반환해서, bs에 남은 부분이 버려질 수 있었다.
+- 그 뒤 디코더를 NULL bitstream으로 MORE_DATA까지 드레인하고, VPP도 NULL 입력으로 더 나오지 않을 때까지 드레인한다. 그래서 현재 그림의 프레임은 같은 호출 안에서 나와야 한다.
+- VPP 출력은 넣은 순서대로 나오므로, VPP에 넣은 그림 번호를 FIFO(vpp_in)로 기억해 출력 프레임에 붙인다.
+- decode()는 번호가 현재 그림과 같은 프레임만 돌려준다. 다른 그림의 프레임은 버리고 "frame of another picture dropped" 로그를 남긴다 (50번마다). 현재 그림의 프레임이 없으면 false를 돌려주고, 그 그림은 FFmpeg 대체 경로를 탄다 (0.1.62).
+- stop()에서 대기 중인 프레임과 번호 목록을 비운다.
+- 검증: msdk_decoder.cpp -fsyntax-only -Werror 통과. 호스트 빌드와 단위 테스트에는 MSDK 코드가 들어가지 않는다. 차에서 확인할 것: "frame of another picture dropped" 횟수, GPU 성공 비율 (0.1.72보다 낮을 수 있음), 드레인 후 디코딩이 계속 되는지, TimeStamp가 VPP 출력까지 필요 없이 유지되는지 (현재 구현은 VPP 입력 순서로 번호를 맞추므로 VPP 출력 TimeStamp는 쓰지 않는다).
+- 위험: 그림마다 드레인을 하므로 디코더의 참조 프레임 유지가 드레인 뒤에도 유지되는지 차에서 확인해야 한다. 문제가 생기면 드레인을 MORE_DATA가 나올 때만 하도록 되돌린다.

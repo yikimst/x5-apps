@@ -147,7 +147,7 @@ public:
             }
             const std::string line = format_status(with_worker_state(input_.status(now_s())));
             if (line != last) {
-                event_send(line);
+                event_send(line, 0);
                 last = line;
             }
         }
@@ -272,7 +272,8 @@ int main(int argc, char **argv) {
     // No page lock (mlockall removed): the kernel pages memory as usual, so untouched pages are not resident.
     std::string status_path = "/dev/shm/lane-camera-sidecar/ctl.sock";
     std::string cmd_path = "/dev/shm/lane-camera-sidecar/cmd.sock";
-    std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status and log lines
+    std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status lines (0.1.71: status only)
+    std::string log_path = "/dev/shm/lane-camera-sidecar/log.sock";       // pushed log lines (0.1.71)
     std::string fps_path = "/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf";   // 0.1.45: the saved sampling rate
     std::string avb_stream = "media_transport.avb_streaming.1";
     std::string model_dir = "models/yolo11n_320x160_int8_ncnn";   // the detector model (ncnn folder), relative to the executable
@@ -308,7 +309,7 @@ int main(int argc, char **argv) {
     // the sidecar's log lines are kept for the status socket's "log" request, from the first line on (0.1.21)
     log_tap().start();
     // 0.1.31: each log line is pushed to the event clients as it is written
-    log_tap().set_listener([](const std::string &l) { event_send("log\t" + l + "\n"); });
+    log_tap().set_listener([](const std::string &l) { event_send("log\t" + l + "\n", 1); });   // 0.1.71: the log channel
     // a write to a closed client must return EPIPE, not kill the process
     std::signal(SIGPIPE, SIG_IGN);
 
@@ -455,12 +456,19 @@ int main(int argc, char **argv) {
     cmd.detach();
     std::thread([&input, event_path]() {
         int rc = serve_events(event_path, [&input]() {
-            std::string out = format_status(with_worker_state(input.status(now_s())));
+            return format_status(with_worker_state(input.status(now_s())));
+        }, 0);
+        std::_Exit(rc ? rc : 1);
+    }).detach();
+    // 0.1.71: the log lines on their own socket: the newest 200 at connect, then each line as it is written
+    std::thread([log_path]() {
+        int rc = serve_events(log_path, []() {
+            std::string out;
             const std::string logs = log_tap().dump(200);
             size_t p = 0;
             for (size_t e; (e = logs.find('\n', p)) != std::string::npos; p = e + 1) out += "log\t" + logs.substr(p, e - p) + "\n";
             return out;
-        });
+        }, 1);
         std::_Exit(rc ? rc : 1);
     }).detach();
     std::thread([&input, status_path]() {
