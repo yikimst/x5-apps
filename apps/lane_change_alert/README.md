@@ -318,3 +318,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 고침: 상태 줄의 warn은 블라인드 스팟 요청(sentSide)이 none이 아니고 null도 아닐 때만 반영한다.
 - 검증: main.js 문법 검사 (node --check).
 
+## 0.1.108: 추론 엔진 설정 (inferenceEngine)
+
+- 설정 "Inference engine"(기본 ncnn, 선택지 ncnn / OpenVINO)을 추가했다. 값이 바뀌거나 10초마다 사이드카에 `engine <값>` 줄을 보낸다(sendInferenceEngine, 1초 간격 타이머에서 호출).
+- OpenVINO를 고르면 사이드카가 거부한다(0.1.77 사이드카는 OpenVINO가 없다). 거부된 명령은 사이드카 로그에만 남는다. 앱은 응답을 읽지 않는다.
+- 검증: main.js 문법 검사(node --check), app.json 파싱 확인.
+

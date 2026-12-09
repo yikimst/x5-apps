@@ -499,7 +499,19 @@ mgu.run({
                 modelSentAt = now;
             }
         }
-        setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectModel(); }, 1000);
+        // 0.1.108: the inference engine (Settings inferenceEngine: ncnn or openvino). Sent when it changes and every 10 s.
+        let engineSent = null, engineSentAt = 0;
+        function sendInferenceEngine() {
+            const m = String(settings.get('inferenceEngine') || 'ncnn');
+            const v = ['ncnn', 'openvino'].indexOf(m) >= 0 ? m : 'ncnn';
+            const now = Date.now();
+            if (v !== engineSent || now - engineSentAt >= 10000) {
+                sendSidecarLine('engine\t' + v + '\n');
+                engineSent = v;
+                engineSentAt = now;
+            }
+        }
+        setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectModel(); sendInferenceEngine(); }, 1000);
         function sendSidecar() {
             updateTurnSide();
             const receive = wantReceive();
