@@ -536,6 +536,13 @@ mgu.run({
             if (a === undefined) return 'sidecar too old (no analysis field)';
             return a === 'na' ? 'no analysis yet' : a;
         }
+        // 0.1.96: the decoder and the model, as asked and in use / loaded (status fields 13 and 14, sidecar 0.1.61)
+        function decModelText() {
+            if (!sidecarSeen) return 'not read yet';
+            if (!sidecarSeen.f) return '-';
+            if (sidecarSeen.f[12] === undefined) return 'sidecar too old (no decoder/model field)';
+            return sidecarSeen.f[12] + '  |  ' + sidecarSeen.f[13];
+        }
         // what the sidecar received from this app, and when (status field 12, sidecar 0.1.31)
         function sidecarInputText() {
             if (!sidecarSeen) return 'not read yet';
@@ -744,6 +751,7 @@ mgu.run({
                 ['Sidecar', sidecarText()],
                 ['Analysis', analysisText()],
                 ['Input', sidecarInputText()],
+                ['Decoder, model', trim(decModelText(), 105)],
                 ['Camera', trim(cameraText() + '  |  DR ' + drText(), 130)],
                 ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
@@ -755,7 +763,7 @@ mgu.run({
             // 10 rows at most: 36 px apart, 26 px text, so the last one stays above the footer lines at 478
             panel(cv, 48, 116, 1504);
             rows.forEach((row, i) => {
-                const y = 156 + i * 30;
+                const y = 156 + i * (rows.length > 10 ? 28 : 30);   // 0.1.96: 11 rows fit at 28 px
                 const second = row[0] === '';   // the second line of the reason
                 if (!second) cv.text(row[0], 76, y, 20, t.dim);
                 cv.text(row[1] === '-' || row[0] === 'Reason' || second ? row[1] : trim(row[1], 100), second ? 76 : 300, y, 22, t.text);

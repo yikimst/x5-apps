@@ -28,6 +28,8 @@ public:
     bool usable() const override;
     // True when the last picture hit an error (not just "no frame yet").
     bool failed_last() const override;
+    // 0.1.63: why the last picture gave no frame (MORE_DATA, VPP holding the frame, decoder not started)
+    const char *no_frame_reason() const override;
     // Closes the decoder and VPP so the next picture starts clean (the session stays open).
     void reset() override;
 

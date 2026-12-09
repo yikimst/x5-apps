@@ -122,6 +122,13 @@ private:
 };
 
 // 0.1.31: the status goes to the UI on the event socket as soon as it changes (pushed, never polled by the UI).
+// 0.1.61: the status line also carries the decoder and the model (fields 13 and 14), read from the workers' state
+SidecarStatus with_worker_state(SidecarStatus s) {
+    s.decoder = decoder_status_text();
+    s.model = model_status_text();
+    return s;
+}
+
 class StatusNotifier {
 public:
     explicit StatusNotifier(InputState &input) : input_(input) {}
@@ -138,7 +145,7 @@ public:
                 cv_.wait_for(l, std::chrono::milliseconds(200), [this]() { return kicked_; });
                 kicked_ = false;
             }
-            const std::string line = format_status(input_.status(now_s()));
+            const std::string line = format_status(with_worker_state(input_.status(now_s())));
             if (line != last) {
                 event_send(line);
                 last = line;
@@ -329,6 +336,8 @@ int main(int argc, char **argv) {
         else std::fprintf(stderr, "decoder %d (software): %s\n", p, err.c_str());
     }
 #endif
+    // 0.1.61: which decoders opened, in the log (the UI's decoder setting then shows its effect there)
+    set_decoder_available(hw_dec[0] && hw_dec[1], sw_dec[0] && sw_dec[1]);
     // 0.1.60: the folder of the model folders (the default's parent), where the UI's INT8 / FP16 / FP32 choice is found
     {
         const size_t slash = model_dir.find_last_of('/');
@@ -446,7 +455,7 @@ int main(int argc, char **argv) {
     cmd.detach();
     std::thread([&input, event_path]() {
         int rc = serve_events(event_path, [&input]() {
-            std::string out = format_status(input.status(now_s()));
+            std::string out = format_status(with_worker_state(input.status(now_s())));
             const std::string logs = log_tap().dump(200);
             size_t p = 0;
             for (size_t e; (e = logs.find('\n', p)) != std::string::npos; p = e + 1) out += "log\t" + logs.substr(p, e - p) + "\n";
@@ -457,7 +466,7 @@ int main(int argc, char **argv) {
     std::thread([&input, status_path]() {
         int rc = serve_status(status_path, [&input](const std::string &request) {
             if (request.compare(0, 3, "log") == 0) return log_tap().dump(200);
-            return format_status(input.status(now_s()));
+            return format_status(with_worker_state(input.status(now_s())));
         });
         std::_Exit(rc ? rc : 1);
     }).detach();
@@ -484,9 +493,9 @@ int main(int argc, char **argv) {
         if (r.hit || warn != last_warn || r.t_s - last_log_s >= 1.0) {   // the log: changes, hits, and once a second
             last_warn = warn;
             last_log_s = r.t_s;
-            std::fprintf(stderr, "analysis %lu: %s, %s hit %d, score %.2f, decode %.0f ms (%s), infer %.1f ms, side %s\n",
-                         analysed, warn ? "WARN" : "clear", r.pair == 0 ? "rear" : "side", r.hit ? 1 : 0, r.score,
-                         r.decode_ms, r.decoded ? "ok" : "no picture", r.infer_ms,
+            std::fprintf(stderr, "%s analysis %lu: %s, %s hit %d, score %.2f, decode %.0f ms (%s), infer %.1f ms, side %s\n",
+                         r.decoder, analysed, warn ? "WARN" : "clear", r.pair == 0 ? "rear" : "side", r.hit ? 1 : 0, r.score,
+                         r.decode_ms, r.decoded ? "ok" : ("no picture, " + r.why).c_str(), r.infer_ms,
                          r.side == Blinker::Left ? "left" : (r.side == Blinker::Right ? "right" : "none"));
         }
     }

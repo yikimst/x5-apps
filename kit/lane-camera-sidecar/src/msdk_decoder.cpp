@@ -121,6 +121,7 @@ struct MsdkFrameDecoder::Impl {
     bool hard_fail = false;            // the last picture hit an error: the decoder restarts clean on the next one (0.1.58)
     unsigned long fail_count = 0;      // pictures that hit an error (the log shows every 50th)
     std::string error;
+    std::string reason;               // 0.1.63: why the last picture gave no frame
 
     mfxVideoParam dec, vpp;
     mfxExtOpaqueSurfaceAlloc dec_opaque, vpp_opaque;
@@ -336,7 +337,10 @@ struct MsdkFrameDecoder::Impl {
             if (++busy > kBusyRetries) return fail_ret(code("MFXVideoVPP_RunFrameVPPAsync", sts));
             usleep(1000);
         }
-        if (sts == MFX_ERR_MORE_DATA) return false;   // VPP holds the input for a later output
+        if (sts == MFX_ERR_MORE_DATA) {               // VPP holds the input for a later output
+            reason = "VPP holds the frame (MORE_DATA)";
+            return false;
+        }
         if (sts < MFX_ERR_NONE) return fail_ret(code("MFXVideoVPP_RunFrameVPPAsync", sts));
         if (!sync) return false;
         sts = e.sync(session, sync, kSyncWaitMs);
@@ -357,6 +361,7 @@ struct MsdkFrameDecoder::Impl {
     // the GPU is tried on every picture. The picture that failed returns false (the worker's software fallback).
     bool decode(const std::vector<uint8_t> &annexb, Frame &out) {
         hard_fail = false;
+        reason.clear();
         const bool ok = decode_picture(annexb, out);
         if (hard_fail) {
             if (fail_count++ % 50 == 0)
@@ -375,8 +380,14 @@ struct MsdkFrameDecoder::Impl {
         bs.Data = const_cast<mfxU8 *>(annexb.data());
         bs.DataLength = static_cast<mfxU32>(annexb.size());
         bs.MaxLength = static_cast<mfxU32>(annexb.size());
-        if (!running && !start(&bs)) return false;
-        if (!running) return false;
+        if (!running && !start(&bs)) {
+            reason = "decoder not started (no SPS/IDR accepted yet)";
+            return false;
+        }
+        if (!running) {
+            reason = "decoder not running";
+            return false;
+        }
 
         int busy = 0, stalls = 0;
         for (;;) {
@@ -398,6 +409,7 @@ struct MsdkFrameDecoder::Impl {
             }
             busy = 0;
             if (sts == MFX_ERR_MORE_DATA) {               // the picture is consumed, no frame came out
+                reason = "MORE_DATA: picture taken, no frame out";
                 if (more_logged++ < 3) std::fprintf(stderr, "msdk: DecodeFrameAsync more data (%d)\n", (int)sts);
                 return false;
             }
@@ -445,5 +457,7 @@ void MsdkFrameDecoder::reset() { impl_->stop(); }
 bool MsdkFrameDecoder::usable() const { return impl_ && impl_->open_ok; }
 
 bool MsdkFrameDecoder::failed_last() const { return impl_ && impl_->hard_fail; }
+
+const char *MsdkFrameDecoder::no_frame_reason() const { return impl_ ? impl_->reason.c_str() : ""; }
 
 const std::string &MsdkFrameDecoder::last_error() const { return impl_->error; }

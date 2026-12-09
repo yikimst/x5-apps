@@ -1056,3 +1056,31 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 차 GPU 경로는 해당 없음: 차에는 Vulkan 라이브러리, ICD, OpenCL 벤더 설정이 없습니다(/dev/dri 노드만 있음).
 - 다음 할 일: OpenVINO C++ SDK(헤더 포함)를 받아 Docker 빌드 이미지(gcc 7.5, glibc 2.27)에서 시험 프로그램을 빌드하고, 차에서 시작 여부와 같은 INT8 모델의 추론 시간을 ncnn과 비교합니다. 결정 전까지 사이드카 코드에는 OpenVINO 백엔드를 넣지 않습니다.
 
+## 0.1.61: 설정 로그와 상태 줄에 디코더·모델 표시
+
+- 설정 변경(UI)은 바로 로그에 남깁니다: `UI: decoder set to ...`, `UI: model set to ...`, 이어서 `state (...)` 두 줄: 요청한 값과 지금 쓰는 값(디코더는 워커별 사용 중인 쪽, 모델은 워커별 로드된 폴더).
+- 시작 때 `decoders at start: GPU ... / software (FFmpeg) ...`로 열린 디코더를 찍습니다. 요청한 쪽이 열리지 않으면 요청 로그에 `NOT available`이 붙습니다.
+- 모델은 요청 즉시 파일 존재를 확인합니다. 없으면 `NOT changed, files not found`. 워커는 샘플을 기다리지 않고 루프에서 바로 적용합니다(`model loaded` / `NOT loaded`).
+- 상태 줄 13번 필드(디코더)와 14번 필드(모델)를 추가했습니다. 예: `asked GPU, in use GPU/GPU, GPU ok, FFmpeg ok` / `asked fp16, loaded fp16/fp16`. 앱 0.1.96의 상태 화면 "Decoder, model" 행이 이 값을 보여 줍니다.
+- component 버전은 아직 올리지 않았습니다(0.1.54). 앱 0.1.96은 사이드카 0.1.61 이상을 기대하므로, 버전을 올려 설치해야 합니다.
+
+## 0.1.62: GPU가 그림을 못 내면 소프트웨어로 디코드, 분석 줄에 디코더 표시
+
+- GPU(MSDK)가 "no picture"를 돌려준 샘플은 같은 픽처를 FFmpeg에도 넘깁니다(이전: GPU가 실패했을 때만). 이 샘플의 디코더는 FFmpeg로 기록됩니다.
+- 확인: 호스트 클립(`clips/driverecorder`, 20 s)의 픽처 606장은 전부 non-IDR I 슬라이스였습니다(P 슬라이스 0). 그래서 이 스트림에서는 픽처마다 `prepare_picture`의 복구 SEI로 FFmpeg가 단독으로 디코드할 수 있어야 합니다. 그런데도 MSDK가 `no picture`를 내는 원인은 아직 모릅니다(디코더 쪽 대기일 가능성). 차 로그에서 `FFmpeg analysis`가 그림을 내는지로 확인합니다.
+- 분석 줄 앞에 디코더를 붙였습니다: `MSDK analysis N: ...` 또는 `FFmpeg analysis N: ...`.
+
+## 0.1.63: 노픽처 이유를 로그에
+
+- 디코더마다 "그림이 안 나온 이유"를 돌려줍니다(`no_frame_reason`). MSDK 쪽 이유: `decoder not started` / `decoder not running` / `MORE_DATA: picture taken, no frame out` / `VPP holds the frame (MORE_DATA)`.
+- 분석 줄에 이유를 붙입니다: `MSDK analysis N: ... (no picture, MORE_DATA: picture taken, no frame out) ...`. GPU가 못 내고 FFmpeg도 못 내면 `; FFmpeg: no frame out`이 더해집니다.
+- 타이밍 줄(50 샘플마다)에 노픽처 이유별 개수를 따로 찍습니다: `timing rear: no picture: 12 x MORE_DATA: ...; 3 x VPP holds the frame ...`.
+- 분석 줄은 기존처럼 변화, 검출, 1초마다만 찍히므로, 전체 개수는 타이밍 줄에서 봅니다.
+
+## 0.1.64: 명령 소켓의 줄 끝 처리 (model 명령이 항상 거부되던 문제)
+
+- 원인: 앱은 `model\tfp16\n`처럼 개행을 붙여 보내는데, 명령 서버가 개행을 떼지 않고 핸들러에 넘겼습니다. 핸들러가 `fp16\n`을 이름으로 비교해서 모든 모델 명령이 "model must be int8, fp16 or fp32"로 거부됐습니다. 그래서 차에서 모델 설정은 한 번도 적용되지 않았을 것입니다.
+- 고침: `serve_commands`가 핸들러에 넘기기 전에 개행과 CR을 뗍니다. 다른 명령(`fps`, `tz`, `decoder`, `speed`, `set`)은 이미 개행을 허용하도록 짜여 있어서 영향이 없습니다.
+- 점검한 것: 앱이 쓰는 소켓 경로(`cmd.sock`, `event.sock`)와 사이드카 기본 경로가 같습니다. systemd 소켓(ctl, cmd, event)은 경로로 찾아서 씁니다. `decoder\t0`은 `line[8]`이 `0`이라서 소프트웨어 요청이 그대로 도착합니다. 그러니 소프트웨어 설정이 안 먹었던 원인은 소켓이 아니라 디코더 선택(FFmpeg가 안 열렸을 때 GPU로 넘김) 쪽입니다. 0.1.61 로그의 `FFmpeg NOT open` 줄로 확인합니다.
+- 앱은 명령 전송 실패를 무시합니다(`sendSidecarLine`). 그래서 실패는 앱 화면에 안 나오고, 사이드카 로그의 `UI: ...` 줄로만 확인합니다.
+

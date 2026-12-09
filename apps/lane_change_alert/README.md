@@ -238,3 +238,10 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 사이드카는 각 워커가 샘플 사이에 자기 검출기의 모델을 바꿉니다. 모델 폴더는 사이드카 실행 파일 옆 `models/`의 `yolo11n_320x160_int8_ncnn`, `yolo11n_320x160_fp16_ncnn`, `yolo11n_320x160_ncnn`(FP32)입니다.
 - 버전을 올렸으므로 설치 도구로 다시 설치해야 설정 목록에 보입니다(0.1.92와 같은 이유).
 - 차에서 확인: 설정을 바꾸면 사이드카 로그에 `model: <int8|fp16|fp32> requested`와 `worker rear/side: model .../yolo11n_320x160_...`가 찍히는지, 그 뒤 추론 시간(infer)이 어떻게 바뀌는지 봅니다. 모델 파일을 못 읽으면 `model not changed`가 찍히고 이전 모델을 계속 씁니다.
+
+## 0.1.96: 상태 화면에 디코더와 모델 (사이드카가 보낸 값)
+
+- 상태 화면의 새 행 "Decoder, model": 사이드카 상태 줄의 13번(디코더)과 14번(모델) 필드를 보여 줍니다. 예: `asked GPU, in use GPU/GPU, GPU ok, FFmpeg ok  |  asked fp16, loaded fp16/fp16`.
+- 행이 11개가 되어서 행 간격을 28 px로 줄였습니다(10개 이하면 30 px 그대로).
+- 사이드카 0.1.61 이상이 필요합니다. 이전 사이드카에서는 "sidecar too old"가 나옵니다.
+

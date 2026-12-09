@@ -25,4 +25,6 @@ public:
     virtual bool usable() const { return true; }
     // True when the last picture hit an error (a real failure, not "no frame yet").
     virtual bool failed_last() const { return false; }
+    // 0.1.63: why the last picture gave no frame, as short text for the log ("" = not known)
+    virtual const char *no_frame_reason() const { return ""; }
 };

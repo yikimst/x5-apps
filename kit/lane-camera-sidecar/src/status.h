@@ -23,6 +23,9 @@ struct SidecarStatus {
     std::string analysis = "na";
     // 0.1.31: what the UI sent and when (wall clock): the control and the car speed. Field 12 of the line.
     std::string input = "none";
+    // 0.1.61: the decoder and the model, as asked and in use (text, no tabs). Fields 13 and 14 of the line.
+    std::string decoder = "na";
+    std::string model = "na";
 };
 
 // One line, tab-separated, ended by '\n':

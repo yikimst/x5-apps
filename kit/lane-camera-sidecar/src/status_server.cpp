@@ -143,7 +143,13 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
             if (std::memchr(buf, '\n', got)) break;
         }
         if (got > 0) {
-            std::string reply = handler(std::string(buf, got));
+            // 0.1.64: the handlers get the line without its end-of-line. They compare the values exactly, so a
+            // "fp16\n" was an unknown model and every model command was refused.
+            std::string line(buf, got);
+            const size_t nl = line.find('\n');
+            if (nl != std::string::npos) line.resize(nl);
+            while (!line.empty() && line.back() == '\r') line.pop_back();
+            std::string reply = handler(line);
             send_all(c, reply.data(), reply.size());
         }
         close(c);

@@ -61,17 +61,86 @@ bool ResultQueue::pop(SampleResult &r, int timeout_ms) {
     return true;
 }
 
-void set_decoder_hw(bool hw) {
-    const bool was = g_want_hw.exchange(hw);
-    if (was != hw) std::fprintf(stderr, "decoder: %s requested\n", hw ? "GPU (Intel Media SDK)" : "software (FFmpeg)");
-}
-
+// 0.1.60/0.1.61: the model and decoder state, shared by the command thread and the workers
 namespace {
 std::mutex g_model_m;
 std::string g_model_root;           // 0.1.60: folder of the model folders, with a trailing '/'
 std::string g_model_want;           // 0.1.60: the model folder the UI asked for
 unsigned long g_model_gen = 0;      // 0.1.60: bumped on each change of g_model_want
+std::string g_model_loaded[2];      // 0.1.61: the model folder each worker has loaded (rear, side)
+std::atomic<int> g_dec_used[2];     // 0.1.61: decoder in use per worker: 0 none yet, 1 GPU, 2 software
+std::atomic<bool> g_hw_ok{false};   // 0.1.61: the Intel Media SDK decoder opened on both pairs
+std::atomic<bool> g_sw_ok{false};   // 0.1.61: the FFmpeg decoder opened on both pairs
 }  // namespace
+
+void set_decoder_available(bool hw_ok, bool sw_ok) {
+    g_hw_ok = hw_ok;
+    g_sw_ok = sw_ok;
+    std::fprintf(stderr, "decoders at start: GPU (Intel Media SDK) %s, software (FFmpeg) %s\n",
+                 hw_ok ? "ok" : "NOT OPEN", sw_ok ? "ok" : "NOT OPEN");
+}
+
+namespace {
+std::string folder_of(const std::string &dir) {
+    if (dir.empty()) return "(none yet)";
+    const size_t slash = dir.find_last_of('/');
+    return slash == std::string::npos ? dir : dir.substr(slash + 1);
+}
+}  // namespace
+
+// 0.1.61: the settings as the UI asked for them and as the sidecar has them now. Logged after every change from the UI
+// and after every model load, so the log shows what is in effect.
+void log_state(const char *why) {
+    std::string want, loaded_rear, loaded_side;
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        want = g_model_want;
+        loaded_rear = g_model_loaded[0];
+        loaded_side = g_model_loaded[1];
+    }
+    auto dec = [](int v) -> const char * { return v == 1 ? "GPU" : v == 2 ? "software" : "none yet"; };
+    std::fprintf(stderr, "state (%s): decoder asked %s (GPU %s, software %s); in use rear %s, side %s\n", why,
+                 g_want_hw.load() ? "GPU" : "software", g_hw_ok.load() ? "open" : "NOT open",
+                 g_sw_ok.load() ? "open" : "NOT open", dec(g_dec_used[0].load()), dec(g_dec_used[1].load()));
+    std::fprintf(stderr, "state (%s): model asked %s; loaded rear %s, side %s\n", why, folder_of(want).c_str(),
+                 folder_of(loaded_rear).c_str(), folder_of(loaded_side).c_str());
+}
+
+namespace {
+const char *short_model(const std::string &dir) {
+    if (dir.empty()) return "none yet";
+    if (dir.find("int8") != std::string::npos) return "int8";
+    if (dir.find("fp16") != std::string::npos) return "fp16";
+    return "fp32";
+}
+}  // namespace
+
+std::string decoder_status_text() {
+    auto dec = [](int v) -> const char * { return v == 1 ? "GPU" : v == 2 ? "software" : "none yet"; };
+    return std::string("asked ") + (g_want_hw.load() ? "GPU" : "software") + ", in use " + dec(g_dec_used[0].load()) +
+           "/" + dec(g_dec_used[1].load()) + ", GPU " + (g_hw_ok.load() ? "ok" : "NOT open") + ", FFmpeg " +
+           (g_sw_ok.load() ? "ok" : "NOT open");
+}
+
+std::string model_status_text() {
+    std::string want, rear, side;
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        want = g_model_want;
+        rear = g_model_loaded[0];
+        side = g_model_loaded[1];
+    }
+    return std::string("asked ") + short_model(want) + ", loaded " + short_model(rear) + "/" + short_model(side);
+}
+
+// Logged on every change from the UI, at once (not only when a sample is worked).
+void set_decoder_hw(bool hw) {
+    const bool was = g_want_hw.exchange(hw);
+    if (was == hw) return;
+    std::fprintf(stderr, "UI: decoder set to %s\n", hw ? "GPU (Intel Media SDK)" : "software (FFmpeg)");
+    log_state("UI: decoder");
+}
+
 
 void set_model_root(const std::string &root) {
     std::lock_guard<std::mutex> g(g_model_m);
@@ -85,15 +154,32 @@ bool set_model_choice(const std::string &name, std::string *err) {
     else if (name == "fp32") folder = "yolo11n_320x160_ncnn";
     else {
         if (err) *err = "model must be int8, fp16 or fp32";
+        std::fprintf(stderr, "model: %s refused (unknown model)\n", name.c_str());
         return false;
     }
-    std::lock_guard<std::mutex> g(g_model_m);
     // an empty root (--model given as a bare folder name) means the folders are found relative to the working directory
-    const std::string dir = g_model_root + folder;
-    if (dir == g_model_want) return true;   // the UI repeats its choice now and then
-    g_model_want = dir;
-    ++g_model_gen;
-    std::fprintf(stderr, "model: %s requested (%s)\n", name.c_str(), dir.c_str());
+    std::string dir;
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        dir = g_model_root + folder;
+        if (dir == g_model_want) return true;   // the UI repeats its choice now and then
+    }
+    // checked now, so a missing folder is in the log at once (not at the next sample)
+    FILE *f = std::fopen((dir + "/model.ncnn.bin").c_str(), "rb");
+    if (!f) {
+        if (err) *err = "model files not found: " + dir;
+        std::fprintf(stderr, "model: %s NOT changed, files not found in %s\n", name.c_str(), dir.c_str());
+        log_state("UI: model refused");
+        return false;
+    }
+    std::fclose(f);
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        g_model_want = dir;
+        ++g_model_gen;
+    }
+    std::fprintf(stderr, "UI: model set to %s, the workers switch now\n", name.c_str());
+    log_state("UI: model");
     return true;
 }
 
@@ -109,10 +195,13 @@ void YoloPairWorker::sync_model() {
     model_gen_seen_ = gen;   // a failed load is not retried until the UI asks again
     std::string err;
     if (engine_.detector().reload(dir, &err)) {
-        std::fprintf(stderr, "worker %s: model %s\n", pair_ == 0 ? "rear" : "side", dir.c_str());
+        std::fprintf(stderr, "worker %s: model loaded: %s\n", pair_ == 0 ? "rear" : "side", dir.c_str());
+        std::lock_guard<std::mutex> g(g_model_m);
+        g_model_loaded[pair_ == 0 ? 0 : 1] = dir;
     } else {
-        std::fprintf(stderr, "worker %s: model not changed: %s\n", pair_ == 0 ? "rear" : "side", err.c_str());
+        std::fprintf(stderr, "worker %s: model NOT loaded (keeps the previous one): %s\n", pair_ == 0 ? "rear" : "side", err.c_str());
     }
+    log_state(pair_ == 0 ? "rear worker: model" : "side worker: model");
 }
 
 YoloPairWorker::YoloPairWorker(int pair, int cpu, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine,
@@ -169,17 +258,28 @@ void YoloPairWorker::process(const SampleJob &job, Blinker side) {
         last_dec_ = d;
         if (d) {
             d->reset();
-            std::fprintf(stderr, "worker %s: decoder %s\n", pair_ == 0 ? "rear" : "side",
-                         d == hw_ ? "GPU (Intel Media SDK)" : "software (FFmpeg)");
+            const bool want_hw = g_want_hw.load();
+            const bool used_hw = d == hw_;
+            g_dec_used[pair_ == 0 ? 0 : 1] = used_hw ? 1 : 2;
+            std::fprintf(stderr, "worker %s: decoder %s%s\n", pair_ == 0 ? "rear" : "side",
+                         used_hw ? "GPU (Intel Media SDK)" : "software (FFmpeg)",
+                         used_hw == want_hw ? "" : " (not the one requested)");
         }
     }
     const std::vector<uint8_t> picture = renumber_.apply(job.annexb);
+    if (d) r.decoder = d == hw_ ? "MSDK" : "FFmpeg";
     r.decoded = d && d->decode(picture, f);
-    // 0.1.58: the GPU hit an error on this picture (it is tried again on the next one): this picture goes to the
-    // software decoder, which decodes each intra picture on its own (with its recovery point SEI).
-    if (!r.decoded && d == hw_ && d && d->failed_last() && sw_ && sw_->usable()) {
+    if (!r.decoded && d) r.why = d->no_frame_reason();
+    // 0.1.62: the GPU gave no picture (it waits for more input, or it failed): this picture goes to the software decoder
+    // too. The software decoder can start only at an intra picture (with its recovery point SEI); a P picture needs the
+    // pictures before it, which this decoder does not have when it is not the one in use.
+    if (!r.decoded && d == hw_ && d && sw_ && sw_->usable()) {
         r.decoded = sw_->decode(prepare_picture(picture), f);
+        r.decoder = "FFmpeg";
+        if (r.decoded) r.why.clear();
+        else r.why += "; FFmpeg: no frame out";
     }
+    if (!r.decoded && r.why.empty()) r.why = "decoder gave no frame";
     r.decode_ms = ms_since(t0);
     if (!r.decoded) {
         // 0.1.52: no picture is normal for the MSDK decoder (it waits for a key frame); keep its state.
@@ -201,6 +301,7 @@ void YoloPairWorker::account(const SampleResult &r) {
         if (bench_dec_.size() == g_bench_live) bench_report();
     }
     stat_dec_sum_ += r.decode_ms;
+    if (!r.decoded) ++stat_why_[r.why];
     if (r.decode_ms > stat_dec_max_) stat_dec_max_ = r.decode_ms;
     if (r.decoded) {
         ++stat_ok_;
@@ -211,6 +312,15 @@ void YoloPairWorker::account(const SampleResult &r) {
     std::fprintf(stderr, "timing %s: %lu samples, decode avg %.1f max %.1f ms, infer avg %.1f max %.1f ms (%lu decoded)\n",
                  pair_ == 0 ? "rear" : "side", stat_n_, stat_dec_sum_ / stat_n_, stat_dec_max_,
                  stat_ok_ ? stat_inf_sum_ / stat_ok_ : 0.0, stat_inf_max_, stat_ok_);
+    if (!stat_why_.empty()) {   // 0.1.63: the reasons for the samples without a picture, in this window
+        std::string s;
+        for (const auto &kv : stat_why_) {
+            if (!s.empty()) s += "; ";
+            s += std::to_string(kv.second) + " x " + kv.first;
+        }
+        std::fprintf(stderr, "timing %s: no picture: %s\n", pair_ == 0 ? "rear" : "side", s.c_str());
+        stat_why_.clear();
+    }
     stat_n_ = stat_ok_ = 0;
     stat_dec_sum_ = stat_dec_max_ = stat_inf_sum_ = stat_inf_max_ = 0.0;
 }
@@ -232,6 +342,7 @@ void YoloPairWorker::run() {
         }
         const double now = now_s();
         apply_request(receive && analyse != Blinker::None, analyse, now);
+        sync_model();   // 0.1.61: a model request is applied at once, also with no turn signal (between samples)
 
         // the new samples: kept in the ring (for a later backlog), and queued while a request is on
         {
