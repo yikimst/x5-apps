@@ -88,9 +88,10 @@ main.js drawFrame ─> screen.js(screens.js 그리기) ─> renderd.js(RenderCli
 ### 링크 처리 (`requestResolve`)
 
 - 메시지의 첫 단어만 링크로 씁니다. 뒤에 메모가 붙어도 재생합니다.
-- `isAllowedUrl`에서 https와 허용 호스트를 확인합니다. 아니면 `ERROR`.
+- 첫 단어가 `https://`로 시작하지 않으면 건너뜁니다. 상태는 바뀌지 않고 오류도 없으며 로그만 남깁니다 (예: `triggered`).
+- `isAllowedUrl`에서 https와 허용 호스트를 확인합니다. https지만 YouTube가 아니면 `ERROR`.
 - 새 링크는 `linkId`를 올리고, 진행 중인 yt-dlp를 죽이고, 재생도 멈춥니다. 나중에 끝난 결과는 `linkId`가 다르면 버립니다 (최신 링크가 이깁니다).
-- 추출 결과(`resolveStream`)는 `-g --get-title --no-playlist -f 'best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=720]/best[ext=mp4][height<=720]'`로 얻습니다. 출력의 `https://` 줄을 직링크, 나머지 첫 줄을 제목으로 씁니다.
+- 추출 결과(`resolveStream`)는 `-g --get-title --no-playlist -f 'best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height=480]'`로 얻습니다. 480p H.264+AAC MP4만 받고, 다른 해상도로 대체하지 않습니다. 480p가 없는 영상은 추출이 실패하고 `ERROR`로 표시됩니다. 출력의 `https://` 줄을 직링크, 나머지 첫 줄을 제목으로 씁니다. 480p로 받는 이유는 차의 디코딩 부하를 줄이기 위해서입니다 (원본 해상도가 출력 854×480과 같아서 `scale`이 필요 없습니다).
 - 결과가 나오면 `READY`로 두고, 주차 상태이면 바로 재생합니다.
 
 ### 속도 게이트 (`applyGate`)
@@ -207,7 +208,8 @@ main.js drawFrame ─> screen.js(screens.js 그리기) ─> renderd.js(RenderCli
 4. **`NTFY_TOPIC`은 저장소에 있습니다.** 토픽이 알려지면 누구나 링크를 보낼 수 있습니다.
 5. **오디오 포커스와 PCM 출력은 구현되지 않았습니다.**
 6. **화면 배치(PLACE)와 제목 줄 제거의 여백**은 차에서 확인하지 않았습니다.
-7. 속도 단위가 km/h라는 가정(`lane_change_alert`와 같은 전제)은 차에서 확인하지 않았습니다.
+7. **480p 강제**: 480p MP4가 없는 영상은 재생되지 않습니다. 720p 등으로 대체하지 않으므로, 실패율은 차에서 확인해야 합니다. fps 제한(30 이하)은 아직 넣지 않았습니다. 60 fps 원본이 오면 디코딩 부하가 두 배가 됩니다.
+8. 속도 단위가 km/h라는 가정(`lane_change_alert`와 같은 전제)은 차에서 확인하지 않았습니다.
 
 ## 빌드와 배포
 

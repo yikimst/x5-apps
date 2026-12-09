@@ -99,15 +99,16 @@ function makeLookup(servers) {
 }
 
 /**
- * Resolves a YouTube page URL to a direct stream URL and a title. Single format, H.264 + AAC, at most 720p,
- * so the car's video path only has to decode one stream type.
+ * Resolves a YouTube page URL to a direct stream URL and a title. Single format, H.264 + AAC, exactly 480p (no
+ * fallback to a higher one: a video without a 480p MP4 fails instead of costing the car's CPU), so the car decodes
+ * a source that already has the output size (854x480).
  */
 function resolveStream(pageUrl, log, done) {
     if (!fs.existsSync(YTDLP)) return done(new Error('yt-dlp.wad is missing from the app'));
     if (!fs.existsSync(MGU_PYTHON)) return done(new Error('mgu-python is not installed'));
     const args = [
         YTDLP, '--no-cache-dir', '-g', '--get-title', '--no-playlist', '--no-warnings',
-        '-f', 'best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=720]/best[ext=mp4][height<=720]',
+        '-f', 'best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height=480]',
         pageUrl,
     ];
     let out = '', err = '', finished = false;
@@ -368,6 +369,11 @@ mgu.run({
         function requestResolve(message) {
             // the link is the first word of the message ("https://youtu.be/... a note" still plays)
             const pageUrl = String(message || '').trim().split(/\s+/)[0] || '';
+            // a message that is not an https link (a test word, a note) is skipped: no state change, no error
+            if (pageUrl.indexOf('https://') !== 0) {
+                log.info('ntfy: skipped, not an https link');
+                return;
+            }
             st.lastLink = pageUrl;
             if (!isAllowedUrl(pageUrl)) {
                 setPhase('ERROR', 'not a YouTube https link');
