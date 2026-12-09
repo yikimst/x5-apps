@@ -516,6 +516,7 @@ mgu.run({
         //       A dropped connection (no sidecar) is made again after 1 s. Off unless Settings "warnSound". -----
         const EVENT_SOCK = '/dev/shm/lane-camera-sidecar/event.sock';
         let sidecarWarn = false, gongPlaying = false;
+        let gongStopTimer = null;   // 0.1.99: the stop of the gong waits GONG_STOP_HOLD_MS with the warning off
         let sidecarSeen = null;   // { at, f }: the last status line; f = its fields, or null when there is no sidecar
         function sidecarText() {
             if (!sidecarSeen) return 'not read yet';
@@ -566,10 +567,21 @@ mgu.run({
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');
                 sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
+                if (socketLostTimer) { clearTimeout(socketLostTimer); socketLostTimer = null; }
                 const warn = !!sidecarSeen.f && f[8] === '1';
                 if (warn !== sidecarWarn) {
                     sidecarWarn = warn;
-                    updateGong(sidecarWarn);
+                    // 0.1.99: the gong starts at once with the warning; it stops only when the warning has been off for
+                    // GONG_STOP_HOLD_MS (a warning that comes back within that time keeps the gong on)
+                    if (warn) {
+                        cancelGongStop();
+                        updateGong(true);
+                    } else if (!gongStopTimer) {
+                        gongStopTimer = setTimeout(() => {
+                            gongStopTimer = null;
+                            if (!sidecarWarn) updateGong(false);
+                        }, GONG_STOP_HOLD_MS);
+                    }
                 }
             } else if (line.startsWith('log\t')) {
                 sidecarLines.push(line.slice(4));
@@ -577,9 +589,14 @@ mgu.run({
                 sidecarLinesAt = Date.now();
             }
         }
+        // 0.1.100: a lost event socket does not stop the gong at once (the sidecar may still warn): the gong stops only
+        // when no status has come for SOCKET_LOST_STOP_MS. A status after the reconnect decides as usual.
+        const SOCKET_LOST_STOP_MS = 3000;
+        let socketLostTimer = null;
         function connectEvents() {
             let buf = '';
             const c = net.connect(EVENT_SOCK);
+            c.on('connect', () => fileLog('sidecar event socket connected'));
             c.on('data', (d) => {
                 buf += d.toString();
                 let i;
@@ -592,14 +609,40 @@ mgu.run({
             c.on('error', () => { /* no sidecar: the close below makes the next try */ });
             c.on('close', () => {
                 sidecarSeen = { at: Date.now(), f: null };
-                if (sidecarWarn) {
-                    sidecarWarn = false;
-                    updateGong(false);
+                fileLog('sidecar event socket closed (warn ' + (sidecarWarn ? 1 : 0) + ')');
+                if (!socketLostTimer) {
+                    socketLostTimer = setTimeout(() => {
+                        socketLostTimer = null;
+                        if (sidecarSeen.f === null && sidecarWarn) {
+                            fileLog('no sidecar status for ' + SOCKET_LOST_STOP_MS + ' ms: gong stopped');
+                            cancelGongStop();
+                            sidecarWarn = false;
+                            updateGong(false);
+                        }
+                    }, SOCKET_LOST_STOP_MS);
                 }
                 setTimeout(connectEvents, 1000);
             });
         }
         connectEvents();
+        // 0.1.101: the sidecar's log lines come on their own socket (log.sock), so a busy log never drops the status
+        const LOG_SOCK = '/dev/shm/lane-camera-sidecar/log.sock';
+        function connectLog() {
+            let buf = '';
+            const c = net.connect(LOG_SOCK);
+            c.on('data', (d) => {
+                buf += d.toString();
+                let i;
+                while ((i = buf.indexOf('\n')) >= 0) {
+                    const line = buf.slice(0, i);
+                    buf = buf.slice(i + 1);
+                    if (line) onSidecarLine(line);
+                }
+            });
+            c.on('error', () => { /* no sidecar: the close below makes the next try */ });
+            c.on('close', () => setTimeout(connectLog, 1000));
+        }
+        connectLog();
         // 0.1.90: the Drive Recorder's receiver daemon (mgu-driverec-rx) over its unix socket: 'status' only, never 'save'.
         // A short connection per read (not held open, so the Drive Recorder app keeps its own). Read only while the Status
         // page is shown (drWantedAt, set when it is drawn).
@@ -637,6 +680,11 @@ mgu.run({
         }
         setInterval(pollDrRx, 3000);
         function gongType() { return settings.get('gongSound') || 'CWA'; }
+        const GONG_STOP_HOLD_MS = 1000;   // 0.1.99: the warning must be off this long before the gong stops
+        function cancelGongStop() {
+            if (gongStopTimer) clearTimeout(gongStopTimer);
+            gongStopTimer = null;
+        }
         function updateGong(warn) {
             const want = warn && settings.get('warnSound') === true;
             if (want && !gongPlaying) {
