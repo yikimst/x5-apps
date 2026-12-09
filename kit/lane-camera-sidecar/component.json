@@ -26,6 +26,26 @@
       "path": "models/yolo11n_320x160_int8_ncnn/model.ncnn.bin",
       "from": "models/yolo11n_320x160_int8_ncnn/model.ncnn.bin",
       "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_fp16_ncnn/model.ncnn.param",
+      "from": "models/yolo11n_320x160_fp16_ncnn/model.ncnn.param",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_fp16_ncnn/model.ncnn.bin",
+      "from": "models/yolo11n_320x160_fp16_ncnn/model.ncnn.bin",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_ncnn/model.ncnn.param",
+      "from": "models/yolo11n_320x160_ncnn/model.ncnn.param",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_ncnn/model.ncnn.bin",
+      "from": "models/yolo11n_320x160_ncnn/model.ncnn.bin",
+      "mode": "0644"
     }
   ],
   "units": [
