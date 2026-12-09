@@ -237,7 +237,7 @@ mgu.run({
             G.frame(cv.raw || cv, t, PAGES, page, []);
         }
 
-        // the Log page: the sidecar's own log lines (its newest, read every second over the status socket, 0.1.73)
+        // the Log page: the sidecar's own log lines (its newest 200 at each connect, then each line as it is written on log.sock, 0.1.101)
         // 0.1.77: every line in full; a line longer than LOG_CHARS wraps onto the next rows (continuation indented)
         // 0.1.83: wrap by the measured width (the text ends at the panel's right edge), not by a character count
         const LOG_TEXT_X = 76, LOG_TEXT_W = 1452, LOG_SIZE = 30;   // panel 48..1552, text from x 76, 24 px margin
@@ -630,6 +630,8 @@ mgu.run({
         function connectLog() {
             let buf = '';
             const c = net.connect(LOG_SOCK);
+            // 0.1.102: the sidecar sends its newest 200 lines at each connect; the list is cleared so they are not doubled
+            c.on('connect', () => { sidecarLines = []; });
             c.on('data', (d) => {
                 buf += d.toString();
                 let i;

@@ -277,3 +277,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 앱: 상태는 event.sock, 로그는 log.sock(`connectLog`)에서 받습니다. 로그 소켓이 끊겨도 상태와 경고음에는 영향이 없습니다.
 - 사이드카 쪽 변경: `lane-camera-sidecar.socket`에 `log.sock`이 추가되었습니다. systemd 소켓 파일이 바뀌므로 설치 때 함께 올라가야 합니다.
 - 사이드카는 클라이언트를 끊을 때 이유를 stderr에 남깁니다(`event channel N: client dropped (...)`). 끊김이 어느 채널에서 나는지 차에서 확인할 수 있습니다.
+
+## 0.1.102: 로그 소켓에 다시 연결할 때 로그가 두 번 쌓이지 않음
+
+- log.sock에 연결할 때마다 사이드카가 최근 200줄을 보낸다. 전에는 목록을 비우지 않아서, 다시 연결할 때마다 같은 줄이 또 쌓였다. 이제 연결 시점에 목록을 비운다.
+- Log 페이지 주석을 실제 동작(log.sock 푸시)에 맞게 고쳤다.
+- 검증: main.js 문법 검사 (node). 차에서는 log.sock을 끊었다 다시 붙였을 때 Log 페이지 줄이 중복되지 않는지 본다.
