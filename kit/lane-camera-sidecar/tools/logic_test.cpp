@@ -68,7 +68,7 @@ int main() {
         std::vector<Decision> all;
         Decision d = run(lg, st, 1, &t_end, &max_ring, &all);
         CHECK(d.phase == Phase::Idle, "B: blinker off is idle");
-        CHECK(max_ring <= 31, "B: rolling window stays about 1 s");
+        CHECK(max_ring <= 46, "B: rolling window stays about 1.5 s (30 pictures a second)");
         for (const Decision &x : all) if (x.phase != Phase::Idle) { CHECK(false, "B: no analysis when blinker off"); break; }
     }
 

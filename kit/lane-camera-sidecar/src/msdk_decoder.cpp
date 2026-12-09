@@ -126,6 +126,7 @@ struct MsdkFrameDecoder::Impl {
         mfxU64 stamp;                        // the number of the picture the frame belongs to
     };
     std::deque<Ready> ready;                 // 0.1.73: VPP output, with the picture number it came from
+    static constexpr size_t kVppInMax = 16;  // 0.1.74: most decoded frames waiting in VPP (one or two in practice)
     std::deque<mfxU64> vpp_in;               // 0.1.73: picture numbers of the decoded frames given to VPP, oldest first
     mfxU64 next_seq = 1;                     // 0.1.73: number of the next picture (bs.TimeStamp)
     unsigned long late = 0;                  // 0.1.73: frames that came out during another picture's call (dropped)
@@ -455,9 +456,13 @@ struct MsdkFrameDecoder::Impl {
     }
 
     // 0.1.73: a decoded frame goes to VPP; its picture number (Data.TimeStamp) queues behind the frames already given.
-    void feed_vpp(mfxFrameSurface1 *s) {
+    // 0.1.74: when VPP keeps more frames than it should, the pairing can no longer be trusted: fail the picture, which
+    // stops the decoder (stop() clears the queues), instead of growing or pairing frames with the wrong picture.
+    bool feed_vpp(mfxFrameSurface1 *s) {
+        if (vpp_in.size() >= kVppInMax) return fail_ret("VPP and decoder frames out of step");
         vpp_in.push_back(s->Data.TimeStamp);
         vpp_step(s);
+        return true;
     }
 
     // One VPP call. in is a decoded frame, or nullptr to drain. A frame that comes out is queued with the number of
@@ -521,7 +526,7 @@ struct MsdkFrameDecoder::Impl {
                 stalls = 0;
                 const mfxStatus ss = e.sync(session, sync, kSyncWaitMs);
                 if (ss != MFX_ERR_NONE) return fail_ret(code("MFXVideoCORE_SyncOperation", ss));
-                feed_vpp(surf);
+                if (!feed_vpp(surf)) return false;
             } else if (++stalls > kStallLimit) {
                 return fail_ret("MFXVideoDECODE_DecodeFrameAsync makes no progress");
             }
@@ -539,7 +544,7 @@ struct MsdkFrameDecoder::Impl {
             if (e.sync(session, dsync, kSyncWaitMs) != MFX_ERR_NONE) break;
             if (drained_++ % 50 == 0)
                 std::fprintf(stderr, "msdk: drained held frames (%lu so far)\n", drained_);
-            feed_vpp(dsurf);
+            if (!feed_vpp(dsurf)) return false;
         }
         // VPP can hold frames as well: NULL input until it gives no more
         for (int n = 0; n < kDrainMax && !vpp_in.empty(); ++n)

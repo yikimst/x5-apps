@@ -6,6 +6,11 @@
 #include "../src/status.h"
 
 static int failures = 0;
+
+// 0.1.61/0.1.31: the line also ends with input, decoder and model (defaults: none, na, na)
+static std::string with_tail(const std::string &e) {
+    return e.substr(0, e.size() - 1) + "\tnone\tna\tna\n";
+}
 static void check(bool ok, const char *what) {
     std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) failures++;
@@ -13,7 +18,7 @@ static void check(bool ok, const char *what) {
 
 int main() {
     SidecarStatus s;
-    check(format_status(s) == "status\t1\tstub\tna\tna\tna\t0\tna\t0\tna\tna\n", "stub line");
+    check(format_status(s) == with_tail("status\t1\tstub\tna\tna\tna\t0\tna\t0\tna\tna\n"), "stub line");
 
     s.state = "ok";
     s.receive = "1";
@@ -25,9 +30,9 @@ int main() {
     s.score = 3.456;
     s.warn = true;
     s.camera = "ok";
-    check(format_status(s) == "status\t1\tok\t1\tleft\tready\t1\t3.46\t1\tok\tna\n", "running, analysing left, ready, warn, camera ok");
+    check(format_status(s) == with_tail("status\t1\tok\t1\tleft\tready\t1\t3.46\t1\tok\tna\n"), "running, analysing left, ready, warn, camera ok");
     s.analysis = "analysis 12: WARN, score 3.46 (left 0.00 right 3.46), picks 4, decoded 4";
-    check(format_status(s) == "status\t1\tok\t1\tleft\tready\t1\t3.46\t1\tok\tanalysis 12: WARN, score 3.46 (left 0.00 right 3.46), picks 4, decoded 4\n",
+    check(format_status(s) == with_tail("status\t1\tok\t1\tleft\tready\t1\t3.46\t1\tok\tanalysis 12: WARN, score 3.46 (left 0.00 right 3.46), picks 4, decoded 4\n"),
           "the analysis text is the last field");
     s.analysis = "na";
 
@@ -38,7 +43,7 @@ int main() {
     s.warn = false;
     s.mapped = false;
     s.camera = "off";
-    check(format_status(s) == "status\t1\tok\t0\tnone\tnot_receiving\t0\tna\t0\toff\tna\n", "not receiving, no analysis, camera off");
+    check(format_status(s) == with_tail("status\t1\tok\t0\tnone\tnot_receiving\t0\tna\t0\toff\tna\n"), "not receiving, no analysis, camera off");
 
     // command parsing
     bool rcv = false;

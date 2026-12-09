@@ -61,7 +61,7 @@ void add_bytes(const char *p, size_t n) {
         std::lock_guard<std::mutex> lk(g_mu);
         for (size_t i = 0; i < n; ++i) {
             if (p[i] == '\n') push_line(g_listener ? &fresh : nullptr);
-            else if (p[i] != '\r') g_partial.push_back(p[i]);
+            else if (p[i] != '\r' && g_partial.size() < kLineMax) g_partial.push_back(p[i]);   // 0.1.74: bounded
         }
     }
     if (g_listener)

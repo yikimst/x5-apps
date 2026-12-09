@@ -90,13 +90,15 @@ int accept_client(int srv) {
 }
 
 // send() without SIGPIPE (a client that already closed must not kill the sidecar).
-void send_all(int c, const char *data, size_t len) {
+// Returns false when not everything was sent (closed or timed out).
+bool send_all(int c, const char *data, size_t len) {
     while (len > 0) {
         ssize_t n = send(c, data, len, MSG_NOSIGNAL);
-        if (n <= 0) return;   // closed or timed out: drop the reply
+        if (n <= 0) return false;   // closed or timed out: drop the reply
         data += n;
         len -= (size_t)n;
     }
+    return true;
 }
 
 }  // namespace
@@ -174,8 +176,13 @@ int serve_events(const std::string &path, const std::function<std::string()> &sn
         }
         // the snapshot and the registration are one step, so no event falls between them
         std::lock_guard<std::mutex> g(g_ev_mu[channel]);
+        // 0.1.74: a snapshot that was not sent whole would leave a cut line in front of the pushed ones: refuse the client
         const std::string first = snapshot();
-        send_all(c, first.data(), first.size());
+        if (!send_all(c, first.data(), first.size())) {
+            std::fprintf(stderr, "event channel %d: snapshot not sent, client refused\n", channel);
+            close(c);
+            continue;
+        }
         g_ev_clients[channel].push_back(c);
     }
 }

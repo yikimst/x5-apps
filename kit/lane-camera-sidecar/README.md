@@ -1173,3 +1173,18 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - stop()에서 대기 중인 프레임과 번호 목록을 비운다.
 - 검증: msdk_decoder.cpp -fsyntax-only -Werror 통과. 호스트 빌드와 단위 테스트에는 MSDK 코드가 들어가지 않는다. 차에서 확인할 것: "frame of another picture dropped" 횟수, GPU 성공 비율 (0.1.72보다 낮을 수 있음), 드레인 후 디코딩이 계속 되는지, TimeStamp가 VPP 출력까지 필요 없이 유지되는지 (현재 구현은 VPP 입력 순서로 번호를 맞추므로 VPP 출력 TimeStamp는 쓰지 않는다).
 - 위험: 그림마다 드레인을 하므로 디코더의 참조 프레임 유지가 드레인 뒤에도 유지되는지 차에서 확인해야 한다. 문제가 생기면 드레인을 MORE_DATA가 나올 때만 하도록 되돌린다.
+
+## 0.1.74: 이벤트 소켓의 스냅샷이 다 가지 않으면 클라이언트를 받지 않음
+
+- serve_events()의 접속 스냅샷을 보내다 실패하거나 시간 초과가 나면 (send_all false), 클라이언트를 닫고 등록하지 않는다. 전에는 줄이 중간에서 잘린 채 등록되어, 뒤의 이벤트가 잘린 줄에 이어 붙었다 (앱이 잘못된 상태 줄을 읽을 수 있었다).
+- 로그: "event channel N: snapshot not sent, client refused".
+- 검증: status_server.cpp -fsyntax-only -Werror. 바이너리는 PC에서 make target으로 다시 빌드해야 한다 (이 버전에서는 아직 빌드하지 않았다).
+
+## 0.1.75: 메모리 상한과 테스트 기대값 정리
+
+- msdk_decoder.cpp: VPP에 넘긴 프레임 번호가 kVppInMax(16)를 넘으면 실패로 처리해 디코더를 다시 시작한다. 번호 목록을 잘라 내면 프레임이 엉뚱한 그림에 붙을 수 있어서 그렇게 하지 않았다.
+- rtp_h264.cpp: 조각난 NAL 단위가 1 MiB를 넘으면 버린다 (au_stream의 그림 상한과 같다).
+- log_tap.cpp: 줄바꿈 없이 쌓이는 stderr 조각은 kLineMax(240)까지만 보관한다.
+- status_test: 상태 줄의 마지막 세 필드(input, decoder, model)를 기대값에 넣었다.
+- logic_test: 롤링 창 기대값을 1.5초(30장/초, 최대 46장)로 고쳤다.
+- 검증: 위 파일들을 -Werror로 문법 검사, status_test와 logic_test를 sanitizer로 실행. stream_test의 RTP 조각 손실 실패는 그대로 남아 있다 (별도 확인 필요).
