@@ -1413,3 +1413,10 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 원인 조사: 앱의 명령 연결이 1초마다 열렸다 바로 닫혔고, 모델(runtime) 명령이 사이드카 처리까지 가지 않았다(차 로그에 `UI: runtime` 없음).
 - 추가: `cmd: app connected`, `cmd: line <명령>`, `cmd: app ended: read returned N, errno E (...)`를 stderr(journal)에 출력한다.
 - 확인 방법: `journalctl -u lane-camera-sidecar -f | grep cmd:`.
+
+## 0.1.90: 기본값 OV INT8, 스레드 4, 진단 로그 제거
+
+- 변경: 모델 초기화(`runtime_clear`)의 기본 런타임을 ncnn INT8에서 OpenVINO INT8(`ov-int8`)로 바꿨다(`yolo_worker.cpp`).
+- 변경: OpenVINO 추론 스레드 2 -> 4 (`kOvInferenceThreads`, `runtime_detector.h`).
+- 제거: 0.1.89의 명령 연결 진단 로그(`cmd:`).
+

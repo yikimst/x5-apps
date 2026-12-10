@@ -305,9 +305,9 @@ bool restore_runtime(std::string *err) {
 // 0.1.84: the UI's "clear model" setting: the choice goes back to the default (ncnn INT8) and the saved file is removed,
 // so the next start uses the default too.
 bool clear_runtime(std::string *err) {
-    if (!set_runtime_choice("ncnn-int8", err)) return false;
+    if (!set_runtime_choice("ov-int8", err)) return false;
     if (!g_runtime_file.empty()) std::remove(g_runtime_file.c_str());
-    std::fprintf(stderr, "UI: saved runtime cleared, back to ncnn-int8\n");
+    std::fprintf(stderr, "UI: saved runtime cleared, back to ov-int8\n");
     return true;
 }
 

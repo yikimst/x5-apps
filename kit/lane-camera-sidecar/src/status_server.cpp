@@ -143,17 +143,13 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
         }
         // 0.1.126: the app keeps one connection and sends a line on each change. The connection ending (EOF or error)
         // is the app going away. A receive timeout (kClientTimeout) while the app is idle is not the end.
-        std::fprintf(stderr, "cmd: app connected\n");   // 0.1.89 diagnosis: why the app's connection ends at once
         if (g_client_hook) g_client_hook(true);
         std::string pending;
         char buf[kCmdMax];
         for (;;) {
             ssize_t n = read(c, buf, sizeof buf);
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-            if (n <= 0) {   // EOF or error: the app is gone
-                std::fprintf(stderr, "cmd: app ended: read returned %zd, errno %d (%s)\n", n, errno, std::strerror(errno));
-                break;
-            }
+            if (n <= 0) break;   // EOF or error: the app is gone
             pending.append(buf, (size_t)n);
             size_t nl;
             while ((nl = pending.find('\n')) != std::string::npos) {
@@ -161,7 +157,6 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
                 pending.erase(0, nl + 1);
                 while (!line.empty() && line.back() == '\r') line.pop_back();
                 if (line.empty()) continue;
-                std::fprintf(stderr, "cmd: line %.60s\n", line.c_str());
                 const std::string reply = handler(line);
                 if (!reply.empty()) send_all(c, reply.data(), reply.size());
             }
