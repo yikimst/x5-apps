@@ -412,6 +412,7 @@ mgu.run({
                 }
             }
             const changed = side !== turnShown;
+            if (changed) fileLog('blinker ' + (turnShown || 'none') + ' -> ' + (side || 'none'));   // 0.1.122
             turnShown = side;
             return changed;
         }
@@ -507,6 +508,7 @@ mgu.run({
         // as set in Settings) on -> every 1 s look up the sidecar's warn; warn 1 -> requestGong, else stopGong.
         // The flag off -> stopGong (once) and nothing else.
         let gongOn = false;         // a requestGong is out (the car sounds INTERMITTENT)
+        let lastSetText = '';       // 0.1.122: the last set line logged (declared before any tick runs)
         function sidecarWarn() { const f = sidecarSeen && sidecarSeen.f; return !!f && f[8] === '1'; }
         function detectionOn() { return sidecarSide() !== 'none'; }
         function sendSidecar() {
@@ -515,6 +517,8 @@ mgu.run({
             const side = sidecarSide();
             sentSide = side;
             sentRecv = receive;
+            const setText = 'set ' + (receive ? 1 : 0) + ' ' + side;   // 0.1.122: logged when it changes
+            if (setText !== lastSetText) { lastSetText = setText; fileLog('sidecar ' + setText + ' (turn ' + (turnShown || 'none') + ', speed ' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + ', gate ' + (gateOn() ? 'on' : 'off') + ')'); }
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
             // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
             sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');
@@ -526,6 +530,7 @@ mgu.run({
         const EVENT_SOCK = '/dev/shm/lane-camera-sidecar/event.sock';
         const LOG_KEEP = 400;   // 0.1.109: the newest sidecar log lines kept (restored; the 0.1.104 edit dropped it)
         let sidecarSeen = null;
+        let lastStatusKey = '';   // 0.1.122
         // the last analysis of the sidecar (status field 11, from sidecar 0.1.14): its full text
         function analysisText() {
             if (!sidecarSeen) return 'not read yet';
@@ -574,6 +579,9 @@ mgu.run({
         function onSidecarLine(line) {
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');
+                // 0.1.122: a status change (state, receive, phase, warn) goes to the log with the whole line
+                const key = f.length >= 9 ? [f[2], f[3], f[5], f[8]].join('|') : 'no fields';
+                if (key !== lastStatusKey) { lastStatusKey = key; fileLog('sidecar status: ' + trim(line, 300)); }
                 sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
             } else if (line.startsWith('log\t')) {
                 sidecarLines.push(line.slice(4));
@@ -594,7 +602,7 @@ mgu.run({
                     if (line) onSidecarLine(line);
                 }
             });
-            c.on('error', () => { /* no sidecar: the close below makes the next try */ });
+            c.on('error', (e) => fileLog('socket error: ' + errText(e)));   // 0.1.122 (the close below makes the next try)
             c.on('close', () => {
                 sidecarSeen = { at: Date.now(), f: null };
                 fileLog('sidecar event socket closed');
@@ -618,7 +626,7 @@ mgu.run({
                     if (line) onSidecarLine(line);
                 }
             });
-            c.on('error', () => { /* no sidecar: the close below makes the next try */ });
+            c.on('error', (e) => fileLog('socket error: ' + errText(e)));   // 0.1.122 (the close below makes the next try)
             c.on('close', () => setTimeout(connectLog, 1000));
         }
         connectLog();
@@ -664,7 +672,7 @@ mgu.run({
         // the request goes to none (the turn signal is off): the poll stops, stopGong is sent, and the flag goes to 0.
         let gongReqN = 0;   // 0.1.105: every requestGong goes to the drive log (a re-request restarts the car's gong?)
         function gongRequest() {
-            if (settings.get('warnSound') !== true) return;
+            if (settings.get('warnSound') !== true) { fileLog('requestGong skipped: warnSound is off'); return; }   // 0.1.122
             gongReqN++;
             fileLog('requestGong #' + gongReqN + ' ' + gongType() + ' INTERMITTENT');
             sendGong('sidecar requestGong ' + gongType() + ' INTERMITTENT', 'requestGong', {
@@ -679,6 +687,9 @@ mgu.run({
                 ', warnSound ' + (settings.get('warnSound') === true ? 'on' : 'off') + ', blinker ' + (turnShown || 'none') +
                 ', sidecar seen ' + (sidecarSeen ? (sidecarSeen.f ? 'yes' : 'no status') : 'never');
             if (ruleState !== gongRuleSeen) { gongRuleSeen = ruleState; fileLog('gong rule: ' + ruleState); }
+            // 0.1.122: every 1 s look-up is logged with its decision and inputs
+            const decision = on && sidecarWarn() ? 'request' : (gongOn ? 'stop' : 'idle');
+            fileLog('gong tick: ' + decision + ' | ' + ruleState + ' | gongOn ' + (gongOn ? 1 : 0) + ' | lanes L ' + laneProb('laneLeft') + ' R ' + laneProb('laneRight') + ' | speed ' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + ' | sidecar status age ' + (sidecarSeen ? Date.now() - sidecarSeen.at : 'na') + ' ms');
             if (on && sidecarWarn()) {
                 gongRequest();
                 gongOn = true;

@@ -394,3 +394,14 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 추가: 1초 규칙의 입력(검출 신호, warn, warnSound 설정, 깜박이, 사이드카 상태 수신 여부)이 바뀔 때마다 drive_log.txt에 `gong rule: ...`을 찍는다.
 - 목적: requestGong이 안 나갈 때 어느 조건이 빠졌는지 확인하기 위함.
 
+
+## 0.1.122: 경고음 판단과 상태를 로그에 전부 남김 (진단)
+
+- 1초마다의 경고음 판단을 한 줄씩 기록 (`gong tick: request|stop|idle | 규칙 입력 | gongOn | 차선 확률 L/R | 속도 | 사이드카 상태 나이`).
+- 경고음 규칙 입력이 바뀔 때만 `gong rule:` 기록 (0.1.121과 같음).
+- 깜박이 변화 `blinker A -> B`, 사이드카 설정 `sidecar set 1 left (turn ..., speed ..., gate ...)` (바뀔 때만).
+- 사이드카 상태 줄은 상태, 수신, 단계, 경고 값이 바뀔 때 전체 줄을 기록 (`sidecar status: ...`).
+- 이벤트 소켓과 로그 소켓의 오류를 기록 (`socket error: ...`).
+- `warnSound` 꺼짐으로 requestGong을 건너뛸 때 `requestGong skipped: warnSound is off` 기록.
+- 기존 기록 (`requestGong #N`, `gong SEND/ACCEPTED/REFUSED`, `gong status`, `gong off`) 유지.
+- 로그 파일 512 KB 회전 기준: 1초 판단 줄 때문에 약 1시간분이 현재 파일과 .1에 남는다.
