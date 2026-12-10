@@ -386,3 +386,11 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 규칙: 검출 신호가 켜져 있으면 1초마다 warn을 본다. warn 1이면 requestGong, 아니면 stopGong. 검출 신호가 꺼지면 stopGong(한 번).
 - 화면 Lane Warning의 warn 표시도 같은 기준이다.
 
+## 0.1.120: 로그 지우기 버튼
+- 추가: 하단 버튼 "Clear log"(BTN_CLEAR_LOG). 화면의 로그(사이드카 로그 줄과 이벤트 목록)를 비우고 스크롤을 맨 위로 돌린다. 파일 로그(drive_log.txt, lane_change_alert.log)는 지우지 않는다.
+- 확인 안 됨: 차 화면에서 버튼 3개가 한 줄에 들어가는지(레이아웃).
+
+## 0.1.121: 경고음 규칙의 입력을 로그에 남김 (진단)
+- 추가: 1초 규칙의 입력(검출 신호, warn, warnSound 설정, 깜박이, 사이드카 상태 수신 여부)이 바뀔 때마다 drive_log.txt에 `gong rule: ...`을 찍는다.
+- 목적: requestGong이 안 나갈 때 어느 조건이 빠졌는지 확인하기 위함.
+

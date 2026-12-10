@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.119",
+  "version": "0.1.121",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -86,6 +86,10 @@
         [
           "BTN_ACTION",
           "Test gong"
+        ],
+        [
+          "BTN_CLEAR_LOG",
+          "Clear log"
         ],
         [
           "BTN_SETTINGS",

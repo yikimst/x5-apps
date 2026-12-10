@@ -671,8 +671,14 @@ mgu.run({
                 location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
                 duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 });
         }
+        let gongRuleSeen = '';
         setInterval(() => {   // 0.1.119: the gong rule (see gongOn above)
             const on = detectionOn();
+            // 0.1.121: the rule's inputs go to the drive log when they change (diagnosis of "no requestGong")
+            const ruleState = 'detection ' + (on ? 'on' : 'off') + ', warn ' + (sidecarWarn() ? 1 : 0) +
+                ', warnSound ' + (settings.get('warnSound') === true ? 'on' : 'off') + ', blinker ' + (turnShown || 'none') +
+                ', sidecar seen ' + (sidecarSeen ? (sidecarSeen.f ? 'yes' : 'no status') : 'never');
+            if (ruleState !== gongRuleSeen) { gongRuleSeen = ruleState; fileLog('gong rule: ' + ruleState); }
             if (on && sidecarWarn()) {
                 gongRequest();
                 gongOn = true;
@@ -933,6 +939,14 @@ mgu.run({
         }
 
         ui.onClick('BTN_ACTION', testGong);
+        // 0.1.120: the Log page's Clear log button clears the screen's log (sidecar lines and events); the file log is kept
+        ui.onClick('BTN_CLEAR_LOG', () => {
+            sidecarLines = [];
+            events.length = 0;
+            logY = 0;
+            fileLog('screen log cleared (the file log is kept)');
+            render();
+        });
         ui.onClick('BTN_SETTINGS', () => render());
         settings.onChange((key) => {
             if (key === 'clearModel' && settings.get('clearModel') === true) {
