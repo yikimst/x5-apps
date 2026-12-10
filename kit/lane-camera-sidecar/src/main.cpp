@@ -365,7 +365,7 @@ int main(int argc, char **argv) {
 #endif
     DetectRule rule;
     rule.input_h = 160;
-    rule.roi_r0 = 240;
+    rule.roi_r0 = 160;   // 0.1.79: rows 160-480 of the half, 2x uniform (320x240) then the lower 160 rows; no distortion
     rule.roi_r1 = 480;
     DetectInferencer engine_rear(*detector[0], 320, 0.25f, 0.45f, rule);
     DetectInferencer engine_side(*detector[1], 320, 0.25f, 0.45f, rule);
