@@ -1371,3 +1371,8 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 변경: 튜닝 파일과 LCS_OV_THREADS/LCS_OV_HINT 환경변수 훅을 없앴다. RuntimeDetector가 OV 검출기를 열 때 스레드 수 4를 넘기고, compile_dir가 PERFORMANCE_HINT를 LATENCY로 설정한다.
 - 확인 안 됨: 차에서 로그 `ov: inference threads 4, hint LATENCY`와 `infer` 값.
 
+## 0.1.83: 워커 코어 고정 코드 제거
+- 이번 빌드(0.1.83)에서 코어 고정 코드를 지웠다: `pin_to_cpu`(pthread_setaffinity_np), 워커의 CPU 인자(`cpu_`), `--cpu-rear`/`--cpu-side` 옵션(기본값 2/3 포함), `<sched.h>` include. 워커 스레드는 CPU를 고정하지 않고 OS 스케줄러에 맡긴다.
+- 위의 0.1.79/0.1.80 설명 중 코어 고정(CPU 1/2, 2/3)은 0.1.83에서 제거되어 더 이상 적용되지 않는다.
+- 확인 안 됨: 고정을 없앤 뒤 차에서 `infer` 값과 CPU 사용 분포가 어떻게 바뀌는지.
+

@@ -21,7 +21,7 @@
 // km/h or na). On a request the workers first work the last 1 s of samples, then every new sample (0.2 s).
 // The status socket answers the state (protocol v1); the event socket pushes the status and the log.
 //   lane-camera-sidecar [--socket PATH] [--cmd PATH] [--event PATH] [--avb STREAM] [--no-avb] [--model DIR]
-//                       [--cpu-rear N] [--cpu-side N] [--bench-live N]
+//                       [--bench-live N]
 //     status  default /dev/shm/lane-camera-sidecar/ctl.sock
 //     command default /dev/shm/lane-camera-sidecar/cmd.sock
 // 0.1.36: the motion check (0.1.22..0.1.35) is no longer in the run path; its sources stay in src/ (not built).
@@ -281,7 +281,6 @@ int main(int argc, char **argv) {
     std::string model_dir = "models/yolo11n_320x160_int8roi160_ncnn";   // the detector model (ncnn folder), relative to the executable
     bool model_given = false;   // 0.1.41: --model was passed (then the path is used as it is)
     bool use_avb = true;
-    int cpu_rear = 2, cpu_side = 3;   // 0.1.36: the CPU of each pair worker (2 and 3; -1 = not pinned)
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--socket") && i + 1 < argc) status_path = argv[++i];
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) cmd_path = argv[++i];
@@ -289,8 +288,6 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--avb") && i + 1 < argc) avb_stream = argv[++i];
         else if (!std::strcmp(argv[i], "--model") && i + 1 < argc) { model_dir = argv[++i]; model_given = true; }
         else if (!std::strcmp(argv[i], "--no-avb")) use_avb = false;
-        else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
-        else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--fps-file") && i + 1 < argc) fps_path = argv[++i];
         else if (!std::strcmp(argv[i], "--runtime-file") && i + 1 < argc) runtime_path = argv[++i];
         else if (!std::strcmp(argv[i], "--bench-live") && i + 1 < argc) g_bench_live = std::strtoul(argv[++i], nullptr, 10);
@@ -383,8 +380,8 @@ int main(int argc, char **argv) {
     DetectInferencer engine_side(*detector[1], 320, 0.25f, 0.45f, rule);
 
     ResultQueue results;
-    YoloPairWorker worker_rear(0, cpu_rear, hw_dec[0].get(), sw_dec[0].get(), engine_rear, input, results);
-    YoloPairWorker worker_side(1, cpu_side, hw_dec[1].get(), sw_dec[1].get(), engine_side, input, results);
+    YoloPairWorker worker_rear(0, hw_dec[0].get(), sw_dec[0].get(), engine_rear, input, results);
+    YoloPairWorker worker_side(1, hw_dec[1].get(), sw_dec[1].get(), engine_side, input, results);
     CameraFeed feed;
     feed.fps = load_fps(fps_path);
     std::fprintf(stderr, "sampling: %d fps per pair (%s)\n", feed.fps.load(), fps_path.c_str());

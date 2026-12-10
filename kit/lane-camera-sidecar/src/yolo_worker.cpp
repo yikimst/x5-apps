@@ -11,7 +11,6 @@
 #include <cstdlib>
 #include <pthread.h>
 #include <unistd.h>
-#include <sched.h>
 #include <string>
 #include <vector>
 
@@ -39,14 +38,6 @@ double now_s() {
 }
 double ms_since(double t0) { return (now_s() - t0) * 1000.0; }
 
-// pins the calling thread to one CPU (-1 = not pinned)
-bool pin_to_cpu(int cpu) {
-    if (cpu < 0) return false;
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    CPU_SET(cpu, &set);
-    return pthread_setaffinity_np(pthread_self(), sizeof set, &set) == 0;
-}
 }  // namespace
 
 void ResultQueue::push(const SampleResult &r) {
@@ -343,9 +334,9 @@ void YoloPairWorker::sync_model() {
     log_state(pair_ == 0 ? "rear worker: model" : "side worker: model");
 }
 
-YoloPairWorker::YoloPairWorker(int pair, int cpu, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine,
+YoloPairWorker::YoloPairWorker(int pair, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine,
                                InputState &input, ResultQueue &out)
-    : pair_(pair), cpu_(cpu), hw_(hw), sw_(sw), engine_(engine), input_(input), out_(out) {}
+    : pair_(pair), hw_(hw), sw_(sw), engine_(engine), input_(input), out_(out) {}
 
 FrameDecoder *YoloPairWorker::pick_decoder() {
     // the setting's decoder when it works; the other one when it does not (not built, or failed for good)
@@ -489,11 +480,6 @@ void YoloPairWorker::account(const SampleResult &r) {
 
 void YoloPairWorker::run() {
     if (g_bench_live) std::fprintf(stderr, "bench-live %s: %lu samples from the live stream, then exit\n", pair_ == 0 ? "rear" : "side", g_bench_live);
-    if (cpu_ >= 0) {
-        const char *name = pair_ == 0 ? "rear" : "side";
-        if (pin_to_cpu(cpu_)) std::fprintf(stderr, "worker %s: pinned to cpu %d\n", name, cpu_);
-        else std::fprintf(stderr, "worker %s: not pinned to cpu %d (no such cpu?)\n", name, cpu_);
-    }
     for (;;) {
         bool receive = false;
         Blinker analyse = Blinker::None;

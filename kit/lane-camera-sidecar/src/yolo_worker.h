@@ -90,9 +90,9 @@ private:
 
 class YoloPairWorker {
 public:
-    // pair: 0 = rear (rear check), 1 = side (side check). cpu: CPU to pin to (-1 = not pinned).
+    // pair: 0 = rear (rear check), 1 = side (side check). The threads are not pinned to a CPU.
     // hw: the Intel Media SDK decoder, sw: the FFmpeg decoder (either may be null); the UI's setting picks one
-    YoloPairWorker(int pair, int cpu, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine, InputState &input,
+    YoloPairWorker(int pair, FrameDecoder *hw, FrameDecoder *sw, DetectInferencer &engine, InputState &input,
                    ResultQueue &out);
     // camera thread: a sampled picture of this pair (never blocks for decoding)
     void push(SampleJob &&job);
@@ -109,7 +109,6 @@ private:
     void bench_report();                    // 0.1.44: statistics of the --bench-live run, exits after both pairs
 
     int pair_;
-    int cpu_;
     FrameDecoder *hw_;
     FrameDecoder *sw_;
     FrameDecoder *last_dec_ = nullptr;   // the decoder of the last sample (a switch resets the new one)
