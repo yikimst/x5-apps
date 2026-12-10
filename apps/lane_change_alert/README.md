@@ -436,3 +436,7 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 변경: `fps`, `decoder`를 10초마다 다시 보내지 않고 값이 바뀔 때만 보낸다. 재연결 때는 마지막 값이 자동으로 다시 나간다.
 - 변경: 설정 기본값 `detectRuntime`을 `ov-int8`로 바꿨다(`app.json`). 런타임 fallback과 모델 초기화 때도 `ov-int8`을 쓴다.
 
+## 0.1.128: 버전 올림 (사이드카 0.1.91과 함께 배포)
+
+- 변경 없음(앱 코드는 0.1.127과 같다). 사이드카 0.1.91의 상태 줄 갱신과 맞춰 올렸다.
+
