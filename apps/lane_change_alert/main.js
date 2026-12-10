@@ -497,11 +497,10 @@ mgu.run({
         function sendSampleFps() {
             const f = Number(settings.get('sampleFps'));
             const v = [5, 4, 3, 2].indexOf(f) >= 0 ? f : 3;
-            const now = Date.now();
-            if (v !== fpsSent || now - fpsSentAt >= 10000) {
+            // 0.1.127: sent only when it changes (a reconnect replays the last value)
+            if (v !== fpsSent) {
                 sendSidecarLine('fps\t' + v + '\n');
                 fpsSent = v;
-                fpsSentAt = now;
             }
         }
         // 0.1.88: the car's local clock: offset in minutes (to 15 min), DST included. Sent to the sidecar as its time zone.
@@ -534,19 +533,18 @@ mgu.run({
         let hwSent = null, hwSentAt = 0;
         function sendDecoderMode() {
             const v = settings.get('hwDecoder') !== false;
-            const now = Date.now();
-            if (v !== hwSent || now - hwSentAt >= 10000) {
+            // 0.1.127: sent only when it changes (a reconnect replays the last value)
+            if (v !== hwSent) {
                 sendSidecarLine('decoder\t' + (v ? 1 : 0) + '\n');
                 hwSent = v;
-                hwSentAt = now;
             }
         }
         // 0.1.111: the detection runtime (Settings detectRuntime: ncnn-int8, ov-fp32 or ov-int8).
         // 0.1.113: sent only when it changes (no periodic resend). The sidecar keeps the choice in a file and uses it on restart.
         let runtimeSent = null;
         function sendDetectRuntime() {
-            const m = String(settings.get('detectRuntime') || 'ncnn-int8');
-            const v = ['ncnn-int8', 'ov-fp32', 'ov-int8'].indexOf(m) >= 0 ? m : 'ncnn-int8';
+            const m = String(settings.get('detectRuntime') || 'ov-int8');
+            const v = ['ncnn-int8', 'ov-fp32', 'ov-int8'].indexOf(m) >= 0 ? m : 'ov-int8';
             if (v !== runtimeSent) {
                 sendSidecarLine('runtime\t' + v + '\n');
                 runtimeSent = v;
@@ -1025,10 +1023,10 @@ mgu.run({
             if (key === 'clearModel' && settings.get('clearModel') === true) {
                 // 0.1.114: back to the default runtime (ncnn INT8); the sidecar removes its saved choice
                 sendSidecarLine('runtime_clear\n');
-                runtimeSent = 'ncnn-int8';
-                settings.set('detectRuntime', 'ncnn-int8');
+                runtimeSent = 'ov-int8';
+                settings.set('detectRuntime', 'ov-int8');
                 settings.set('clearModel', false);
-                fileLog('clear model: detectRuntime set to ncnn-int8, sidecar saved runtime cleared');
+                fileLog('clear model: detectRuntime set to ov-int8, sidecar saved runtime cleared');
             }
             if (key === 'resetStatus' && settings.get('resetStatus')) {
                 resetCounters();

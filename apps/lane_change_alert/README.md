@@ -430,3 +430,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 변경: 연결이 끊기면 1초마다 재연결만 시도한다. 끊긴 동안 보낸 줄은 최대 50개까지 대기한다.
 - 트레이스: 연결과 끊김은 `CMD connected` / `CMD disconnected` 줄로 남는다.
 - 사이드카 0.1.85와 함께 써야 한다.
+
+## 0.1.127: fps/decoder는 바뀔 때만 전송, 기본 런타임 OV INT8
+
+- 변경: `fps`, `decoder`를 10초마다 다시 보내지 않고 값이 바뀔 때만 보낸다. 재연결 때는 마지막 값이 자동으로 다시 나간다.
+- 변경: 설정 기본값 `detectRuntime`을 `ov-int8`로 바꿨다(`app.json`). 런타임 fallback과 모델 초기화 때도 `ov-int8`을 쓴다.
+
