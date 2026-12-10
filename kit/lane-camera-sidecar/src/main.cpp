@@ -409,6 +409,7 @@ int main(int argc, char **argv) {
 
     // The command, event and status servers run for the life of the process. If one stops, exit at once so
     // systemd restarts it (the server threads never return).
+    set_command_client_hook([&input](bool up) { input.set_app_connected(up); });   // 0.1.126
     std::thread cmd([&input, &feed, &fps_path, cmd_path]() {
         int rc = serve_commands(cmd_path, [&input, &feed, &fps_path](const std::string &line) {
             if (line.compare(0, 3, "tz\t") == 0) {   // 0.1.48: the car's local offset in minutes (east positive, DST included)

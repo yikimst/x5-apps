@@ -39,6 +39,12 @@ void InputState::update(bool receive, Blinker analyse, double now_s) {
     ctl_wall_ = wall_s();
 }
 
+void InputState::set_app_connected(bool up) {
+    std::lock_guard<std::mutex> g(m_);
+    app_up_ = up;
+    if (!up) receive_ = false;
+}
+
 void InputState::set_speed(double kmh, double now_s) {
     std::lock_guard<std::mutex> g(m_);
     speed_kmh_ = kmh;
@@ -46,15 +52,15 @@ void InputState::set_speed(double kmh, double now_s) {
     speed_wall_ = wall_s();
 }
 
-double InputState::speed(double now_s) const {
+double InputState::speed() const {
     std::lock_guard<std::mutex> g(m_);
-    if (speed_s_ < 0.0 || now_s - speed_s_ > kSpeedStaleS || speed_kmh_ < 0.0) return -1.0;
+    if (!app_up_ || speed_s_ < 0.0 || speed_kmh_ < 0.0) return -1.0;   // 0.1.126: held while the app is connected (sent on change)
     return speed_kmh_;
 }
 
 void InputState::control(bool &receive, Blinker &analyse) const {
     std::lock_guard<std::mutex> g(m_);
-    receive = has_ && receive_;
+    receive = has_ && app_up_ && receive_;   // 0.1.126: receive stops when the app is gone
     analyse = has_ ? analyse_ : Blinker::None;
 }
 
@@ -110,7 +116,7 @@ SidecarStatus InputState::status_locked(double now_s) const {
     if (!has_) return s;   // stub, nothing known
     s.analysis = analysis_;
     s.input = input_text_locked();
-    if (now_s - t_s_ > kStaleS) {
+    if (!app_up_) {   // 0.1.126: the app's command connection is gone (not a timer)
         s.state = "nodata";
         return s;          // no control for over 1 s: the UI app is gone, so receive and analysis stop
     }

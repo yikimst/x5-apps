@@ -1383,3 +1383,10 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 0.1.84 추가(OpenVINO 오류 처리, 코드 검토): compile_dir 전체와 detect의 추론 호출을 try/catch로 감쌌다. 잘못된 IR, 읽기 실패, 메모리 부족 등 ov::Exception은 이전에는 워커 스레드에서 잡히지 않아 프로세스가 죽었다(systemd 재시작). 이제는 모델 로드 오류로 돌려 이전 모델을 유지하고, 추론 오류는 로그에 찍고 그 프레임을 검출 없이 넘긴다.
 - 메모리 점검: 소유권은 unique_ptr/shared_ptr/ov 객체(RAII)로 관리되고, 모델을 바꿀 때 이전 Impl(Core, CompiledModel, InferRequest)은 교체 시 해제된다. 코드상 누수는 찾지 못했다. 실차에서 연속 모델 교체 후 메모리 사용량을 확인해야 한다.
 
+## 0.1.85: 제어 연결 판정을 시간이 아니라 앱 연결로 바꿈
+
+- 원인: 제어(`set`, `speed`)가 1초 넘게 없으면 `nodata`로 빠졌다. 앱은 값이 바뀔 때만 보내므로 검출 신호가 켜진 채 조용해도 신호가 끊긴 것처럼 보였다(차 트레이스: 워닝 1 뒤 약 7초 `nodata`, 워닝 0).
+- 변경: 명령 소켓을 앱 하나가 연결을 유지하며 쓰는 방식으로 바꿨다(`serve_commands`는 EOF까지 줄을 읽는다). 연결이 끝나면 앱이 떠난 것으로 보고 `InputState::set_app_connected(false)`를 호출한다. 그때만 `nodata`, receive 중지.
+- 변경: `kStaleS`, `kSpeedStaleS` 삭제. 속도도 앱이 연결된 동안 유지된다(바뀔 때만 전송).
+- 변경: `InputState::speed()`의 미사용 인자 `now_s` 삭제(`-Werror` 빌드 오류).
+- 확인 안 됨: 차에서 앱 재시작/연결 끊김 시 receive가 멈추고 다시 살아나는지.

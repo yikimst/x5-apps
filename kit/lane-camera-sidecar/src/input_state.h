@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The control the sidecar gets from the UI app over the command socket (receive on/off and the
 // side to analyse), the car speed (sidecar 0.1.22), and the pipeline's result (phase, warning, score).
-// Each update is time-stamped; a control older than kStaleS is "nodata" (stop). A warning is shown for
-// kWarnHoldS after its analysis. A speed older than kSpeedStaleS is unknown (the motion check does not flag).
+// The control is held while the UI app's command connection is up (0.1.126: no timer; the connection ending is nodata). A warning is shown for
+// kWarnHoldS after its analysis. The speed is held while the app is up (sent on change); none while it is down.
 #pragma once
 
 #include <mutex>
@@ -10,10 +10,8 @@
 #include "lane_logic.h"
 #include "status.h"
 
-constexpr double kStaleS = 1.0;      // no control for this long: nodata (stop)
 constexpr double kCamStaleS = 1.0;   // receive on but no picture for this long: nocam
 constexpr double kWarnHoldS = 1.0;   // a warning from the last analysis stays on for this long
-constexpr double kSpeedStaleS = 1.0; // no speed from the UI app for this long: unknown
 
 class InputState {
 public:
@@ -21,8 +19,10 @@ public:
     void update(bool receive, Blinker analyse, double now_s);
     // the car speed from the UI app (km/h, < 0 = unknown); time-stamped
     void set_speed(double kmh, double now_s);
-    // the speed for the check now: km/h, or -1 when unknown or older than kSpeedStaleS
-    double speed(double now_s) const;
+    // 0.1.126: the UI app's command connection is up (true) or ended (false). The control and the speed are held while it is up.
+    void set_app_connected(bool up);
+    // the speed for the check now: km/h, or -1 when unknown or the app is down
+    double speed() const;
     // the last control from the UI app (false / none before the first one)
     void control(bool &receive, Blinker &analyse) const;
     void set_camera_link(CamLink link);
@@ -34,7 +34,7 @@ public:
     void set_result(Phase phase, bool analysed, bool warn, bool has_score, double score, double now_s);
     // the text of the last analysis (shown on the UI's Status page)
     void set_analysis(const std::string &text);
-    // state: stub (never updated), ok, nocam (receive on, no picture for kCamStaleS), nodata (no control for kStaleS)
+    // state: stub (never updated), ok, nocam (receive on, no picture for kCamStaleS), nodata (app command connection down)
     SidecarStatus status(double now_s) const;
 private:
     SidecarStatus status_locked(double now_s) const;   // caller holds m_
@@ -42,6 +42,7 @@ private:
     mutable std::mutex m_;
     bool has_ = false;
     bool receive_ = false;
+    bool app_up_ = false;   // 0.1.126: the UI app's command connection is open
     double speed_kmh_ = -1.0;
     double speed_s_ = -1.0;   // time of the last speed line, -1 = none yet
     double ctl_wall_ = 0.0;   // 0.1.31: wall clock (s since the epoch) of the last control line

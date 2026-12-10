@@ -126,6 +126,12 @@ int serve_status(const std::string &path, const std::function<std::string(const 
     }
 }
 
+namespace {
+std::function<void(bool)> g_client_hook;   // 0.1.126: set by main
+}  // namespace
+
+void set_command_client_hook(std::function<void(bool)> hook) { g_client_hook = std::move(hook); }
+
 int serve_commands(const std::string &path, const std::function<std::string(const std::string &)> &handler) {
     int srv = listen_on(path);
     if (srv < 0) return 1;
@@ -135,25 +141,28 @@ int serve_commands(const std::string &path, const std::function<std::string(cons
             close(srv);
             return 1;
         }
-        // one line, up to kCmdMax bytes; a read may return part of it, so read until the newline
-        char buf[kCmdMax + 1];
-        size_t got = 0;
-        while (got < kCmdMax) {
-            ssize_t n = read(c, buf + got, kCmdMax - got);
-            if (n <= 0) break;   // EOF, timeout or error
-            got += (size_t)n;
-            if (std::memchr(buf, '\n', got)) break;
+        // 0.1.126: the app keeps one connection and sends a line on each change. The connection ending (EOF or error)
+        // is the app going away. A receive timeout (kClientTimeout) while the app is idle is not the end.
+        if (g_client_hook) g_client_hook(true);
+        std::string pending;
+        char buf[kCmdMax];
+        for (;;) {
+            ssize_t n = read(c, buf, sizeof buf);
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+            if (n <= 0) break;   // EOF or error: the app is gone
+            pending.append(buf, (size_t)n);
+            size_t nl;
+            while ((nl = pending.find('\n')) != std::string::npos) {
+                std::string line = pending.substr(0, nl);
+                pending.erase(0, nl + 1);
+                while (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+                const std::string reply = handler(line);
+                if (!reply.empty()) send_all(c, reply.data(), reply.size());
+            }
+            if (pending.size() > kCmdMax) pending.clear();   // a line that never ends
         }
-        if (got > 0) {
-            // 0.1.64: the handlers get the line without its end-of-line. They compare the values exactly, so a
-            // "fp16\n" was an unknown model and every model command was refused.
-            std::string line(buf, got);
-            const size_t nl = line.find('\n');
-            if (nl != std::string::npos) line.resize(nl);
-            while (!line.empty() && line.back() == '\r') line.pop_back();
-            std::string reply = handler(line);
-            send_all(c, reply.data(), reply.size());
-        }
+        if (g_client_hook) g_client_hook(false);
         close(c);
     }
 }
