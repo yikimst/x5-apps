@@ -581,6 +581,7 @@ mgu.run({
         let lastStatusKey = '';   // 0.1.122
         const WARN_LATCH_MS = 1000;   // 0.1.123
         let warnLatchUntil = 0;       // 0.1.123: warn 1 seen at this time keeps the gong on until this time
+        let latchSide = 'none';       // 0.1.129: the side the latch belongs to; a change of side drops it
         // the last analysis of the sidecar (status field 11, from sidecar 0.1.14): its full text
         function analysisText() {
             if (!sidecarSeen) return 'not read yet';
@@ -741,6 +742,8 @@ mgu.run({
                 ', sidecar seen ' + (sidecarSeen ? (sidecarSeen.f ? 'yes' : 'no status') : 'never');
             if (ruleState !== gongRuleSeen) { gongRuleSeen = ruleState; fileLog('gong rule: ' + ruleState); }
             // 0.1.122: every 1 s look-up is logged with its decision and inputs
+            const sideNow = sidecarSide();
+            if (sideNow !== latchSide) { warnLatchUntil = 0; latchSide = sideNow; }   // 0.1.129: a new side starts with no latch
             if (!on) warnLatchUntil = 0;   // 0.1.123: detection flag off -> the latch is dropped (full stop, nothing held over)
             const warnNow = sidecarWarn() || Date.now() < warnLatchUntil;   // 0.1.123
             const decision = on && warnNow ? 'request' : (gongOn ? 'stop' : 'idle');

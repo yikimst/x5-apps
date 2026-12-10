@@ -440,3 +440,8 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 
 - 변경 없음(앱 코드는 0.1.127과 같다). 사이드카 0.1.91의 상태 줄 갱신과 맞춰 올렸다.
 
+## 0.1.129: 검출 쪽이 바뀌면 경보 래치를 푼다
+
+- 원인: 오른쪽 경보를 끄고 바로 왼쪽을 켜면, 오른쪽에서 받은 warn 래치(1초)가 남아 왼쪽 검출이 없어도 울렸다.
+- 변경: 검출 쪽(`sidecarSide()`)이 바뀌면 래치를 지운다(`main.js`). 사이드카 0.1.94와 함께 쓴다.
+
