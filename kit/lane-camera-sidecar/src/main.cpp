@@ -445,21 +445,25 @@ int main(int argc, char **argv) {
             if (line.compare(0, 6, "model\t") == 0) {   // 0.1.60: the UI's detection model (int8, fp16 or fp32)
                 std::string err;
                 if (!set_model_choice(line.substr(6), &err)) return std::string("err\t" + err + "\n");
+                kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 13, "runtime_clear") == 0) {   // 0.1.84: the UI's "clear model" setting
                 std::string err;
                 if (!clear_runtime(&err)) return std::string("err\t" + err + "\n");
+                kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 8, "runtime\t") == 0) {   // 0.1.80: the UI's runtime (ncnn-int8, ov-int8, ov-fp32, ...)
                 std::string err;
                 if (!set_runtime_choice(line.substr(8), &err)) return std::string("err\t" + err + "\n");
+                kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 7, "engine\t") == 0) {   // 0.1.77: the UI's inference engine (ncnn or openvino)
                 std::string err;
                 if (!set_engine_choice(line.substr(7), &err)) return std::string("err\t" + err + "\n");
+                kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 6, "speed\t") == 0) {   // the car speed from the UI app (kept for the status line)

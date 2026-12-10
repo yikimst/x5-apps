@@ -1420,3 +1420,8 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 변경: OpenVINO 추론 스레드 2 -> 4 (`kOvInferenceThreads`, `runtime_detector.h`).
 - 제거: 0.1.89의 명령 연결 진단 로그(`cmd:`).
 
+## 0.1.91: 패키지 바이너리 교체, 모델 변경 시 상태 줄 갱신
+
+- 변경: 패키지에 들어가는 루트 `lane-camera-sidecar`를 OpenVINO 빌드 결과(`build/ov/target/lane-camera-sidecar`)로 바꿨다. 0.1.90까지는 옛 바이너리가 그대로 배포됐다.
+- 변경: 모델, 런타임, 엔진을 바꾸면 상태 줄을 바로 다시 보낸다(`kick_status`).
+
