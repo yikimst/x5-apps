@@ -1407,3 +1407,9 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 
 - 추가: `tools/rebuild_ov.sh`. 예전 `build/ov/target/lane-camera-sidecar`를 지우고 `make target`을 돌린 뒤, 새 바이너리가 가장 최근 소스보다 새것인지 확인한다.
 - 실행: WSL의 `kit/lane-camera-sidecar`에서 `bash tools/rebuild_ov.sh`.
+
+## 0.1.89: 명령 연결 진단 로그 (journalctl)
+
+- 원인 조사: 앱의 명령 연결이 1초마다 열렸다 바로 닫혔고, 모델(runtime) 명령이 사이드카 처리까지 가지 않았다(차 로그에 `UI: runtime` 없음).
+- 추가: `cmd: app connected`, `cmd: line <명령>`, `cmd: app ended: read returned N, errno E (...)`를 stderr(journal)에 출력한다.
+- 확인 방법: `journalctl -u lane-camera-sidecar -f | grep cmd:`.
