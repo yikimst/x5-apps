@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <pthread.h>
+#include <unistd.h>
 #include <sched.h>
 #include <string>
 #include <vector>
@@ -249,6 +250,19 @@ bool set_engine_choice(const std::string &name, std::string *err) {
     return true;
 }
 
+// 0.1.81: the runtime choice is kept in a file (next to the saved sampling rate), so a restart uses it again.
+// The UI sends it only when the user changes it.
+std::string g_runtime_file;
+void persist_runtime(const std::string &key) {
+    if (g_runtime_file.empty()) return;
+    const std::string tmp = g_runtime_file + ".tmp";
+    FILE *f = std::fopen(tmp.c_str(), "w");
+    const bool ok = f && std::fprintf(f, "runtime=%s\n", key.c_str()) > 0 && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (f) std::fclose(f);
+    if (!ok || std::rename(tmp.c_str(), g_runtime_file.c_str()) != 0)
+        std::fprintf(stderr, "runtime: could not save the choice to %s\n", g_runtime_file.c_str());
+}
+
 // 0.1.80: one choice for the UI's runtime setting: ncnn-int8, ncnn-fp16, ncnn-fp32, ov-int8 or ov-fp32.
 bool set_runtime_choice(const std::string &name, std::string *err) {
     struct Pick {
@@ -273,12 +287,28 @@ bool set_runtime_choice(const std::string &name, std::string *err) {
         }
         std::fprintf(stderr, "UI: runtime set to %s (%s, %s model), the workers switch now\n", name.c_str(), pk.engine,
                      pk.model);
+        persist_runtime(pk.key);
         log_state("UI: runtime");
         return true;
     }
     if (err) *err = "runtime must be ncnn-int8, ncnn-fp16, ncnn-fp32, ov-int8 or ov-fp32";
     std::fprintf(stderr, "runtime: %s refused (unknown runtime)\n", name.c_str());
     return false;
+}
+
+void set_runtime_file(const std::string &path) { g_runtime_file = path; }
+
+// 0.1.81: at start, the saved choice (runtime=KEY) is applied; no file or an unreadable one keeps the default.
+bool restore_runtime(std::string *err) {
+    FILE *f = std::fopen(g_runtime_file.c_str(), "r");
+    if (!f) return false;
+    char line[96] = {0};
+    char key[64] = {0};
+    const bool got = std::fgets(line, sizeof line, f) && std::sscanf(line, "runtime=%63s", key) == 1;
+    std::fclose(f);
+    if (!got) return false;
+    std::fprintf(stderr, "runtime: restoring the saved choice %s\n", key);
+    return set_runtime_choice(key, err);
 }
 
 std::string engine_choice() {

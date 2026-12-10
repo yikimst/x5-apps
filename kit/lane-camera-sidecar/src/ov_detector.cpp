@@ -41,6 +41,8 @@ struct OvDetector::Impl {
 };
 
 // Compiles the IR in dir for the CPU plugin and checks its input (1,3,h,w) and output (1,84,N).
+static const char *const kOvTuneFile = "/var/opt/public/oap/oap_12234/data/lane_camera_sidecar_ov.conf";
+
 bool OvDetector::compile_dir(Impl &im, const std::string &dir, int w, int h, int threads, size_t anchors,
                              std::string *err) {
     const std::string xml = find_xml(dir);
@@ -49,7 +51,24 @@ bool OvDetector::compile_dir(Impl &im, const std::string &dir, int w, int h, int
         return false;
     }
     std::shared_ptr<ov::Model> model = im.core.read_model(xml);
-    ov::AnyMap cfg{{"INFERENCE_NUM_THREADS", threads}, {"PERFORMANCE_HINT", "LATENCY"}};
+    // 0.1.81: experiments on the unit. The tuning file (lines threads=N and hint=X) sets the thread count and the
+    // hint; the environment (LCS_OV_THREADS, LCS_OV_HINT) overrides it. Without either, the values are as before.
+    int th = threads;
+    std::string hint = "LATENCY";
+    if (FILE *tf = std::fopen(kOvTuneFile, "r")) {
+        char line[96];
+        while (std::fgets(line, sizeof line, tf)) {
+            int n = 0;
+            char h[48] = {0};
+            if (std::sscanf(line, "threads=%d", &n) == 1 && n > 0 && n <= 16) th = n;
+            else if (std::sscanf(line, "hint=%47s", h) == 1) hint = h;
+        }
+        std::fclose(tf);
+    }
+    if (const char *e = std::getenv("LCS_OV_THREADS")) th = std::atoi(e);
+    if (const char *h = std::getenv("LCS_OV_HINT")) hint = h;
+    std::fprintf(stderr, "ov: inference threads %d, hint %s\n", th, hint.c_str());
+    ov::AnyMap cfg{{"INFERENCE_NUM_THREADS", th}, {"PERFORMANCE_HINT", hint}};
     ov::CompiledModel cm = im.core.compile_model(model, "CPU", cfg);
 
     const ov::Shape in_shape = cm.input().get_shape();

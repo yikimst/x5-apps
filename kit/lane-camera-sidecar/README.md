@@ -1361,3 +1361,9 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 도구: `tools/run_clip_ncnn.sh`(ncnn 전용 평가 실행, 진단용 새 파일), `tools/run_clip_ov.sh`(OpenVINO 평가 실행), `tools/build_sidecar_ov.sh`(OpenVINO 차 빌드).
 - 커밋 전 확인: 이번 세션의 변경 파일은 전부 커밋되지 않은 상태다. 목록은 `git status`로 확인한다.
 - 0.1.80 커밋 준비: OpenVINO 라이브러리 다섯 개를 `build/ov/lib`(git에서 제외됨)에서 `lib/`로 복사해 커밋 대상에 넣었다. `component.json`의 `lib/` 항목 `from`도 `lib/`로 바꿨다. 용량: 라이브러리 약 62 MB(CPU 플러그인 약 43 MB)이므로, 라이브러리를 다시 빌드할 때마다 저장소가 그만큼 커진다.
+
+## 0.1.81: 런타임 선택을 파일에 저장해 재시작 때 쓴다
+- 변경: UI가 `runtime\t<key>`를 보내면 set_runtime_choice가 성공했을 때 `runtime=<key>`를 `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar_runtime.conf`에 저장한다(임시 파일 → fsync → rename). 시작할 때는 worker를 만들기 전에 이 파일을 읽어 적용한다. 파일이 없거나 읽을 수 없으면 기본값(ncnn-int8)을 쓴다. `--runtime-file`로 경로를 바꿀 수 있다.
+- 변경: OvDetector::compile_dir가 튜닝 파일 `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar_ov.conf`의 `threads=N`, `hint=X` 줄을 읽는다. 환경변수 LCS_OV_THREADS, LCS_OV_HINT가 있으면 그 값이 우선한다. 파일이 없으면 이전과 같다(스레드 설정값, hint LATENCY). 차에서 스레드/힌트를 바꿔 재현하기 위한 실험용이며, 실험이 끝나면 제거한다.
+- 확인 안 됨: 차에서 재시작 후 저장된 런타임 복원, 튜닝 파일로 스레드/힌트가 바뀌는지, 저장 경로에 쓰기 권한이 있는지.
+

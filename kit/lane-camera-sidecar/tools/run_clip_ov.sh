@@ -34,6 +34,8 @@ CLIP_NAME="$(basename "$CLIP")"
 docker run --rm --platform linux/amd64 \
     -e SIDE="$SIDE" -e ROI="$ROI" -e MODEL="$MODEL" -e CLIP_NAME="$CLIP_NAME" \
     ${LCS_OV_DEBUG:+-e LCS_OV_DEBUG=1} \
+    ${LCS_OV_THREADS:+-e LCS_OV_THREADS=$LCS_OV_THREADS} ${LCS_OV_HINT:+-e LCS_OV_HINT=$LCS_OV_HINT} \
+    ${ONEDNN_MAX_CPU_ISA:+-e ONEDNN_MAX_CPU_ISA=$ONEDNN_MAX_CPU_ISA} \
     -v "$SIDECAR":/s \
     -v "$OV":/ov:ro \
     -v "$CLIP_DIR":/clips:ro \

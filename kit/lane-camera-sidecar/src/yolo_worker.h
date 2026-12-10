@@ -38,6 +38,9 @@ bool set_model_choice(const std::string &name, std::string *err);
 bool set_engine_choice(const std::string &name, std::string *err);
 // 0.1.80: the UI's runtime setting in one: ncnn-int8, ncnn-fp16, ncnn-fp32, ov-int8 or ov-fp32
 bool set_runtime_choice(const std::string &name, std::string *err);
+// 0.1.81: the file that keeps the runtime choice (set before restore_runtime); restore_runtime applies it at start.
+void set_runtime_file(const std::string &path);
+bool restore_runtime(std::string *err);
 std::string engine_choice();
 
 // 0.1.44: --bench-live N (0 = off): work the live stream as if a request were on, N samples per pair, then report and exit.

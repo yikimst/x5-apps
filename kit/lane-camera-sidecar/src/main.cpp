@@ -276,6 +276,7 @@ int main(int argc, char **argv) {
     std::string event_path = "/dev/shm/lane-camera-sidecar/event.sock";   // pushed status lines (0.1.71: status only)
     std::string log_path = "/dev/shm/lane-camera-sidecar/log.sock";       // pushed log lines (0.1.71)
     std::string fps_path = "/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf";   // 0.1.45: the saved sampling rate
+    std::string runtime_path = "/var/opt/public/oap/oap_12234/data/lane_camera_sidecar_runtime.conf";   // 0.1.81: the saved runtime
     std::string avb_stream = "media_transport.avb_streaming.1";
     std::string model_dir = "models/yolo11n_320x160_int8roi160_ncnn";   // the detector model (ncnn folder), relative to the executable
     bool model_given = false;   // 0.1.41: --model was passed (then the path is used as it is)
@@ -291,6 +292,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--cpu-rear") && i + 1 < argc) cpu_rear = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--cpu-side") && i + 1 < argc) cpu_side = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--fps-file") && i + 1 < argc) fps_path = argv[++i];
+        else if (!std::strcmp(argv[i], "--runtime-file") && i + 1 < argc) runtime_path = argv[++i];
         else if (!std::strcmp(argv[i], "--bench-live") && i + 1 < argc) g_bench_live = std::strtoul(argv[++i], nullptr, 10);
         else return 2;
     }
@@ -344,6 +346,12 @@ int main(int argc, char **argv) {
     {
         const size_t slash = model_dir.find_last_of('/');
         set_model_root(slash == std::string::npos ? std::string() : model_dir.substr(0, slash + 1));
+    }
+    // 0.1.81: the saved runtime choice, applied before the workers start (the UI sends a choice only when it changes)
+    set_runtime_file(runtime_path);
+    {
+        std::string err;
+        if (!restore_runtime(&err) && !err.empty()) std::fprintf(stderr, "runtime: saved choice not used: %s\n", err.c_str());
     }
     // 0.1.80: each pair's detector is a RuntimeDetector: its ncnn detector (when ncnn opened) and, in a build with
     // LCS_OPENVINO, its OpenVINO detector (created on the UI's first switch to it). The worker switches between them.
