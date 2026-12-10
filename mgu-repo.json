@@ -6,12 +6,25 @@
     "icon": "icon.png",
     "build": {
       "python": "kit/tools/build.py",
-      "args": ["{id}"],
+      "args": [
+        "{id}"
+      ],
       "sdk": "oap-sdk",
       "output": "dist/{id}@{version}.tgz",
-      "network": ["doom"],
-      "shared": ["kit/runtime", "kit/platform", "kit/localization", "kit/tools/build.py", "kit/tools/pack_data.py",
-        "kit/tools/localize.py", "kit/tools/locale-revisions.json", "kit/tools/oapgen", "oap-sdk"]
+      "network": [
+        "doom"
+      ],
+      "shared": [
+        "kit/runtime",
+        "kit/platform",
+        "kit/localization",
+        "kit/tools/build.py",
+        "kit/tools/pack_data.py",
+        "kit/tools/localize.py",
+        "kit/tools/locale-revisions.json",
+        "kit/tools/oapgen",
+        "oap-sdk"
+      ]
     }
   },
   "tools": [
@@ -22,7 +35,20 @@
       "description": "Reads the drive recorder's camera frames and reports side-vehicle presence for the lane change alert app (iDrive 7)",
       "optional": true,
       "uninstallable": true,
-      "mguHmi": ["ID7"]
+      "mguHmi": [
+        "ID7"
+      ]
+    },
+    {
+      "id": "rideani-d",
+      "path": "kit/rideani-d",
+      "title": "RideAni service",
+      "description": "Car-side daemon of RideAni: yt-dlp fetches, ytdec decodes into the video layer, audio through the BMW MediaPlayer. Based on RideTube (JustAnotherPU/ridetube, GPL-3.0).",
+      "optional": true,
+      "uninstallable": true,
+      "mguHmi": [
+        "ID7"
+      ]
     }
   ]
 }
