@@ -421,6 +421,27 @@ struct MsdkFrameDecoder::Impl {
     // 0.1.58: an error on a picture stops the decoder (its state is released); the next picture starts it again, so
     // the GPU is tried on every picture. The picture that failed returns false (the worker's software fallback).
     // 0.1.73: returns only the frame of this picture. Frames of other pictures that come out in this call are dropped.
+    // 0.1.93: the input stopped. Give the frames the decoder and VPP still hold, with no new input, and discard them.
+    void drain_held() {
+        if (!running) {
+            ready.clear();
+            return;
+        }
+        for (int n = 0; n < kDrainMax; ++n) {
+            mfxFrameSurface1 *dwork = free_surface();
+            if (!dwork) break;
+            mfxFrameSurface1 *dsurf = nullptr;
+            mfxSyncPoint dsync = nullptr;
+            const mfxStatus dsts = e.dec_frame(session, nullptr, dwork, &dsurf, &dsync);
+            if (dsts != MFX_ERR_NONE || !dsync) break;
+            if (e.sync(session, dsync, kSyncWaitMs) != MFX_ERR_NONE) break;
+            if (!feed_vpp(dsurf)) break;
+        }
+        for (int n = 0; n < kDrainMax && !vpp_in.empty(); ++n)
+            if (!vpp_step(nullptr)) break;
+        ready.clear();
+    }
+
     bool decode(const std::vector<uint8_t> &annexb, Frame &out) {
         hard_fail = false;
         reason.clear();
@@ -578,6 +599,8 @@ bool MsdkFrameDecoder::decode(const std::vector<uint8_t> &annexb, Frame &out) {
 }
 
 void MsdkFrameDecoder::reset() { impl_->stop(); }
+
+void MsdkFrameDecoder::drain() { impl_->drain_held(); }
 
 bool MsdkFrameDecoder::usable() const { return impl_ && impl_->open_ok; }
 

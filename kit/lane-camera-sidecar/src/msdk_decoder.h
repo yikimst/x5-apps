@@ -32,6 +32,8 @@ public:
     const char *no_frame_reason() const override;
     // Closes the decoder and VPP so the next picture starts clean (the session stays open).
     void reset() override;
+    // 0.1.93: drops the frames the decoder and VPP still hold (no new input); the session stays open.
+    void drain() override;
 
     const std::string &last_error() const;
 

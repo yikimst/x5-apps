@@ -21,6 +21,9 @@ public:
     virtual bool decode(const std::vector<uint8_t> &annexb, Frame &out) = 0;
     // Drops the decoder's state after a failed picture, so the next picture starts clean (0.1.20).
     virtual void reset() {}
+    // 0.1.93: the input stopped. Give the frames the decoder still holds and throw them away, so none comes out later.
+    // The session stays open (unlike reset).
+    virtual void drain() {}
     // False when the decoder cannot be used at all (not opened).
     virtual bool usable() const { return true; }
     // True when the last picture hit an error (a real failure, not "no frame yet").
