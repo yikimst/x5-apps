@@ -1,7 +1,7 @@
 {
   "id": "lane-camera-sidecar",
   "kind": "tool",
-  "version": "0.1.79",
+  "version": "0.1.80",
   "license": "GPL-3.0-or-later",
   "title": "Lane camera sidecar",
   "description": "Reads the drive recorder's camera frames from RAM and reports side-vehicle presence for the lane change alert app. Installed with that app; the app reads its status over a local socket.",
@@ -18,13 +18,13 @@
       "mode": "0755"
     },
     {
-      "path": "models/yolo11n_320x160_int8_ncnn/model.ncnn.param",
-      "from": "models/yolo11n_320x160_int8_ncnn/model.ncnn.param",
+      "path": "models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.bin",
+      "from": "models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.bin",
       "mode": "0644"
     },
     {
-      "path": "models/yolo11n_320x160_int8_ncnn/model.ncnn.bin",
-      "from": "models/yolo11n_320x160_int8_ncnn/model.ncnn.bin",
+      "path": "models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.param",
+      "from": "models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.param",
       "mode": "0644"
     },
     {
@@ -45,6 +45,51 @@
     {
       "path": "models/yolo11n_320x160_ncnn/model.ncnn.bin",
       "from": "models/yolo11n_320x160_ncnn/model.ncnn.bin",
+      "mode": "0644"
+    },
+    {
+      "path": "lib/libopenvino.so.2230",
+      "from": "lib/libopenvino.so.2230",
+      "mode": "0644"
+    },
+    {
+      "path": "lib/libopenvino_ir_frontend.so.2230",
+      "from": "lib/libopenvino_ir_frontend.so.2230",
+      "mode": "0644"
+    },
+    {
+      "path": "lib/libopenvino_intel_cpu_plugin.so",
+      "from": "lib/libopenvino_intel_cpu_plugin.so",
+      "mode": "0644"
+    },
+    {
+      "path": "lib/plugins.xml",
+      "from": "lib/plugins.xml",
+      "mode": "0644"
+    },
+    {
+      "path": "lib/libtbb.so.2",
+      "from": "lib/libtbb.so.2",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_fp32_ov/yolo11n_320x160.xml",
+      "from": "models/yolo11n_320x160_fp32_ov/yolo11n_320x160.xml",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_fp32_ov/yolo11n_320x160.bin",
+      "from": "models/yolo11n_320x160_fp32_ov/yolo11n_320x160.bin",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.xml",
+      "from": "models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.xml",
+      "mode": "0644"
+    },
+    {
+      "path": "models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.bin",
+      "from": "models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.bin",
       "mode": "0644"
     }
   ],

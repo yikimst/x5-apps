@@ -20,10 +20,10 @@ JOBS     ?= $(shell nproc 2>/dev/null || echo 1)
 
 # 0.1.36: the run path is the YOLO path (two pair workers, src/yolo_worker.cpp). The motion check (pipeline.cpp,
 # motion_flow.cpp) is not built any more; its sources stay in src/.
-SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp src/au_frame_num.cpp src/yolo_worker.cpp src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp
+SRC = src/main.cpp src/status.cpp src/status_server.cpp src/log_tap.cpp src/input_state.cpp src/lane_logic.cpp src/avb_source.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp src/au_prep.cpp src/au_frame_num.cpp src/yolo_worker.cpp src/runtime_detector.cpp src/detect_inferencer.cpp src/nv12.cpp src/yolo_decode.cpp
 
 # The unit's toolchain image: the renderer's Ubuntu 18.04 build image (glibc 2.27, gcc 7.5).
-IMAGE := cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
+IMAGE = cluster-render-build:$(shell cksum < $(CR)/docker/Dockerfile | cut -d' ' -f1)
 DOCKER_IMAGE = docker image inspect $(IMAGE) >/dev/null 2>&1 || \
 	docker build --platform linux/amd64 -t $(IMAGE) $(CR)/docker
 
@@ -33,13 +33,27 @@ $(BUILD)/host/lane-camera-sidecar: $(SRC)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $(SRC) -pthread -ldl
 
+# 0.1.80: `make target` builds the car binary WITH OpenVINO (OV=1, the default): tools/build_sidecar_ov.sh writes
+# build/ov/target/lane-camera-sidecar and build/ov/lib (the package's lib/). OV=0 gives the ncnn-only build in
+# $(BUILD)/target/ (no OpenVINO; the car then refuses the OpenVINO runtime).
+OV ?= 1
+ifeq ($(OV),1)
+TARGET_BIN = build/ov/target/lane-camera-sidecar
+else
+TARGET_BIN = $(BUILD)/target/lane-camera-sidecar
+endif
+
 target:
+ifeq ($(OV),1)
+	bash tools/build_sidecar_ov.sh
+else
 	$(DOCKER_IMAGE)
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" \
 		-v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr EXTRA_CXXFLAGS='$(EXTRA_CXXFLAGS)' target-in-docker
+endif
 	# the ABI check runs on the host: the renderer image has no python3
-	$(PYTHON) tools/check_unit_abi.py $(BUILD)/target/lane-camera-sidecar
+	$(PYTHON) tools/check_unit_abi.py $(TARGET_BIN)
 
 target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/ff_test
 
@@ -53,9 +67,10 @@ $(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h
 NCNN_INSTALL ?= $(BUILD)/ncnn-target
 DET_SRC = src/ncnn_detector.cpp
 
-$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) src/msdk_decoder.cpp src/msdk_decoder.h $(NCNN_INSTALL)/lib/libncnn.a
+# 0.1.80: EXTRA_SRC and EXTRA_LDFLAGS are for the OpenVINO build (tools/build_sidecar_ov.sh); the car build leaves them empty.
+$(BUILD)/target/lane-camera-sidecar: $(SRC) $(DET_SRC) $(EXTRA_SRC) src/msdk_decoder.cpp src/msdk_decoder.h $(NCNN_INSTALL)/lib/libncnn.a
 	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(MSDK_CXX) $(FF_FLAGS) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) src/msdk_decoder.cpp $(FF_SRCS) $(NCNN_INSTALL)/lib/libncnn.a $(FF_LINK) -pthread -ldl
+	g++ $(CXXFLAGS) $(TARGET_OPT) $(EXTRA_CXXFLAGS) $(MSDK_CXX) $(FF_FLAGS) -DLCS_NCNN -I$(NCNN_INSTALL)/include/ncnn -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ $(SRC) $(DET_SRC) $(EXTRA_SRC) src/msdk_decoder.cpp $(FF_SRCS) $(NCNN_INSTALL)/lib/libncnn.a $(FF_LINK) $(EXTRA_LDFLAGS) -pthread -ldl
 	strip $@
 
 # ncnn (CPU, the head unit's SSE4.2 path). The library is built once by tools/build_ncnn.sh into
@@ -81,6 +96,12 @@ check:
 clean:
 	rm -rf $(BUILD)
 
+# 0.1.80: the OpenVINO build (tools/build_sidecar_ov.sh runs it with OV=1; the OpenVINO headers and libraries are in /ov).
+ifeq ($(OV),1)
+EXTRA_CXXFLAGS += -DLCS_OPENVINO -isystem /ov/runtime/include
+EXTRA_SRC = src/ov_detector.cpp
+EXTRA_LDFLAGS = -L/ov/runtime/lib/intel64 -lopenvino -Wl,-rpath,\$$ORIGIN/lib
+endif
 INTERP = /lib/ld-linux-x86-64.so.2
 
 # FFmpeg for the unit (make ffmpeg): static libavcodec and libavutil, linked into the binary (software decode)

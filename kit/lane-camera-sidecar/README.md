@@ -1272,3 +1272,92 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 아직 하지 않은 것: 차에서의 검증, INT8 캘리브레이션 재생성(입력 분포가 바뀌었으므로 FP32와 비교가 필요합니다), 프레임으로 늘어난 경고 확인.
 - 검증: 구문 검사(`main.cpp`)와 빌드는 PC의 `make target`에서 해야 합니다.
 
+
+## 0.1.80: 추론 런타임 선택 (ncnn INT8 / OpenVINO FP32 / OpenVINO INT8)
+
+- UI의 `detectRuntime` 설정 하나로 엔진과 모델을 고른다. 명령줄 `runtime\t<값>`으로 보낸다.
+  - `ncnn-int8`: `yolo11n_320x160_int8roi160_ncnn` (ROI 160-480으로 다시 캘리브레이션한 INT8)
+  - `ov-fp32`: `yolo11n_320x160_fp32_ov` (OpenVINO IR, FP32)
+  - `ov-int8`: `yolo11n_320x160_int8roi160_ov` (OpenVINO IR, INT8)
+  - 예전 명령 `model\t`(int8/fp16/fp32)와 `engine\t`(ncnn/openvino)도 그대로 받는다. 두 값으로 고른 조합은 위 폴더 매핑을 따른다. ncnn fp16은 `ncnn-fp16`, ncnn fp32는 `ncnn-fp32`로도 고를 수 있다. OpenVINO fp16 모델은 없다.
+- `src/runtime_detector.{h,cpp}`(새 파일): 워커마다 `RuntimeDetector` 하나가 ncnn 검출기와 OpenVINO 검출기를 함께 갖는다. 활성 엔진은 워커 스레드가 두 샘플 사이에 바꾼다(`sync_model`). 바꾸다 실패하면 이전 엔진과 모델을 그대로 쓴다. OpenVINO 검출기는 처음 바꿀 때 만든다.
+- 기본 모델 폴더는 `yolo11n_320x160_int8roi160_ncnn`이다. 예전 `yolo11n_320x160_int8_ncnn`은 지우지 않았다.
+- OpenVINO는 `LCS_OPENVINO`로 빌드한 실행 파일에서만 동작한다. 차에 깔리는 바이너리(`make target`)에는 아직 들어 있지 않으므로, 차에서 OpenVINO를 고르면 "not built into this sidecar"로 거절되고 ncnn이 계속 쓰인다.
+- OpenVINO 빌드: `bash tools/build_sidecar_ov.sh`가 `make target-in-docker OV=1`로 `build/ov/target/lane-camera-sidecar`를 만든다. 라이브러리(libopenvino*.so, plugins.xml, libtbb)는 `build/ov/lib`에 복사되고 RPATH `$ORIGIN/lib`으로 찾는다.
+- 확인 안 됨 (이번 단계): 빌드 스크립트와 문법 검사(ncnn/OpenVINO 모두 `-Werror`)는 통과했다. 실제 링크와 전환 실행, 차에서의 동작, 차에 OpenVINO 라이브러리를 싣는 방법은 아직 확인하지 않았다.
+- component.json: 0.1.80, `int8roi160_ncnn` 모델 파일을 설치 목록에 추가했다. OpenVINO 파일은 차 배포 방식을 정한 뒤에 넣는다.
+- 0.1.80 차 패키지: OpenVINO 라이브러리는 `lib/`에 함께 싣는다(libopenvino.so.2230, libopenvino_ir_frontend.so.2230, libopenvino_intel_cpu_plugin.so, plugins.xml, libtbb.so.2). 실행 파일의 RPATH `$ORIGIN/lib`이 이 폴더를 찾는다. 모델은 `yolo11n_320x160_fp32_ov`, `yolo11n_320x160_int8roi160_ov`(xml, bin)을 싣는다. ncnn 쪽은 `int8roi160_ncnn`을 싣고, 예전 `int8_ncnn`은 패키지에서 뺐다. fp16과 fp32 ncnn 모델은 명령(`ncnn-fp16`, `ncnn-fp32`)으로 아직 고를 수 있어서 남겼다.
+- 패키지를 만들기 전에 `tools/build_sidecar_ov.sh`를 먼저 돌려 `build/ov/lib`과 `build/ov/target/lane-camera-sidecar`를 만들어야 한다. 그리고 패키지의 `lane-camera-sidecar`(루트)는 이 OpenVINO 빌드 결과로 바꿔야 한다. 이 단계에서는 아직 바꾸지 않았다.
+- 0.1.80 검증 (이 VM, 실행 파일과 lib를 복사해 실행): `runtime\tov-int8`, `runtime\tov-fp32`, `runtime\tncnn-int8`을 차례로 보내면 두 워커가 모두 그 엔진과 모델을 로드했다(로그 "openvino model loaded" / "ncnn model loaded"). `runtime\tbogus`는 거절되었다. 실행 파일은 `build/ov/target/lane-camera-sidecar`에서 가져와 루트 `lane-camera-sidecar`로 복사했다. 라이브러리의 RUNPATH `$ORIGIN`은 빌드 스크립트에 patchelf로 넣도록 고쳤고, PC에서 스크립트를 다시 돌려 확인해야 한다. 이 VM은 인터프리터가 `/lib/ld-linux...`에 없어서 `/lib64` 로더로 실행했다. 차 환경과는 다르다.
+
+## 0.1.80 작업 기록 (상세, 2026-12 세션)
+
+이 절은 0.1.79 ROI 변경 뒤의 작업을 빠짐없이 적는다. 커밋은 아직 하지 않았다(사용자 요청 시). 아래에서 "확인됨"은 실제로 실행해서 본 것이고, "확인 안 됨"은 아직 실행하지 않은 것이다.
+
+### 1. ROI와 입력 기하 (0.1.79에서 이어짐)
+- 모델 입력 320x160은 반쪽(640x480)의 행 160..480을 2배 균일하게 잘라 쓴다. 리사이즈로 찌그러뜨리지 않는다. 확인됨: 프레임과 수식으로 대조했다.
+- 히트박스(`detect_inferencer.cpp`)의 원래 행은 `160 + 2y`다. 존과 최소 높이(min_h 0.06 x 480행 = 28.8행)도 이 기준이다.
+- 0.1.78의 "240행" 설명은 틀렸다. 0.1.79에서 바로잡았다.
+
+### 2. 캘리브레이션 (ncnn과 OpenVINO 둘 다, 현재 ROI 기준)
+- 교정 이미지: 홀드아웃 클립 `104007`, `104026`, `104132`, `104507`을 `fps=2`, yuv420p로 뽑아 320x160 RGB PNG 320장을 만들었다(`_calib_roi160/make_calib.py`). 평가 클립(`103946` 등)과 겹치지 않는다.
+- ncnn: `tools/calib_roi160_ncnn.sh`. ncnn quantize 도구를 호스트에서 빌드하고 `ncnn2table`(KL, `shape=[320,160,3] pixel=RGB norm=1/255`)과 `ncnn2int8`을 돌렸다. 결과 `models/yolo11n_320x160_int8roi160_ncnn`(model.ncnn.param/bin, calib_table.txt, metadata.yaml). 기존 `yolo11n_320x160_int8_ncnn`은 덮어쓰지 않았다. `ncnn2table`은 `OMP_NUM_THREADS=1`로 돌려야 한다(스레드가 여러 개면 메모리 오류로 죽는다).
+- OpenVINO: `tools/calib_roi160_ov.sh`. 가상환경 `~/ov-calib-venv`에 `openvino-dev==2022.3.0`, `ultralytics==8.4.227`, `opencv-python-headless`, `onnx==1.14.1`을 설치했다(onnx 최신 버전은 ml_dtypes와 충돌했다). ultralytics로 ONNX(`imgsz=(160,320)`, opset 12, dynamic=False)를 뽑고, `mo`로 FP32 IR을 만들고(`--input_shape [1,3,160,320]`), POT `MinMaxQuantization`(preset performance, stat_subset 300)으로 INT8 IR을 만들었다. 결과 `models/yolo11n_320x160_fp32_ov`, `models/yolo11n_320x160_int8roi160_ov`(yolo11n_320x160.xml/bin).
+- 문제와 해결: 가상환경에 `python3.10-venv`가 없어서 `apt install python3.10-venv`가 필요했다. 학습 가중치 `yolo11n.pt` 자동 다운로드가 실패해서 파일을 직접 넣었다. POT DataLoader는 `(x, index)`를 반환해야 한다. POT `FastBiasCorrection`은 numpy int64 문제로 실패해서 `MinMaxQuantization`으로 바꿨다.
+
+### 3. OpenVINO 2022.3.0 런타임 빌드 (glibc 2.27 / GLIBCXX 3.4.24 제한 안에서)
+- 소스: `C:\Projects\idrive7\openvino`(태그 2022.3.0, 서브모듈 포함). 빌드: `tools/build_openvino_2022.3_wsl.sh`가 Ubuntu 18.04 기반 `cluster-ov-build:2022.3` 이미지를 만들고(`tools/Dockerfile.openvino`: build-essential, git, pkg-config, python3, libtbb-dev, binutils, `cmake==3.22.6`), 그 안에서 빌드한다.
+- CMake 옵션: CPU 전용(`ENABLE_PYTHON=OFF`, `ENABLE_TESTS=OFF`, `ENABLE_SAMPLES=OFF`, `ENABLE_OV_ONNX/PADDLE/TF_FRONTEND=OFF`, `ENABLE_INTEL_GPU/GNA/MYRIAD=OFF`, `ENABLE_SYSTEM_TBB=ON`, `ENABLE_TBBBIND_2_5=OFF`, `THREADING=TBB`, `-march=silvermont`).
+- 빌드 중 고친 것: 태그 확인을 git 설치 뒤로 옮김(git이 없어서 describe가 빈 값), pip의 cmake 최신 버전은 Ubuntu 18.04에서 sdist 빌드가 실패해서 3.22.6으로 고정, 설정 단계의 `tbbbind_2_5` 다운로드가 실패해서 `ENABLE_TBBBIND_2_5=OFF`, `/src`가 읽기 전용이라 `/tmp/ov-src`로 복사해서 빌드, 매번 apt와 pip을 받지 않도록 파생 이미지 사용.
+- 결과: `build/openvino/openvino_2022.3.0`. 확인됨: 최대 GLIBC_2.27, GLIBCXX_3.4.22. 차 한계(2.27, 3.4.24) 안이다.
+
+### 4. OpenVINO 검출기 (`src/ov_detector.{h,cpp}`)
+- `OvDetector : Detector`. `open(dir, w, h, conf, iou, threads)`로 IR을 컴파일하고(CPU, `INFERENCE_NUM_THREADS`=1, `PERFORMANCE_HINT`=LATENCY), 입력 `(1,3,h,w)`과 출력 `(1,84,N)`을 확인한다. `reload(dir)`은 실패하면 이전 모델을 유지한다. 출력은 기존 `yolo_decode`에 넘긴다(ncnn과 같은 디코더).
+- 빌드는 `LCS_OPENVINO` 매크로 아래에서만 들어간다.
+- 진단 코드(커밋 전 정리 대상): 환경 변수 `LCS_OV_DEBUG=1`이면 처음 3번의 추론에서 출력 범위, 최고 클래스 점수, 검출 수, 첫 3개 검출을 stderr에 찍는다. `tools/run_clip_ov.sh`가 이 변수를 컨테이너로 넘긴다.
+
+### 5. 평가 (클립 103946 좌측, ROI 160-480, 320x160, 분석 64회)
+- 확인됨 (같은 harness, 같은 날 실행):
+  - ncnn FP32(`yolo11n_320x160_ncnn`): 경고 64회, mean detector 30.1 ms
+  - ncnn INT8 새 캘리브레이션(`int8roi160_ncnn`): 경고 64회, 35.5 ms
+  - OpenVINO FP32(`fp32_ov`): 경고 64회, 10.9 ms
+  - OpenVINO INT8(`int8roi160_ov`): 경고 64회, 6.5 ms
+  - 네 설정의 경고 시각이 한 초 단위로 모두 같다(0.00 s, 0.30 s, ... 20.03 s).
+- 이전 기록의 숫자는 신뢰하지 않는다: 앞서 적었던 "ncnn 옛 INT8 50회, 새 INT8 53회, ncnn FP32 55회"와 "OpenVINO 64회는 이상하다"는 판단은 이 harness에서 재현되지 않았다. 옛 숫자가 어떤 코드 상태와 옵션에서 나왔는지 기록이 없어서 비교 기준으로 쓰면 안 된다.
+- 디버그 출력(`LCS_OV_DEBUG`, `LCS_NCNN_DEBUG`): 출력 범위 약 0~0.86, 최고 점수는 클래스 2(car), 검출 박스가 ncnn과 OpenVINO에서 거의 같다(첫 프레임 최고 점수 0.693 ncnn FP32 / 0.678 ncnn INT8 / 0.719 OV INT8). 따라서 OpenVINO 디코딩은 맞다.
+- 프레임 확인 (PNG는 `build/host/`): 0.00 s 프레임에 흰색 SUV가 왼쪽 차선 옆 아래쪽에 있고, OpenVINO의 첫 박스(x -4.6~124.7, y 19.6~105.5)가 그 SUV와 거의 겹친다. 10 s 프레임에도 SUV가 옆에 있다. 19.5 s 프레임에는 왼쪽 가까운 차선이 비어 있고 멀리 있는 차만 보이는데, 20.03 s에 경고가 난다. 이 마지막 경고가 어떤 검출 때문인지는 아직 설명되지 않았다(존 판정 또는 멀리 있는 차). 확인 안 됨.
+- 속도 참고는 PC 기준이다. 차의 Atom x7-A3960(SSE4.2만, AVX/VNNI 없음)에서 순서가 같을지는 확인 안 됨.
+
+### 6. 런타임 선택 (사이드카 0.1.80)
+- `src/runtime_detector.{h,cpp}`(새 파일): 워커마다 `RuntimeDetector` 하나가 ncnn 검출기(있을 때)와 OpenVINO 검출기를 함께 갖는다. `use(engine, dir)`로 활성 엔진과 모델을 바꾸고, 실패하면 이전 것을 유지한다. OpenVINO 검출기는 처음 전환할 때 만든다. 호출은 워커 스레드에서만 한다(`YoloPairWorker::sync_model`, 두 샘플 사이).
+- 명령 `runtime\t<값>`: `ncnn-int8`(int8roi160_ncnn), `ncnn-fp16`, `ncnn-fp32`, `ov-int8`(int8roi160_ov), `ov-fp32`(fp32_ov). 잘못된 값은 `err`로 거절한다.
+- 예전 명령 `model\t`(int8/fp16/fp32)와 `engine\t`(ncnn/openvino)는 남겼다. 두 명령은 현재 엔진과 모델을 조합해 폴더를 고른다. `int8`은 이제 새 캘리브레이션 폴더(`int8roi160_ncnn`)를 가리킨다. OpenVINO fp16은 없다.
+- 기본 모델 폴더(`main.cpp`의 `model_dir`)는 `models/yolo11n_320x160_int8roi160_ncnn`이다.
+- 확인됨 (이 VM, 실행 파일과 lib를 `/tmp`처럼 복사해 실행): `runtime\tov-int8` → `ov-fp32` → `ncnn-int8`을 차례로 보내면 두 워커가 모두 그 엔진과 모델을 로드했다. `runtime\tbogus`는 거절되었다. 다만 이 VM은 인터프리터 경로가 `/lib`에 없어서 `/lib64/ld-linux-x86-64.so.2`로 직접 실행했다. 차 환경과 다르다.
+
+### 7. 차 빌드와 패키지 (Makefile, component.json)
+- `make target`은 기본이 OpenVINO 포함(`OV ?= 1`)이다. `tools/build_sidecar_ov.sh`를 호출해 `build/ov/target/lane-camera-sidecar`와 `build/ov/lib/`를 만들고, 그 바이너리에 `tools/check_unit_abi.py`를 돌린다. `make target OV=0`은 예전처럼 ncnn 전용(`build/target/`)을 만든다.
+- Makefile: `OV=1`이면 `EXTRA_CXXFLAGS += -DLCS_OPENVINO -isystem /ov/runtime/include`, `EXTRA_SRC = src/ov_detector.cpp`, `EXTRA_LDFLAGS = -L/ov/runtime/lib/intel64 -lopenvino -Wl,-rpath,$ORIGIN/lib`. `IMAGE`는 `=`로 바꿨다(`:=`이면 CR이 없을 때 셸 오류가 난다). `SRC`에 `src/runtime_detector.cpp`를 넣었다.
+- `tools/build_sidecar_ov.sh`: 컨테이너 안에서 `build/ov/lib`에 라이브러리를 SONAME 이름으로 복사한다(`libopenvino.so.2230`, `libopenvino_ir_frontend.so.2230`, `libopenvino_intel_cpu_plugin.so`, `plugins.xml`, `libtbb.so.2`). 처음에는 `cp -L`로 이름이 어긋나서 실행이 안 될 수 있었다. 그 뒤 `patchelf --set-rpath "$ORIGIN"`으로 네 라이브러리에 RUNPATH를 넣었다. 없으면 `libopenvino`가 `libtbb.so.2`를 못 찾는다.
+- 확인됨: 빌드 결과 라이브러리 네 개의 RUNPATH가 `$ORIGIN`이다. 바이너리 RUNPATH는 `$ORIGIN/lib`이다. ABI: 바이너리 최대 GLIBCXX 3.4.22, CXXABI 1.3.9. 라이브러리 최대 GLIBC 2.27, GLIBCXX 3.4.22, CXXABI 1.3.11. 차 한계(GLIBC 2.27, GLIBCXX 3.4.24, CXXABI 1.3.11) 안이다. 인터프리터는 `/lib/ld-linux-x86-64.so.2`.
+- `component.json` 0.1.80, 16개 파일: 루트 `lane-camera-sidecar`(OpenVINO 빌드), `lib/`의 라이브러리 다섯 개, 모델 `int8roi160_ncnn`(param/bin), `fp16_ncnn`, `ncnn`(fp32)(param/bin), `fp32_ov`와 `int8roi160_ov`(xml/bin). 예전 `int8_ncnn` 항목은 뺐다.
+- 루트 `lane-camera-sidecar`는 `build/ov/target/lane-camera-sidecar`와 같은 파일이다(cmp 확인).
+
+### 8. UI (`apps/lane_change_alert`, 0.1.111)
+- 설정 `detectModel`과 `inferenceEngine`을 없애고 `detectRuntime` 하나로 바꿨다. 선택지는 `ncnn-int8`(기본), `ov-fp32`, `ov-int8`. 바뀌면 바로 `runtime\t<값>`을 보내고, 10초마다 다시 보낸다(`sendDetectRuntime`).
+- 확인됨: main.js 문법(`new Function`) 통과, app.json 파싱 통과. 확인 안 됨: 실제 화면과 차에서의 전환.
+
+### 9. 검증 목록
+- 확인됨: host, ncnn, OpenVINO 세 조합의 `g++ -fsyntax-only -Wall -Wextra -Werror` 통과(main, yolo_worker, runtime_detector, detect_inferencer, ov_detector). `make target`(OV=1) 성공, ABI 검사 OK.
+- 확인됨: `runtime` 명령 전환 시험(위 6항).
+- 확인 안 됨: 차에서 OpenVINO 로드와 추론, 차 설치 용량(라이브러리 약 62 MB 증가, CPU 플러그인이 약 43 MB), 차의 `/lib` 로더 경로, 실제 주행 중 경고 품질.
+
+### 10. 아직 남은 일
+- 커밋: 사이드카(`kit/lane-camera-sidecar`, 바이너리 포함)와 앱(`apps/lane_change_alert`)을 커밋하고 푸시한다. 사용자 요청 시.
+- 배포: mgu-deploy가 `component.json` 파일을 `/var/opt/lane-camera-sidecar/current/` 아래에 설치한다. 설치 뒤 서비스 재시작을 확인한다(README 0.1.44 참고).
+- 차 확인: 로그에 `UI: runtime set to ov-int8`과 `worker rear: openvino model loaded`가 찍히는지 확인한다. 설치 용량과 로더 경로를 확인한다.
+- 정리: `tools/finite_shim.cpp`(쓰지 않는 파일, 삭제 권한이 없어서 남았다), idrive7 안의 `_hitbox_check`와 `_calib_roi160` 임시 폴더, 진단용 `LCS_OV_DEBUG`/`LCS_NCNN_DEBUG` 블록(커밋 전 제거 또는 유지 결정).
+- 미해결: 103946의 마지막 경고(20.03 s)가 무슨 검출 때문인지. 검출 박스와 존 판정을 분석마다 기록하는 진단이 필요하다.
+- 도구: `tools/run_clip_ncnn.sh`(ncnn 전용 평가 실행, 진단용 새 파일), `tools/run_clip_ov.sh`(OpenVINO 평가 실행), `tools/build_sidecar_ov.sh`(OpenVINO 차 빌드).
+- 커밋 전 확인: 이번 세션의 변경 파일은 전부 커밋되지 않은 상태다. 목록은 `git status`로 확인한다.
+- 0.1.80 커밋 준비: OpenVINO 라이브러리 다섯 개를 `build/ov/lib`(git에서 제외됨)에서 `lib/`로 복사해 커밋 대상에 넣었다. `component.json`의 `lib/` 항목 `from`도 `lib/`로 바꿨다. 용량: 라이브러리 약 62 MB(CPU 플러그인 약 43 MB)이므로, 라이브러리를 다시 빌드할 때마다 저장소가 그만큼 커진다.

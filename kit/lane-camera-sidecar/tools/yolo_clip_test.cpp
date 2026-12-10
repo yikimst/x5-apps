@@ -18,6 +18,10 @@
 #include "inferencer.h"
 #include "lane_logic.h"
 #include "ncnn_detector.h"
+#ifdef LCS_OPENVINO
+#include "ov_detector.h"
+#endif
+#include <memory>
 #include "pipeline.h"
 #include "ts_demux.h"
 
@@ -49,11 +53,26 @@ int main(int argc, char **argv) {
     const std::vector<DemuxPicture> pics = demux_pictures(ts);
     std::printf("clip: %zu pictures, model %s (%d), side %s, stride %zu\n", pics.size(), argv[2], size, argv[4], stride);
 
-    NcnnDetector det;
+    // A model folder whose name contains "_ov" is an OpenVINO IR (build with -DLCS_OPENVINO); others are ncnn.
+    std::unique_ptr<Detector> det;
     std::string err;
-    if (!det.open(argv[2], size, H, 0.25f, 0.45f, 4, &err)) {
-        std::fprintf(stderr, "detector: %s\n", err.c_str());
-        return 1;
+#ifdef LCS_OPENVINO
+    if (std::strstr(argv[2], "_ov") != nullptr) {
+        auto ov = std::unique_ptr<OvDetector>(new OvDetector());
+        if (!ov->open(argv[2], size, H, 0.25f, 0.45f, 4, &err)) {
+            std::fprintf(stderr, "detector: %s\n", err.c_str());
+            return 1;
+        }
+        det = std::move(ov);
+    } else
+#endif
+    {
+        auto nc = std::unique_ptr<NcnnDetector>(new NcnnDetector());
+        if (!nc->open(argv[2], size, H, 0.25f, 0.45f, 4, &err)) {
+            std::fprintf(stderr, "detector: %s\n", err.c_str());
+            return 1;
+        }
+        det = std::move(nc);
     }
     FfFrameDecoder dec;
     if (!dec.open(&err, true, false)) {   // colour decode: nv12_half_chw_into reads the chroma planes
@@ -64,7 +83,7 @@ int main(int argc, char **argv) {
     rule.input_h = H;
     rule.roi_r0 = roi0;
     rule.roi_r1 = roi1;
-    DetectInferencer engine(det, size, 0.25f, 0.45f, rule);
+    DetectInferencer engine(*det, size, 0.25f, 0.45f, rule);
     LogicConfig cfg;
     cfg.pick_every = pick_every;
     Pipeline pipe(cfg, dec, engine, false);   // detector mode: LaneLogic picks, then the detector

@@ -2,6 +2,7 @@
 #include "ncnn_detector.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -183,5 +184,27 @@ std::vector<Detection> NcnnDetector::detect(const std::vector<float> &chw, int w
         const float *src = rows_are_h ? res.row(static_cast<int>(r)) : res.channel(static_cast<int>(r));
         std::memcpy(&flat[r * anchors], src, anchors * sizeof(float));
     }
-    return yolo_decode(flat.data(), kChannels, anchors, kChannels - 4, conf_, iou_);
+    std::vector<Detection> dets = yolo_decode(flat.data(), kChannels, anchors, kChannels - 4, conf_, iou_);
+    // LCS_NCNN_DEBUG=1: first few analyses print the output range and first detections (diagnosis only).
+    static int dbg_left = -1;
+    if (dbg_left < 0) dbg_left = std::getenv("LCS_NCNN_DEBUG") != nullptr ? 3 : 0;
+    if (dbg_left > 0) {
+        --dbg_left;
+        float mx = -1e30f, mn = 1e30f, best = 0.0f;
+        for (size_t c = 4; c < kChannels; ++c)
+            for (size_t i = 0; i < anchors; ++i) {
+                const float v = flat[c * anchors + i];
+                if (v > mx) mx = v;
+                if (v < mn) mn = v;
+                if (v > best) best = v;
+            }
+        std::fprintf(stderr, "ncnn debug: out range [%g, %g], best class score %.3f, detections %zu\n",
+                     static_cast<double>(mn), static_cast<double>(mx), static_cast<double>(best), dets.size());
+        for (size_t k = 0; k < dets.size() && k < 3; ++k)
+            std::fprintf(stderr, "  det cls %d score %.3f box %.1f %.1f %.1f %.1f\n", dets[k].cls,
+                         static_cast<double>(dets[k].score), static_cast<double>(dets[k].x1),
+                         static_cast<double>(dets[k].y1), static_cast<double>(dets[k].x2),
+                         static_cast<double>(dets[k].y2));
+    }
+    return dets;
 }

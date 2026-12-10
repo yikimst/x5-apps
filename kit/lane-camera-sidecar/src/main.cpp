@@ -55,6 +55,7 @@
 #include "status.h"
 #include "status_server.h"
 #include "yolo_worker.h"
+#include "runtime_detector.h"
 #ifdef LCS_MSDK
 #include "msdk_decoder.h"
 #endif
@@ -276,7 +277,7 @@ int main(int argc, char **argv) {
     std::string log_path = "/dev/shm/lane-camera-sidecar/log.sock";       // pushed log lines (0.1.71)
     std::string fps_path = "/var/opt/public/oap/oap_12234/data/lane_camera_sidecar.conf";   // 0.1.45: the saved sampling rate
     std::string avb_stream = "media_transport.avb_streaming.1";
-    std::string model_dir = "models/yolo11n_320x160_int8_ncnn";   // the detector model (ncnn folder), relative to the executable
+    std::string model_dir = "models/yolo11n_320x160_int8roi160_ncnn";   // the detector model (ncnn folder), relative to the executable
     bool model_given = false;   // 0.1.41: --model was passed (then the path is used as it is)
     bool use_avb = true;
     int cpu_rear = 2, cpu_side = 3;   // 0.1.36: the CPU of each pair worker (2 and 3; -1 = not pinned)
@@ -344,25 +345,28 @@ int main(int argc, char **argv) {
         const size_t slash = model_dir.find_last_of('/');
         set_model_root(slash == std::string::npos ? std::string() : model_dir.substr(0, slash + 1));
     }
-    std::unique_ptr<Detector> detector[2];
-    for (int p = 0; p < 2; ++p) detector[p].reset(new NullDetector());
+    // 0.1.80: each pair's detector is a RuntimeDetector: its ncnn detector (when ncnn opened) and, in a build with
+    // LCS_OPENVINO, its OpenVINO detector (created on the UI's first switch to it). The worker switches between them.
+    std::unique_ptr<Detector> ncnn_det[2];
 #ifdef LCS_NCNN
     // 0.1.38: the model is loaded once; the second detector shares its weights (the first one owns them)
     NcnnDetector *model_owner = nullptr;
     for (int p = 0; p < 2; ++p) {
         std::unique_ptr<NcnnDetector> nd(new NcnnDetector());
         std::string err;
-        // the ROI input: 320 wide, rows 240..480 of each half, 160 high (0.1.35)
+        // the ROI input: 320 wide, rows 160..480 of each half, 160 high (0.1.79)
         const bool ok = model_owner ? nd->open_shared(*model_owner, 320, 160, 0.25f, 0.45f, &err)
                                     : nd->open(model_dir, 320, 160, 0.25f, 0.45f, 1, &err);
         if (ok) {
             if (!model_owner) model_owner = nd.get();
-            detector[p] = std::move(nd);
+            ncnn_det[p] = std::move(nd);
         } else {
             std::fprintf(stderr, "detector %d: %s (model %s)\n", p, err.c_str(), model_dir.c_str());
         }
     }
 #endif
+    std::unique_ptr<Detector> detector[2];
+    for (int p = 0; p < 2; ++p) detector[p].reset(new RuntimeDetector(ncnn_det[p].get(), 320, 160, 0.25f, 0.45f));
     DetectRule rule;
     rule.input_h = 160;
     rule.roi_r0 = 160;   // 0.1.79: rows 160-480 of the half, 2x uniform (320x240) then the lower 160 rows; no distortion
@@ -435,6 +439,11 @@ int main(int argc, char **argv) {
             if (line.compare(0, 6, "model\t") == 0) {   // 0.1.60: the UI's detection model (int8, fp16 or fp32)
                 std::string err;
                 if (!set_model_choice(line.substr(6), &err)) return std::string("err\t" + err + "\n");
+                return std::string("ok\n");
+            }
+            if (line.compare(0, 8, "runtime\t") == 0) {   // 0.1.80: the UI's runtime (ncnn-int8, ov-int8, ov-fp32, ...)
+                std::string err;
+                if (!set_runtime_choice(line.substr(8), &err)) return std::string("err\t" + err + "\n");
                 return std::string("ok\n");
             }
             if (line.compare(0, 7, "engine\t") == 0) {   // 0.1.77: the UI's inference engine (ncnn or openvino)

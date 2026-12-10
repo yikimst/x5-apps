@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "yolo_worker.h"
+#include "runtime_detector.h"
 
 #include "au_prep.h"
 
@@ -148,91 +149,166 @@ void set_model_root(const std::string &root) {
     g_model_root = root;
 }
 
-bool set_model_choice(const std::string &name, std::string *err) {
-    std::string folder;
-    if (name == "int8") folder = "yolo11n_320x160_int8_ncnn";
-    else if (name == "fp16") folder = "yolo11n_320x160_fp16_ncnn";
-    else if (name == "fp32") folder = "yolo11n_320x160_ncnn";
-    else {
-        if (err) *err = "model must be int8, fp16 or fp32";
-        std::fprintf(stderr, "model: %s refused (unknown model)\n", name.c_str());
-        return false;
-    }
-    // an empty root (--model given as a bare folder name) means the folders are found relative to the working directory
-    std::string dir;
-    {
-        std::lock_guard<std::mutex> g(g_model_m);
-        dir = g_model_root + folder;
-        if (dir == g_model_want) return true;   // the UI repeats its choice now and then
-    }
-    // checked now, so a missing folder is in the log at once (not at the next sample)
-    FILE *f = std::fopen((dir + "/model.ncnn.bin").c_str(), "rb");
-    if (!f) {
-        if (err) *err = "model files not found: " + dir;
-        std::fprintf(stderr, "model: %s NOT changed, files not found in %s\n", name.c_str(), dir.c_str());
-        log_state("UI: model refused");
-        return false;
-    }
-    std::fclose(f);
-    {
-        std::lock_guard<std::mutex> g(g_model_m);
-        g_model_want = dir;
-        ++g_model_gen;
-    }
-    std::fprintf(stderr, "UI: model set to %s, the workers switch now\n", name.c_str());
-    log_state("UI: model");
-    return true;
-}
-
-// 0.1.77: the engine choice from the UI (Settings inferenceEngine). ncnn is the only backend in this build; openvino is
-// refused until a binary built with LCS_OPENVINO exists (the OpenVINO backend is not written yet).
+// 0.1.80: the UI's runtime choice is the engine (ncnn or OpenVINO) and the model (int8, fp16 or fp32). Each pair maps to
+// one model folder: ncnn int8 is the INT8 model calibrated on the current ROI (rows 160-480); OpenVINO has fp32 and int8
+// IRs of the same ROI. OpenVINO exists only in a build with LCS_OPENVINO (kOpenVinoBuilt).
 #ifdef LCS_OPENVINO
 constexpr bool kOpenVinoBuilt = true;
 #else
 constexpr bool kOpenVinoBuilt = false;
 #endif
+namespace {
+std::string g_model_name = "int8";   // guarded by g_model_m: the model the UI asked for (int8, fp16 or fp32)
+
+// The model folder of an engine and a model name; empty when that pair does not exist.
+std::string folder_for(const std::string &engine, const std::string &model) {
+    if (engine == "ncnn") {
+        if (model == "int8") return "yolo11n_320x160_int8roi160_ncnn";
+        if (model == "fp16") return "yolo11n_320x160_fp16_ncnn";
+        if (model == "fp32") return "yolo11n_320x160_ncnn";
+    } else if (engine == "openvino") {
+        if (model == "int8") return "yolo11n_320x160_int8roi160_ov";
+        if (model == "fp32") return "yolo11n_320x160_fp32_ov";
+    }
+    return std::string();
+}
+
+// Sets engine and model as the wanted ones when the folder exists in this build. The caller holds g_model_m.
+bool apply_locked(const std::string &engine, const std::string &model, std::string *err) {
+    if (engine == "openvino" && !kOpenVinoBuilt) {
+        if (err) *err = "OpenVINO is not built into this sidecar";
+        return false;
+    }
+    const std::string folder = folder_for(engine, model);
+    if (folder.empty()) {
+        if (err) *err = engine + " has no " + model + " model";
+        return false;
+    }
+    // an empty root (--model given as a bare folder name) means the folders are found relative to the working directory
+    const std::string dir = g_model_root + folder;
+    const std::string probe = dir + (engine == "ncnn" ? "/model.ncnn.bin" : "/yolo11n_320x160.xml");
+    FILE *f = std::fopen(probe.c_str(), "rb");   // checked now, so a missing folder is in the log at once
+    if (!f) {
+        if (err) *err = "model files not found: " + dir;
+        return false;
+    }
+    std::fclose(f);
+    g_engine_want = engine;
+    g_model_name = model;
+    if (dir != g_model_want) {   // the UI repeats its choice now and then; a repeat changes nothing
+        g_model_want = dir;
+        ++g_model_gen;
+    }
+    return true;
+}
+}  // namespace
+
+bool set_model_choice(const std::string &name, std::string *err) {
+    if (name != "int8" && name != "fp16" && name != "fp32") {
+        if (err) *err = "model must be int8, fp16 or fp32";
+        std::fprintf(stderr, "model: %s refused (unknown model)\n", name.c_str());
+        return false;
+    }
+    bool ok;
+    std::string engine;
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        engine = g_engine_want;
+        ok = apply_locked(engine, name, err);
+    }
+    if (!ok) {
+        std::fprintf(stderr, "model: %s NOT changed (%s): %s\n", name.c_str(), engine.c_str(), err ? err->c_str() : "");
+        log_state("UI: model refused");
+        return false;
+    }
+    std::fprintf(stderr, "UI: model set to %s (%s), the workers switch now\n", name.c_str(), engine.c_str());
+    log_state("UI: model");
+    return true;
+}
+
 bool set_engine_choice(const std::string &name, std::string *err) {
     if (name != "ncnn" && name != "openvino") {
         if (err) *err = "engine must be ncnn or openvino";
         std::fprintf(stderr, "engine: %s refused (unknown engine)\n", name.c_str());
         return false;
     }
-    if (name == "openvino" && !kOpenVinoBuilt) {
-        if (err) *err = "openvino is not built into this binary";
-        std::fprintf(stderr, "engine: openvino refused (not built in), engine stays %s\n", engine_choice().c_str());
+    bool ok;
+    std::string model;
+    {
+        std::lock_guard<std::mutex> g(g_model_m);
+        model = g_model_name;
+        ok = apply_locked(name, model, err);
+    }
+    if (!ok) {
+        std::fprintf(stderr, "engine: %s NOT changed: %s\n", name.c_str(), err ? err->c_str() : "");
         log_state("UI: engine refused");
         return false;
     }
-    {
-        std::lock_guard<std::mutex> g(g_model_m);
-        g_engine_want = name;
-    }
-    std::fprintf(stderr, "UI: engine set to %s\n", name.c_str());
+    std::fprintf(stderr, "UI: engine set to %s (%s model)\n", name.c_str(), model.c_str());
     log_state("UI: engine");
     return true;
 }
+
+// 0.1.80: one choice for the UI's runtime setting: ncnn-int8, ncnn-fp16, ncnn-fp32, ov-int8 or ov-fp32.
+bool set_runtime_choice(const std::string &name, std::string *err) {
+    struct Pick {
+        const char *key;
+        const char *engine;
+        const char *model;
+    };
+    static const Pick picks[] = {{"ncnn-int8", "ncnn", "int8"},       {"ncnn-fp16", "ncnn", "fp16"},
+                                 {"ncnn-fp32", "ncnn", "fp32"},       {"ov-int8", "openvino", "int8"},
+                                 {"ov-fp32", "openvino", "fp32"}};
+    for (const Pick &pk : picks) {
+        if (name != pk.key) continue;
+        bool ok;
+        {
+            std::lock_guard<std::mutex> g(g_model_m);
+            ok = apply_locked(pk.engine, pk.model, err);
+        }
+        if (!ok) {
+            std::fprintf(stderr, "runtime: %s NOT changed: %s\n", name.c_str(), err ? err->c_str() : "");
+            log_state("UI: runtime refused");
+            return false;
+        }
+        std::fprintf(stderr, "UI: runtime set to %s (%s, %s model), the workers switch now\n", name.c_str(), pk.engine,
+                     pk.model);
+        log_state("UI: runtime");
+        return true;
+    }
+    if (err) *err = "runtime must be ncnn-int8, ncnn-fp16, ncnn-fp32, ov-int8 or ov-fp32";
+    std::fprintf(stderr, "runtime: %s refused (unknown runtime)\n", name.c_str());
+    return false;
+}
+
 std::string engine_choice() {
     std::lock_guard<std::mutex> g(g_model_m);
     return g_engine_want;
 }
 
 void YoloPairWorker::sync_model() {
-    std::string dir;
-    unsigned long gen = 0;
+    std::string dir, engine;
+    unsigned long gen;
     {
         std::lock_guard<std::mutex> g(g_model_m);
         dir = g_model_want;
+        engine = g_engine_want;
         gen = g_model_gen;
     }
     if (dir.empty() || gen == model_gen_seen_) return;
     model_gen_seen_ = gen;   // a failed load is not retried until the UI asks again
     std::string err;
-    if (engine_.detector().reload(dir, &err)) {
-        std::fprintf(stderr, "worker %s: model loaded: %s\n", pair_ == 0 ? "rear" : "side", dir.c_str());
+    bool ok;
+    RuntimeDetector *rt = dynamic_cast<RuntimeDetector *>(&engine_.detector());
+    if (rt) ok = rt->use(engine == "openvino" ? RuntimeDetector::Engine::OpenVino : RuntimeDetector::Engine::Ncnn, dir, &err);
+    else ok = engine_.detector().reload(dir, &err);
+    if (ok) {
+        std::fprintf(stderr, "worker %s: %s model loaded: %s\n", pair_ == 0 ? "rear" : "side", engine.c_str(), dir.c_str());
         std::lock_guard<std::mutex> g(g_model_m);
         g_model_loaded[pair_ == 0 ? 0 : 1] = dir;
     } else {
-        std::fprintf(stderr, "worker %s: model NOT loaded (keeps the previous one): %s\n", pair_ == 0 ? "rear" : "side", err.c_str());
+        std::fprintf(stderr, "worker %s: model NOT loaded (keeps the previous one): %s\n", pair_ == 0 ? "rear" : "side",
+                     err.c_str());
     }
     log_state(pair_ == 0 ? "rear worker: model" : "side worker: model");
 }

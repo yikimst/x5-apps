@@ -1,0 +1,8 @@
+# Build tools for the OpenVINO 2022.3 build, on top of the sidecar's Ubuntu 18.04 image.
+# Built once by build_openvino_2022.3_wsl.sh; the later builds reuse the cache.
+ARG BASE
+FROM ${BASE}
+RUN apt-get update \
+ && apt-get install -y build-essential git pkg-config unzip python3 python3-pip libtbb-dev binutils \
+ && python3 -m pip install 'cmake==3.22.6' \
+ && rm -rf /var/lib/apt/lists/*
