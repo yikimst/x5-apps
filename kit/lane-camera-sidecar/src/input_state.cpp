@@ -34,6 +34,11 @@ void InputState::update(bool receive, Blinker analyse, double now_s) {
     std::lock_guard<std::mutex> g(m_);
     has_ = true;
     receive_ = receive;
+    // 0.1.94: a change of side starts a new analysis: the warn of the old side is not held over to the new one
+    if (analyse != analyse_) {
+        warn_ = false;
+        warn_s_ = -1.0;
+    }
     analyse_ = analyse;
     t_s_ = now_s;
     ctl_wall_ = wall_s();
