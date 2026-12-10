@@ -217,8 +217,24 @@ mgu.run({
                 try { size = fs.statSync(LOG_FILE).size; } catch (e) { size = 0; }
                 if (size > LOG_MAX) { try { fs.renameSync(LOG_FILE, LOG_FILE + '.1'); } catch (e) { /* keep going */ } }
                 fs.appendFileSync(LOG_FILE, laIso(Date.now()) + ' ' + line + '\n');
+                trace('LOG', line);
             } catch (e) {
                 log.warn('file log: ' + e);
+            }
+        }
+        // 0.1.124: TRACE = every event, raw, in /tmp on the car (its own file, rotated at 8 MB, the older half kept as .1).
+        //          Every fileLog line, every sidecar line on both sockets, every command sent, every lever/speed/lane read,
+        //          every setting change and button press.
+        const TRACE_FILE = '/tmp/lane_change_alert_trace.log';
+        const TRACE_MAX = 8 * 1024 * 1024;
+        function trace(tag, text) {
+            try {
+                let size = 0;
+                try { size = fs.statSync(TRACE_FILE).size; } catch (e) { size = 0; }
+                if (size > TRACE_MAX) { try { fs.renameSync(TRACE_FILE, TRACE_FILE + '.1'); } catch (e) { /* keep going */ } }
+                fs.appendFileSync(TRACE_FILE, laIso(Date.now()) + ' ' + tag + ' ' + text + '\n');
+            } catch (e) {
+                log.warn('trace: ' + e);
             }
         }
 
@@ -365,6 +381,7 @@ mgu.run({
         }
         // one line per connection to the sidecar's command socket (0.1.74: the speed goes with the control)
         function sendSidecarLine(line) {
+            trace('CMD', JSON.stringify(line));   // 0.1.124
             try {
                 const c = net.connect(SIDECAR_CMD);
                 c.on('error', () => { /* sidecar not running: ignore */ });
@@ -393,6 +410,7 @@ mgu.run({
         function updateTurnSide() {
             const now = Date.now();
             const l = leverInfo();
+            trace('LEVER', JSON.stringify({ raw: dg.stalk && dg.stalk.value, read: l }));   // 0.1.124
             let side;
             if (l) {
                 side = l.side;
@@ -579,6 +597,7 @@ mgu.run({
         }
         // 0.1.109: the status text helpers (dropped by the 0.1.104 edit; render() read them)     // { at, f }: the last status line; f = its fields, or null when there is no sidecar
         function onSidecarLine(line) {
+            trace('SIDE', JSON.stringify(line));   // 0.1.124: every line, status and log, both sockets
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');
                 // 0.1.122: a status change (state, receive, phase, warn) goes to the log with the whole line
@@ -708,6 +727,7 @@ mgu.run({
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
+            trace('SPEED', JSON.stringify(s));   // 0.1.124
             speedRaw = c === undefined ? null : c;
             speedKmh = typeof c === 'number' && c !== 65535 ? c * CAR_SPEED_KMH_PER_RAW : null;
             sendSidecar();   // 0.1.79: on the change, not on a timer
@@ -913,7 +933,9 @@ mgu.run({
         function laneProb(name) {
             const ld = one(dg.lanesDet && dg.lanesDet.value);
             const l = one(pk(ld, name));
-            return l ? pk(l, 'lane_existence_probability') : undefined;
+            const v = l ? pk(l, 'lane_existence_probability') : undefined;
+            trace('LANE', name + ' ' + v);   // 0.1.124
+            return v;
         }
         // 0.1.89: the neighbour lane is the oncoming direction (laneType ONCOMING = 3) with a type probability of at least 0.4
         const ONCOMING_TYPE = 3, ADJ_TYPE_MIN = 0.4;
@@ -955,17 +977,19 @@ mgu.run({
             note('counters reset');
         }
 
-        ui.onClick('BTN_ACTION', testGong);
+        ui.onClick('BTN_ACTION', () => { trace('CLICK', 'BTN_ACTION'); testGong(); });   // 0.1.124
         // 0.1.120: the Log page's Clear log button clears the screen's log (sidecar lines and events); the file log is kept
         ui.onClick('BTN_CLEAR_LOG', () => {
+            trace('CLICK', 'BTN_CLEAR_LOG');   // 0.1.124
             sidecarLines = [];
             events.length = 0;
             logY = 0;
             fileLog('screen log cleared (the file log is kept)');
             render();
         });
-        ui.onClick('BTN_SETTINGS', () => render());
+        ui.onClick('BTN_SETTINGS', () => { trace('CLICK', 'BTN_SETTINGS'); render(); });   // 0.1.124
         settings.onChange((key) => {
+            trace('SETTING', key + ' = ' + JSON.stringify(settings.get(key)));   // 0.1.124
             if (key === 'clearModel' && settings.get('clearModel') === true) {
                 // 0.1.114: back to the default runtime (ncnn INT8); the sidecar removes its saved choice
                 sendSidecarLine('runtime_clear\n');

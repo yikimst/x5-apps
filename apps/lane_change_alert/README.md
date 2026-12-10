@@ -414,3 +414,10 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 검출 신호는 기존 `detectionOn()` (차선, 속도, 깜박이 조건을 설정대로 합친 값)을 그대로 쓴다.
 - `gong tick` 줄 끝에 `latch N ms`를 추가해 래치가 남은 시간을 로그로 본다.
 - 시뮬레이션은 1초 단위 입력만 검증한다. 0.3초 펄스는 차에서 로그(`latch`, `requestGong`)로 확인한다.
+
+## 0.1.124: 모든 이벤트를 /tmp 트레이스 파일에 기록
+
+- 새 파일 `/tmp/lane_change_alert_trace.log` (차 안 /tmp, 8 MB에서 `.1`로 회전). 기존 `lane_change_alert.log`와 별도.
+- 기록하는 것: 모든 `fileLog` 줄(`LOG`), 사이드카 두 소켓의 모든 줄(`SIDE`, 상태와 로그), 사이드카로 보낸 모든 명령(`CMD`), 레버 원시값과 판독(`LEVER`, 200 ms마다), 차선 존재 확률 판독(`LANE`), 속도 원시 이벤트(`SPEED`), 설정 변경(`SETTING`), 버튼 누름(`CLICK`).
+- 각 줄은 `시각(UTC) 태그 내용` 형식이다.
+- `/tmp`는 차 재부팅 시 지워질 수 있다. 로그를 받은 뒤 확인한다.
