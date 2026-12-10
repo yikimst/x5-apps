@@ -25,10 +25,12 @@ struct DetectRule {
     // Zones in the rear picture (fractions of the rear half). The right zone is the hand-drawn one from clip
     // 20261205_103946, extended to the frame edges; the left zone is its mirror. Bottom-centre
     // of a box must overlap it (0.1.65: any shared area, the whole box is tested). The y fraction of a 640x480 half equals that of the 640x640 input.
+    // 0.1.131: redrawn on the image of the rear picture (pixels of the 1280x960 view, divided by 1280 x 960):
+    // right = the box drawn by hand (838,553) (890,553) (1280,685) (1280,795); left = its mirror (x -> 1 - x).
     std::vector<Point> zone_left = {
-        {0.0000f, 1.0000f}, {0.0594f, 1.0000f}, {0.4531f, 0.5500f}, {0.4539f, 0.5302f}, {0.3859f, 0.5333f}, {0.0000f, 0.6540f}};
+        {0.3453f, 0.5760f}, {0.3047f, 0.5760f}, {0.0000f, 0.7135f}, {0.0000f, 0.8281f}};
     std::vector<Point> zone_right = {
-        {1.0000f, 1.0000f}, {0.9406f, 1.0000f}, {0.5469f, 0.5500f}, {0.5461f, 0.5302f}, {0.6141f, 0.5333f}, {1.0000f, 0.6540f}};
+        {0.6547f, 0.5760f}, {0.6953f, 0.5760f}, {1.0000f, 0.7135f}, {1.0000f, 0.8281f}};
     // 0.1.46: rear zone: the box must be at least min_h of the half's height (480 rows): 0.06 = 29 rows (was 0.10 = 48,
     // which dropped the smaller, farther vehicles)
     float min_h = 0.06f;
