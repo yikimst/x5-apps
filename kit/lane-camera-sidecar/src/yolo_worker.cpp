@@ -370,6 +370,13 @@ void YoloPairWorker::push(SampleJob &&job) {
 // starts with the backlog: the samples of the last kBacklogS seconds, oldest first.
 void YoloPairWorker::apply_request(bool active, Blinker side, double now) {
     if (!active) {
+        if (active_) {
+            // 0.1.92: the signal went off. The decoders keep frames they have not given yet (the MSDK decoder holds some
+            // between calls); with no input for a while those frames would come out at the next request, a stale picture
+            // analysed as new. Reset both: the held frames are dropped, and the next request starts the decoder again.
+            if (hw_) hw_->reset();
+            if (sw_) sw_->reset();
+        }
         active_ = false;
         pending_.clear();
         side_ = Blinker::None;
