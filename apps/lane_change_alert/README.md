@@ -344,3 +344,15 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 설정 `detectRuntime` 하나로 엔진과 모델을 고른다: `ncnn-int8`(기본), `ov-fp32`, `ov-int8`. 바뀌면 바로 보내고, 10초마다 한 번 더 보낸다. 예전 설정 `detectModel`과 `inferenceEngine`은 없앴다.
 - 사이드카(0.1.80)가 OpenVINO를 지원하지 않는 빌드면 OpenVINO 선택은 거절되고, 상태 줄 "Decoder, model"에 요청과 실제 로드 상태가 보인다.
 - 확인 안 됨: 차에서의 실제 전환, OpenVINO 빌드가 차에 실린 뒤의 동작.
+
+## 0.1.112: 경고음은 sidecar warn이 1일 때만 요청한다
+- 원인: 0.1.110에서 깜박이가 켜져 있는 동안 warn이 0이어도 1초마다 requestGong을 보내도록(래치) 했다. 그래서 warn이 0인데도 경고음이 계속 났다.
+- 고침: 1초 주기 확인은 그대로 두고, warn 플래그가 1일 때만 requestGong을 보낸다. warn이 0이면 아무것도 보내지 않는다. gongLatched 변수는 없앴다. 깜박이를 끄면 기존처럼 stopGong을 보낸다.
+- 확인 안 됨: 차에서의 경고음 동작(warn이 잠깐 0이 될 때 소리가 끊기는 모양), 0.1.110에서 고치려던 "몇 초만 울리고 멈춤" 문제가 다시 생기는지.
+
+## 0.1.113: 런타임은 바뀔 때만 보낸다 (10초 재전송 제거)
+- 변경: sendDetectRuntime()은 detectRuntime 값이 지난번 보낸 값과 다를 때만 `runtime\t<key>`를 보낸다. 10초마다 다시 보내던 것을 없앴다.
+- 이유: 사이드카가 받은 선택을 로컬 파일(lane_camera_sidecar_runtime.conf)에 저장해 두므로, 재시작 때 UI가 다시 보낼 필요가 없다.
+- 사이드카(0.1.81): set_runtime_choice가 성공하면 `runtime=<key>`를 임시 파일 → fsync → rename으로 저장하고, 시작할 때 workers가 돌기 전에 복원한다. `--runtime-file`로 경로를 바꿀 수 있다.
+- 확인 안 됨: 차에서 UI 재시작 후 사이드카가 저장된 런타임을 그대로 쓰는지.
+
