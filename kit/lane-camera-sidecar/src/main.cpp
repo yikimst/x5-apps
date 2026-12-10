@@ -446,6 +446,11 @@ int main(int argc, char **argv) {
                 if (!set_model_choice(line.substr(6), &err)) return std::string("err\t" + err + "\n");
                 return std::string("ok\n");
             }
+            if (line.compare(0, 13, "runtime_clear") == 0) {   // 0.1.84: the UI's "clear model" setting
+                std::string err;
+                if (!clear_runtime(&err)) return std::string("err\t" + err + "\n");
+                return std::string("ok\n");
+            }
             if (line.compare(0, 8, "runtime\t") == 0) {   // 0.1.80: the UI's runtime (ncnn-int8, ov-int8, ov-fp32, ...)
                 std::string err;
                 if (!set_runtime_choice(line.substr(8), &err)) return std::string("err\t" + err + "\n");

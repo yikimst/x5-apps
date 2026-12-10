@@ -28,7 +28,7 @@ bool RuntimeDetector::use(Engine engine, const std::string &dir, std::string *er
 #ifdef LCS_OPENVINO
     if (!ov_) {
         std::unique_ptr<OvDetector> ov(new OvDetector());
-        if (!ov->open(dir, w_, h_, conf_, iou_, 4, err)) return false;
+        if (!ov->open(dir, w_, h_, conf_, iou_, kOvInferenceThreads, err)) return false;
         ov_ = std::move(ov);
     } else if (!ov_->reload(dir, err)) {
         return false;

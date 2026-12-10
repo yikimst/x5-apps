@@ -10,6 +10,10 @@
 #include <vector>
 #include "detector.h"
 
+// 0.1.84: the OpenVINO settings, the same on every model load (the log line shows them).
+constexpr int kOvInferenceThreads = 4;
+constexpr const char *kOvHint = "LATENCY";
+
 class RuntimeDetector : public Detector {
 public:
     enum class Engine { Ncnn, OpenVino };

@@ -302,6 +302,15 @@ bool restore_runtime(std::string *err) {
     return set_runtime_choice(key, err);
 }
 
+// 0.1.84: the UI's "clear model" setting: the choice goes back to the default (ncnn INT8) and the saved file is removed,
+// so the next start uses the default too.
+bool clear_runtime(std::string *err) {
+    if (!set_runtime_choice("ncnn-int8", err)) return false;
+    if (!g_runtime_file.empty()) std::remove(g_runtime_file.c_str());
+    std::fprintf(stderr, "UI: saved runtime cleared, back to ncnn-int8\n");
+    return true;
+}
+
 std::string engine_choice() {
     std::lock_guard<std::mutex> g(g_model_m);
     return g_engine_want;
@@ -324,7 +333,11 @@ void YoloPairWorker::sync_model() {
     if (rt) ok = rt->use(engine == "openvino" ? RuntimeDetector::Engine::OpenVino : RuntimeDetector::Engine::Ncnn, dir, &err);
     else ok = engine_.detector().reload(dir, &err);
     if (ok) {
-        std::fprintf(stderr, "worker %s: %s model loaded: %s\n", pair_ == 0 ? "rear" : "side", engine.c_str(), dir.c_str());
+        if (engine == "openvino")   // 0.1.84: the OpenVINO settings, on every load (the thread line is in the sidecar log too)
+            std::fprintf(stderr, "worker %s: openvino model loaded: %s (inference threads %d, hint %s)\n",
+                         pair_ == 0 ? "rear" : "side", dir.c_str(), kOvInferenceThreads, kOvHint);
+        else
+            std::fprintf(stderr, "worker %s: %s model loaded: %s\n", pair_ == 0 ? "rear" : "side", engine.c_str(), dir.c_str());
         std::lock_guard<std::mutex> g(g_model_m);
         g_model_loaded[pair_ == 0 ? 0 : 1] = dir;
     } else {

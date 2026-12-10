@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "openvino/openvino.hpp"
+#include "runtime_detector.h"
 
 namespace {
 
@@ -43,35 +44,40 @@ struct OvDetector::Impl {
 // Compiles the IR in dir for the CPU plugin and checks its input (1,3,h,w) and output (1,84,N).
 bool OvDetector::compile_dir(Impl &im, const std::string &dir, int w, int h, int threads, size_t anchors,
                              std::string *err) {
-    const std::string xml = find_xml(dir);
-    if (xml.empty()) {
-        if (err) *err = "no .xml model in " + dir;
-        return false;
-    }
-    std::shared_ptr<ov::Model> model = im.core.read_model(xml);
-    // 0.1.81: the thread count comes from the caller (RuntimeDetector passes 4); the hint is hard-coded to LATENCY.
-    const int th = threads;
-    const std::string hint = "LATENCY";
-    std::fprintf(stderr, "ov: inference threads %d, hint %s\n", th, hint.c_str());
-    ov::AnyMap cfg{{"INFERENCE_NUM_THREADS", th}, {"PERFORMANCE_HINT", hint}};
-    ov::CompiledModel cm = im.core.compile_model(model, "CPU", cfg);
+    try {
+        const std::string xml = find_xml(dir);
+        if (xml.empty()) {
+            if (err) *err = "no .xml model in " + dir;
+            return false;
+        }
+        std::shared_ptr<ov::Model> model = im.core.read_model(xml);
+        // 0.1.84: the thread count comes from the caller (RuntimeDetector passes kOvInferenceThreads); the hint is kOvHint.
+        const int th = threads;
+        const std::string hint = kOvHint;
+        std::fprintf(stderr, "ov: inference threads %d, hint %s\n", th, hint.c_str());
+        ov::AnyMap cfg{{"INFERENCE_NUM_THREADS", th}, {"PERFORMANCE_HINT", hint}};
+        ov::CompiledModel cm = im.core.compile_model(model, "CPU", cfg);
 
-    const ov::Shape in_shape = cm.input().get_shape();
-    const ov::Shape want_in{1, 3, static_cast<size_t>(h), static_cast<size_t>(w)};
-    if (in_shape != want_in) {
-        if (err) *err = "input shape differs from " + std::to_string(h) + "x" + std::to_string(w);
+        const ov::Shape in_shape = cm.input().get_shape();
+        const ov::Shape want_in{1, 3, static_cast<size_t>(h), static_cast<size_t>(w)};
+        if (in_shape != want_in) {
+            if (err) *err = "input shape differs from " + std::to_string(h) + "x" + std::to_string(w);
+            return false;
+        }
+        const ov::Shape out_shape = cm.output().get_shape();
+        if (out_shape.size() != 3 || out_shape[0] != 1 || out_shape[1] != kChannels || out_shape[2] != anchors) {
+            if (err) *err = "output shape differs from (1, 84, " + std::to_string(anchors) + ")";
+            return false;
+        }
+        im.req = cm.create_infer_request();
+        im.compiled = cm;
+        im.dir = dir;
+        im.loaded = true;
+        return true;
+    } catch (const std::exception &ex) {
+        if (err) *err = std::string("openvino: ") + ex.what();
         return false;
     }
-    const ov::Shape out_shape = cm.output().get_shape();
-    if (out_shape.size() != 3 || out_shape[0] != 1 || out_shape[1] != kChannels || out_shape[2] != anchors) {
-        if (err) *err = "output shape differs from (1, 84, " + std::to_string(anchors) + ")";
-        return false;
-    }
-    im.req = cm.create_infer_request();
-    im.compiled = cm;
-    im.dir = dir;
-    im.loaded = true;
-    return true;
 }
 
 static size_t anchors_of(int w, int h) {
@@ -108,19 +114,25 @@ std::vector<Detection> OvDetector::detect(const std::vector<float> &chw, int w, 
     std::vector<Detection> out;
     if (!usable() || w != w_ || h != h_ || chw.size() != 3u * static_cast<size_t>(w) * h) return out;
 
-    ov::Tensor in = impl_->req.get_input_tensor();
-    if (in.get_size() != chw.size()) return out;
-    std::memcpy(in.data<float>(), chw.data(), chw.size() * sizeof(float));   // planar RGB in [0, 1], as ncnn
-    impl_->req.infer();
-
-    const ov::Tensor res = impl_->req.get_output_tensor();
     const size_t n = anchors_of(w, h);
-    if (res.get_size() != kChannels * n) {
-        std::fprintf(stderr, "openvino: unexpected output size %zu\n", res.get_size());
+    const float *p = nullptr;
+    try {
+        ov::Tensor in = impl_->req.get_input_tensor();
+        if (in.get_size() != chw.size()) return out;
+        std::memcpy(in.data<float>(), chw.data(), chw.size() * sizeof(float));   // planar RGB in [0, 1], as ncnn
+        impl_->req.infer();
+
+        const ov::Tensor res = impl_->req.get_output_tensor();
+        if (res.get_size() != kChannels * n) {
+            std::fprintf(stderr, "openvino: unexpected output size %zu\n", res.get_size());
+            return out;
+        }
+        // (1, 84, N): channel-major rows, as yolo_decode reads them.
+        p = res.data<const float>();
+    } catch (const std::exception &ex) {   // 0.1.84: an inference error is logged; this frame gives no detections
+        std::fprintf(stderr, "openvino: inference failed: %s\n", ex.what());
         return out;
     }
-    // (1, 84, N): channel-major rows, as yolo_decode reads them.
-    const float *p = res.data<const float>();
     std::vector<Detection> dets = yolo_decode(p, kChannels, n, kChannels - 4, conf_, iou_);
     // LCS_OV_DEBUG=1: the first few analyses print the output range and the first detections (diagnosis only).
     static int dbg_left = -1;

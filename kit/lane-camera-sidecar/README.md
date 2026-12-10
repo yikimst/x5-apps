@@ -1376,3 +1376,10 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 위의 0.1.79/0.1.80 설명 중 코어 고정(CPU 1/2, 2/3)은 0.1.83에서 제거되어 더 이상 적용되지 않는다.
 - 확인 안 됨: 고정을 없앤 뒤 차에서 `infer` 값과 CPU 사용 분포가 어떻게 바뀌는지.
 
+## 0.1.84: 모델 초기화 명령, OV 설정을 모델 로드 줄에 표시
+- 추가: `runtime_clear` 명령. 기본(ncnn INT8)으로 되돌리고 저장된 런타임 파일을 지운다(`clear_runtime`).
+- 변경: OpenVINO 모델을 로드할 때 `worker rear/side: openvino model loaded: <dir> (inference threads 4, hint LATENCY)` 줄을 찍는다. 기존 `ov: inference threads` 줄은 차 로그에서 보이지 않아서 같은 정보를 이 줄에도 넣었다. 두 설정 값은 `kOvInferenceThreads`, `kOvHint` 상수(runtime_detector.h)다.
+- 확인 안 됨: 차에서 모델 변경 때 이 줄이 찍히는지, 모델 초기화 설정 동작.
+- 0.1.84 추가(OpenVINO 오류 처리, 코드 검토): compile_dir 전체와 detect의 추론 호출을 try/catch로 감쌌다. 잘못된 IR, 읽기 실패, 메모리 부족 등 ov::Exception은 이전에는 워커 스레드에서 잡히지 않아 프로세스가 죽었다(systemd 재시작). 이제는 모델 로드 오류로 돌려 이전 모델을 유지하고, 추론 오류는 로그에 찍고 그 프레임을 검출 없이 넘긴다.
+- 메모리 점검: 소유권은 unique_ptr/shared_ptr/ov 객체(RAII)로 관리되고, 모델을 바꿀 때 이전 Impl(Core, CompiledModel, InferRequest)은 교체 시 해제된다. 코드상 누수는 찾지 못했다. 실차에서 연속 모델 교체 후 메모리 사용량을 확인해야 한다.
+
