@@ -379,16 +379,48 @@ mgu.run({
             const v = Number(settings.get('speedThreshold'));
             return [10, 15, 20, 25, 30, 35, 40].indexOf(v) >= 0 ? v : 15;
         }
-        // one line per connection to the sidecar's command socket (0.1.74: the speed goes with the control)
+        // 0.1.126: ONE persistent connection to the sidecar's command socket. The sidecar treats the connection as the app
+        // being there, so the app keeps it open and sends a line only when a value changes (no periodic resend).
+        // The last value of each setting (set, speed, fps, tz, decoder, runtime) is replayed when the connection is made
+        // again; a one-shot line (runtime_clear) is not kept. Lines written while it is down wait (cap 50) and are sent
+        // when it is up. The connection is retried once a second only while it is down.
+        let cmdSock = null, cmdUp = false, cmdRetry = null;
+        const cmdSticky = {};       // first word -> the last line for it
+        const cmdPending = [];
+        function cmdWrite(line) {
+            try { cmdSock.write(line); } catch (e) { log.warn('sidecar: ' + e); }
+        }
+        function cmdConnect() {
+            if (cmdSock) return;
+            const c = net.connect(SIDECAR_CMD);
+            cmdSock = c;
+            c.on('connect', () => {
+                cmdUp = true;
+                for (const k of Object.keys(cmdSticky)) cmdWrite(cmdSticky[k]);
+                while (cmdPending.length) cmdWrite(cmdPending.shift());
+                trace('CMD', 'connected');
+            });
+            c.on('data', () => { /* the sidecar's reply: not needed */ });
+            const down = () => {
+                if (cmdSock !== c) return;
+                cmdSock = null;
+                if (cmdUp) trace('CMD', 'disconnected');
+                cmdUp = false;
+                if (!cmdRetry) cmdRetry = setTimeout(() => { cmdRetry = null; cmdConnect(); }, 1000);
+            };
+            c.on('error', () => { /* sidecar not running: retried */ });
+            c.on('close', down);
+        }
         function sendSidecarLine(line) {
             trace('CMD', JSON.stringify(line));   // 0.1.124
-            try {
-                const c = net.connect(SIDECAR_CMD);
-                c.on('error', () => { /* sidecar not running: ignore */ });
-                c.end(line);
-            } catch (e) {
-                log.warn('sidecar: ' + e);
+            const word = line.split('\t')[0].split(' ')[0];
+            if (word === 'runtime_clear') {
+                if (cmdUp) cmdWrite(line); else if (cmdPending.length < 50) cmdPending.push(line);
+            } else {
+                cmdSticky[word] = line;
+                if (cmdUp) cmdWrite(line);
             }
+            if (!cmdUp && cmdSock === null) cmdConnect();
         }
         // 0.1.84: the turn side the sidecar gets. A short lever blink (0x04 left, 0x01 right: 5 blinks, then off) keeps its
         // side for TURN_HOLD_MS after the lever goes off. A new lever side takes over at once; a continuous signal
