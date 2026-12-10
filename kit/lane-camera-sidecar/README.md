@@ -1364,6 +1364,10 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 
 ## 0.1.81: 런타임 선택을 파일에 저장해 재시작 때 쓴다
 - 변경: UI가 `runtime\t<key>`를 보내면 set_runtime_choice가 성공했을 때 `runtime=<key>`를 `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar_runtime.conf`에 저장한다(임시 파일 → fsync → rename). 시작할 때는 worker를 만들기 전에 이 파일을 읽어 적용한다. 파일이 없거나 읽을 수 없으면 기본값(ncnn-int8)을 쓴다. `--runtime-file`로 경로를 바꿀 수 있다.
-- 변경: OvDetector::compile_dir가 튜닝 파일 `/var/opt/public/oap/oap_12234/data/lane_camera_sidecar_ov.conf`의 `threads=N`, `hint=X` 줄을 읽는다. 환경변수 LCS_OV_THREADS, LCS_OV_HINT가 있으면 그 값이 우선한다. 파일이 없으면 이전과 같다(스레드 설정값, hint LATENCY). 차에서 스레드/힌트를 바꿔 재현하기 위한 실험용이며, 실험이 끝나면 제거한다.
-- 확인 안 됨: 차에서 재시작 후 저장된 런타임 복원, 튜닝 파일로 스레드/힌트가 바뀌는지, 저장 경로에 쓰기 권한이 있는지.
+- 변경: OV 추론 스레드 수는 RuntimeDetector가 4로 넘기고, 힌트는 LATENCY로 고정했다(튜닝 파일과 환경변수 훅은 두지 않는다). 로그 `ov: inference threads 4, hint LATENCY`로 적용을 확인한다.
+- 확인 안 됨: 차에서 재시작 후 저장된 런타임 복원, OV 스레드 4 / LATENCY 적용 로그, 저장 경로에 쓰기 권한이 있는지.
+
+## 0.1.82: OV 스레드 4, 힌트 LATENCY를 코드에 고정
+- 변경: 튜닝 파일과 LCS_OV_THREADS/LCS_OV_HINT 환경변수 훅을 없앴다. RuntimeDetector가 OV 검출기를 열 때 스레드 수 4를 넘기고, compile_dir가 PERFORMANCE_HINT를 LATENCY로 설정한다.
+- 확인 안 됨: 차에서 로그 `ov: inference threads 4, hint LATENCY`와 `infer` 값.
 
