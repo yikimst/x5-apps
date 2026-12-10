@@ -445,3 +445,8 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 원인: 오른쪽 경보를 끄고 바로 왼쪽을 켜면, 오른쪽에서 받은 warn 래치(1초)가 남아 왼쪽 검출이 없어도 울렸다.
 - 변경: 검출 쪽(`sidecarSide()`)이 바뀌면 래치를 지운다(`main.js`). 사이드카 0.1.94와 함께 쓴다.
 
+## 0.1.130: 로그 색 변경
+
+- 변경: 좌/우(side) WARN 줄은 빨간색, 후방(rear) WARN 줄은 노란색으로 표시한다(`main.js` `logColor`).
+- 변경: FFmpeg 분석 줄은 노란색이 아니라 기본 글자색(흰색)으로 표시한다.
+

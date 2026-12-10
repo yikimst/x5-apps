@@ -275,12 +275,13 @@ mgu.run({
             out.push(indent + rest);
             return out;
         }
-        // 0.1.97: the colour of a sidecar log line: WARN lines red, lines of the software (FFmpeg) decoder yellow,
-        // the rest the theme's text colour (null). A wrapped line keeps its colour on every row.
+        // 0.1.97: the colour of a sidecar log line. 0.1.130: left/right (side pair) WARN lines red, rear WARN lines yellow;
+        // FFmpeg lines are the theme's text colour again (white), as are all other lines (null). A wrapped line keeps its colour on every row.
         const LOG_RED = '#ff3b30', LOG_YELLOW = '#ffd60a';
         function logColor(l) {
+            if (/ WARN, rear /.test(l)) return LOG_YELLOW;
+            if (/ WARN, side /.test(l)) return LOG_RED;
             if (/ WARN, /.test(l)) return LOG_RED;
-            if (/FFmpeg analysis /.test(l)) return LOG_YELLOW;
             return null;
         }
         function logRows() {
