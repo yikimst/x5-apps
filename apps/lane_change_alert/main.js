@@ -531,6 +531,8 @@ mgu.run({
         const LOG_KEEP = 400;   // 0.1.109: the newest sidecar log lines kept (restored; the 0.1.104 edit dropped it)
         let sidecarSeen = null;
         let lastStatusKey = '';   // 0.1.122
+        const WARN_LATCH_MS = 1000;   // 0.1.123
+        let warnLatchUntil = 0;       // 0.1.123: warn 1 seen at this time keeps the gong on until this time
         // the last analysis of the sidecar (status field 11, from sidecar 0.1.14): its full text
         function analysisText() {
             if (!sidecarSeen) return 'not read yet';
@@ -583,6 +585,8 @@ mgu.run({
                 const key = f.length >= 9 ? [f[2], f[3], f[5], f[8]].join('|') : 'no fields';
                 if (key !== lastStatusKey) { lastStatusKey = key; fileLog('sidecar status: ' + trim(line, 300)); }
                 sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
+                // 0.1.123: a warn 1 rings the gong for at least 1 s, even if the sidecar drops it sooner
+                if (f.length >= 9 && f[8] === '1') warnLatchUntil = Date.now() + WARN_LATCH_MS;
             } else if (line.startsWith('log\t')) {
                 sidecarLines.push(line.slice(4));
                 if (sidecarLines.length > LOG_KEEP) sidecarLines.splice(0, sidecarLines.length - LOG_KEEP);
@@ -688,9 +692,11 @@ mgu.run({
                 ', sidecar seen ' + (sidecarSeen ? (sidecarSeen.f ? 'yes' : 'no status') : 'never');
             if (ruleState !== gongRuleSeen) { gongRuleSeen = ruleState; fileLog('gong rule: ' + ruleState); }
             // 0.1.122: every 1 s look-up is logged with its decision and inputs
-            const decision = on && sidecarWarn() ? 'request' : (gongOn ? 'stop' : 'idle');
-            fileLog('gong tick: ' + decision + ' | ' + ruleState + ' | gongOn ' + (gongOn ? 1 : 0) + ' | lanes L ' + laneProb('laneLeft') + ' R ' + laneProb('laneRight') + ' | speed ' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + ' | sidecar status age ' + (sidecarSeen ? Date.now() - sidecarSeen.at : 'na') + ' ms');
-            if (on && sidecarWarn()) {
+            if (!on) warnLatchUntil = 0;   // 0.1.123: detection flag off -> the latch is dropped (full stop, nothing held over)
+            const warnNow = sidecarWarn() || Date.now() < warnLatchUntil;   // 0.1.123
+            const decision = on && warnNow ? 'request' : (gongOn ? 'stop' : 'idle');
+            fileLog('gong tick: ' + decision + ' | ' + ruleState + ' | gongOn ' + (gongOn ? 1 : 0) + ' | lanes L ' + laneProb('laneLeft') + ' R ' + laneProb('laneRight') + ' | speed ' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + ' | sidecar status age ' + (sidecarSeen ? Date.now() - sidecarSeen.at : 'na') + ' ms | latch ' + Math.max(0, warnLatchUntil - Date.now()) + ' ms');
+            if (on && warnNow) {
                 gongRequest();
                 gongOn = true;
             } else if (gongOn) {

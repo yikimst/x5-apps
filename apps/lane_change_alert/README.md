@@ -405,3 +405,12 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - `warnSound` 꺼짐으로 requestGong을 건너뛸 때 `requestGong skipped: warnSound is off` 기록.
 - 기존 기록 (`requestGong #N`, `gong SEND/ACCEPTED/REFUSED`, `gong status`, `gong off`) 유지.
 - 로그 파일 512 KB 회전 기준: 1초 판단 줄 때문에 약 1시간분이 현재 파일과 .1에 남는다.
+
+## 0.1.123: 워닝 1은 길이와 상관없이 1초 동안 울림 (래치)
+
+- 사이드카 상태 줄의 warn이 1로 들어오면 1초 래치를 건다 (`warnLatchUntil`, `WARN_LATCH_MS` = 1000). 펄스가 0.1초든 0.3초든 한 번 들어오면 최소 1초 울린다.
+- 1초마다의 판단: 검출 신호가 켜져 있고 (현재 warn 1 또는 래치 안)이면 requestGong, 아니면 stopGong.
+- 래치는 검출 신호가 꺼진 틱에서 지운다. 검출이 꺼진 상태의 warn 1은 요청하지 않는다.
+- 검출 신호는 기존 `detectionOn()` (차선, 속도, 깜박이 조건을 설정대로 합친 값)을 그대로 쓴다.
+- `gong tick` 줄 끝에 `latch N ms`를 추가해 래치가 남은 시간을 로그로 본다.
+- 시뮬레이션은 1초 단위 입력만 검증한다. 0.3초 펄스는 차에서 로그(`latch`, `requestGong`)로 확인한다.
