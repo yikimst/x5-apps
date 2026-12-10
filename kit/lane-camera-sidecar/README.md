@@ -1396,3 +1396,9 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 변경: `kOvInferenceThreads` 4 -> 8 (`runtime_detector.h`). 양자화 OV 모델이 차에서 104~125ms였다.
 - 주의: 이 Atom은 물리 코어가 4개라 8 스레드는 코어보다 많다. 빨라지지 않을 수 있다.
 - 확인 안 됨: 차에서 추론 시간이 줄었는지.
+
+## 0.1.87: OpenVINO 추론 스레드 8 -> 2 (시험)
+
+- 변경: `kOvInferenceThreads` 8 -> 2 (`runtime_detector.h`). 8 스레드가 4코어 Atom에서 더 느린지 보려는 시험이다.
+- 확인 안 됨: 차에서 추론 시간(104~125ms 기준)이 어떻게 바뀌었는지.
+- 빌드: `tools/rebuild_ov.sh`(예전 바이너리를 지우고 `make target`, 결과 시각을 확인).
