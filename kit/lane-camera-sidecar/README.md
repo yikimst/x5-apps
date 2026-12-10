@@ -1390,3 +1390,9 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 변경: `kStaleS`, `kSpeedStaleS` 삭제. 속도도 앱이 연결된 동안 유지된다(바뀔 때만 전송).
 - 변경: `InputState::speed()`의 미사용 인자 `now_s` 삭제(`-Werror` 빌드 오류).
 - 확인 안 됨: 차에서 앱 재시작/연결 끊김 시 receive가 멈추고 다시 살아나는지.
+
+## 0.1.86: OpenVINO 추론 스레드 4 -> 8
+
+- 변경: `kOvInferenceThreads` 4 -> 8 (`runtime_detector.h`). 양자화 OV 모델이 차에서 104~125ms였다.
+- 주의: 이 Atom은 물리 코어가 4개라 8 스레드는 코어보다 많다. 빨라지지 않을 수 있다.
+- 확인 안 됨: 차에서 추론 시간이 줄었는지.
