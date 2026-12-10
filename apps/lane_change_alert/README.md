@@ -356,3 +356,33 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 사이드카(0.1.81): set_runtime_choice가 성공하면 `runtime=<key>`를 임시 파일 → fsync → rename으로 저장하고, 시작할 때 workers가 돌기 전에 복원한다. `--runtime-file`로 경로를 바꿀 수 있다.
 - 확인 안 됨: 차에서 UI 재시작 후 사이드카가 저장된 런타임을 그대로 쓰는지.
 
+## 0.1.114: 설정에 모델 초기화(clearModel) 추가
+- 추가: 설정 "Clear the saved detection model". 켜면 detectRuntime을 ncnn INT8로 되돌리고, 사이드카에 `runtime_clear`를 보내 저장된 런타임 파일을 지운다. 설정은 켜진 뒤 바로 꺼진다(resetStatus와 같은 방식).
+- 확인 안 됨: 차에서 초기화 후 사이드카가 ncnn INT8로 시작하는지.
+- 알려진 문제(원인 미확인): 깜박이가 켜져 있는데 경고음이 약 5초만 울리고 멈춘다는 보고가 있다. 이 버전에서 경고 로직은 바꾸지 않았다. drive_log.txt의 requestGong 기록과 사이드카 warn 값을 확인해야 한다.
+
+## 0.1.115: 경고음 호출마다 시간 로그
+- 변경: sendGong이 모든 gong 호출(requestGong, stopGong, 테스트 포함)을 drive_log.txt에 시각(ms)과 함께 `gong SEND <method> (<label>) at <시각>`으로 찍고, 결과를 `gong ACCEPTED` 또는 `gong REFUSED`와 응답까지 걸린 ms로 찍는다.
+- 목적: 차에서 소리가 5초쯤 뒤에 멈추는 원인을 호출 시각과 응답으로 맞춰 보기 위함.
+- 상태 화면: `Last gong` 줄에 마지막 호출 시각, 종류, 결과와 응답까지 걸린 ms를 함께 보인다.
+
+## 0.1.116: 경고음은 깜박이를 따른다 (차선 검사로 끊기지 않음)
+- 원인: sidecarSide()는 인접 차선 확률이 ADJ_LANE_MIN(0.4) 아래이거나 대향 차선이면 'none'을 돌려준다. 깜박이가 켜져 있어도 'none'이 되면 sendSidecar가 blindSpotStopped()를 불러 stopGong을 보내고 warnFlag를 0으로 만들었다. 그래서 사이드카 warn 1이 계속 와도 경고음이 약 5초 뒤 멈추고, 요청 시각도 더 이상 바뀌지 않았다.
+- 고침: onSidecarLine의 warn 조건은 깜박이(turnShown)만 본다. blindSpotStopped는 깜박이가 꺼졌을 때만 부른다. 사이드카로 보내는 side 값(차선 검사 결과)은 그대로다.
+- 확인 안 됨: 차에서 깜박이가 켜진 동안 warn 1이 이어질 때 소리가 계속 나는지.
+
+## 0.1.117: 1초 재요청 타이머가 warnFlag 초기화로 멈추지 않게
+- 원인(코드 검토): sendSidecar가 차선 검사 결과가 none에서 side로 바뀔 때 warnFlag를 0으로 만든다. 이때 1초 타이머(gongPoll)는 그대로 돈다. 그러나 onSidecarLine은 warn 0→1 전이에서만 타이머를 시작했고, 사이드카 warn이 계속 1이면 전이가 없어서 gongTick이 warnFlag 0을 보고 재요청을 멈춘 채 복구되지 않았다.
+- 고침: warn 1이 오면 warnFlag가 0이면 1로 올리고 requestGong을 보내며, 타이머가 없으면 시작한다. 타이머가 살아 있으면 그대로 둔다.
+- 확인 안 됨: 실차 동작. 이 수정은 코드 검토로 찾은 경로이며, 실차 로그로는 아직 확인하지 않았다.
+
+## 0.1.118: 경고음 규칙을 한 줄로 단순화
+- 규칙: 깜박이가 켜져 있으면 1초마다 사이드카 warn을 본다. warn 1이면 requestGong, 아니면 stopGong(한 번). 깜박이가 꺼지면 stopGong(한 번)을 보내고 끝.
+- 구현: 1초 타이머 하나(gongOn 플래그로 stopGong을 중복 없이 보냄). warnFlag, gongPoll, gongTick, blindSpotStopped, 0→1 전이 처리는 없앴다. 0.1.104~0.1.117의 복잡한 경로가 모두 사라진다.
+- 확인 안 됨: 실차 동작. 로그는 `gong off: blinker ..., warn ..., stopGong sent`와 0.1.115의 `gong SEND`로 확인한다.
+
+## 0.1.119: 경고음 조건을 검출 신호로 통일
+- 검출 신호 = sidecarSide()가 'none'이 아닌 것. 깜박이, 차선(설정으로 켜졌을 때), 속도(설정으로 켜졌을 때) 조건을 모두 반영한 값이다. 차선/속도 검사를 끄면 깜박이만 본다.
+- 규칙: 검출 신호가 켜져 있으면 1초마다 warn을 본다. warn 1이면 requestGong, 아니면 stopGong. 검출 신호가 꺼지면 stopGong(한 번).
+- 화면 Lane Warning의 warn 표시도 같은 기준이다.
+

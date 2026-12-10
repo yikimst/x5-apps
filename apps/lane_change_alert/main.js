@@ -287,7 +287,7 @@ mgu.run({
             rows.slice(start, end).forEach((row, i) => cv.text(row.s, LOG_TEXT_X, 186 + i * LOG_LINE_H, LOG_SIZE, row.c || t.text));
         }
         const stats = {
-            gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '',
+            gongSent: 0, gongOk: 0, gongFail: 0, lastGong: '', lastGongAt: 0, lastGongResult: '', lastGongError: '', lastGongMs: -1,
             gongStatus: 0, lastGongStatus: '',
         };
         // the diagnostic signals: name -> { ok, err, n, last, at }
@@ -315,10 +315,14 @@ mgu.run({
             stats.lastGongAt = Date.now();
             stats.lastGongResult = 'waiting for the car';
             stats.lastGongError = '';
+            stats.lastGongMs = -1;
+            // 0.1.115: every gong call goes to the drive log with its time (ms) and its result, so the car's sound can be matched
+            const sentAt = Date.now();
+            fileLog('gong SEND ' + method + ' (' + label + ') at ' + laIso(sentAt));
             return gongProxy()
                 .then((p) => ctx.signals.call(p, method, args, 5000))
-                .then(() => { stats.gongOk++; stats.lastGongResult = 'accepted'; note(label + ': accepted by the car'); },
-                    (e) => { stats.gongFail++; stats.lastGongResult = 'REFUSED'; stats.lastGongError = errText(e); note(label + ': REFUSED: ' + errText(e)); });
+                .then(() => { stats.gongOk++; stats.lastGongResult = 'accepted'; stats.lastGongMs = Date.now() - sentAt; fileLog('gong ACCEPTED ' + method + ' after ' + (Date.now() - sentAt) + ' ms'); note(label + ': accepted by the car'); },
+                    (e) => { stats.gongFail++; stats.lastGongResult = 'REFUSED'; stats.lastGongMs = Date.now() - sentAt; stats.lastGongError = errText(e); fileLog('gong REFUSED ' + method + ' after ' + (Date.now() - sentAt) + ' ms: ' + errText(e)); note(label + ': REFUSED: ' + errText(e)); });
         }
         // ----- diagnostics: the lane-change information event (step 2 of adding signals back one at a time) -----
         dgEvent('info', SIG_LCI, EV_LCI);
@@ -499,19 +503,16 @@ mgu.run({
         }
         setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectRuntime(); }, 1000);
         // 0.1.109: declared before sendSidecar, which reads them (a let read before its line runs throws at start)
-        let warnFlag = 0;           // 0.1.104: the warn flag, 0 at start; set from the sidecar's status warn field
-        let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the gong is latched
+        // 0.1.119: the gong, one rule. The detection flag (sidecarSide() is a side: lane, speed and turn signal conditions
+        // as set in Settings) on -> every 1 s look up the sidecar's warn; warn 1 -> requestGong, else stopGong.
+        // The flag off -> stopGong (once) and nothing else.
+        let gongOn = false;         // a requestGong is out (the car sounds INTERMITTENT)
+        function sidecarWarn() { const f = sidecarSeen && sidecarSeen.f; return !!f && f[8] === '1'; }
+        function detectionOn() { return sidecarSide() !== 'none'; }
         function sendSidecar() {
             updateTurnSide();
             const receive = wantReceive();
             const side = sidecarSide();
-            // 0.1.104: a new blind-spot request (none -> a side) resets the warn flag; the sidecar's status sets it again.
-            // 0.1.106: a request that goes from a side to none stops the gong at once (blindSpotStopped).
-            if (side !== 'none') {
-                if (sentSide === 'none' || sentSide === null) warnFlag = 0;
-            } else if (sentSide !== null && sentSide !== 'none') {
-                blindSpotStopped();   // 0.1.106: the request goes to none (the turn signal is off): stop at once
-            }
             sentSide = side;
             sentRecv = receive;
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
@@ -574,15 +575,6 @@ mgu.run({
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');
                 sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
-                // 0.1.107: a warn only counts while a blind-spot request is on (a late warn 1 after the turn signal went off is ignored)
-                const warn = !!sidecarSeen.f && f[8] === '1' && sentSide !== null && sentSide !== 'none';
-                if (warn && warnFlag === 0) {
-                    warnFlag = 1;
-                    gongRequest();
-                    if (!gongPoll) gongPoll = setInterval(gongTick, 1000);
-                } else if (!warn && warnFlag === 1) {
-                    warnFlag = 0;
-                }
             } else if (line.startsWith('log\t')) {
                 sidecarLines.push(line.slice(4));
                 if (sidecarLines.length > LOG_KEEP) sidecarLines.splice(0, sidecarLines.length - LOG_KEEP);
@@ -605,7 +597,7 @@ mgu.run({
             c.on('error', () => { /* no sidecar: the close below makes the next try */ });
             c.on('close', () => {
                 sidecarSeen = { at: Date.now(), f: null };
-                fileLog('sidecar event socket closed (warn flag ' + warnFlag + ')');
+                fileLog('sidecar event socket closed');
                 setTimeout(connectEvents, 1000);
             });
         }
@@ -674,21 +666,22 @@ mgu.run({
         function gongRequest() {
             if (settings.get('warnSound') !== true) return;
             gongReqN++;
-            fileLog('requestGong #' + gongReqN + ' ' + gongType() + ' INTERMITTENT (warn flag ' + warnFlag + ')');
+            fileLog('requestGong #' + gongReqN + ' ' + gongType() + ' INTERMITTENT');
             sendGong('sidecar requestGong ' + gongType() + ' INTERMITTENT', 'requestGong', {
                 location: GONG_LOCATION, identifier: GONG_IDENTIFIER, handle: GONG_HANDLE,
                 duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 });
         }
-        function gongTick() {
-            // 0.1.112: request only while the sidecar warns (warn 1). warn 0 sends nothing; the poll itself stops at the turn-signal stop.
-            if (warnFlag === 1) gongRequest();
-        }
-        function blindSpotStopped() {
-            if (gongPoll) { clearInterval(gongPoll); gongPoll = null; }
-            warnFlag = 0;
-            fileLog('blind spot request off (turn signal off): stopGong sent');
-            sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
-        }
+        setInterval(() => {   // 0.1.119: the gong rule (see gongOn above)
+            const on = detectionOn();
+            if (on && sidecarWarn()) {
+                gongRequest();
+                gongOn = true;
+            } else if (gongOn) {
+                gongOn = false;
+                fileLog('gong off: detection ' + (on ? 'on' : 'off') + ', warn ' + (sidecarWarn() ? 1 : 0) + ': stopGong sent');
+                sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
+            }
+        }, 1000);
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
@@ -805,7 +798,7 @@ mgu.run({
                 ['Camera', trim(cameraText() + '  |  DR ' + drText(), 130)],
                 ...receivedRows(now),
                 ['Gong requests', 'sent ' + stats.gongSent + ', accepted ' + stats.gongOk + ', refused ' + stats.gongFail],
-                ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult : '-'],
+                ['Last gong', stats.lastGong ? hms(stats.lastGongAt) + '  ' + stats.lastGong + '  ' + stats.lastGongResult + (stats.lastGongMs >= 0 ? ' (' + stats.lastGongMs + ' ms)' : '') : '-'],
                 ['Reason', reasonLines[0] || '-'],
                 ['', reasonLines[1] || ''],
                 ['Car gong status', stats.gongStatus ? stats.gongStatus + ' events, last ' + stats.lastGongStatus : 'none yet'],
@@ -913,11 +906,11 @@ mgu.run({
         function drawWarn(cv, t) {
             panel(cv, 48, 116, 1504);
             const lever = leverSide();
-            const state = paintWarn(cv, t, { lever: lever, warn: warnFlag === 1, pl: laneProb('laneLeft'), pr: laneProb('laneRight'), ocl: laneOncoming('laneLeft'), ocr: laneOncoming('laneRight') });
+            const state = paintWarn(cv, t, { lever: lever, warn: detectionOn() && sidecarWarn(), pl: laneProb('laneLeft'), pr: laneProb('laneRight'), ocl: laneOncoming('laneLeft'), ocr: laneOncoming('laneRight') });
             cv.text('Sidecar: ' + trim(sidecarText(), 110), 76, 532, 20, t.dim);
             if (state !== warnState) {
                 warnState = state;
-                fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' sidecar warn ' + warnFlag);
+                fileLog('LANE WARN ' + state + ' lever ' + (lever || '-') + ' sidecar warn ' + (sidecarWarn() ? 1 : 0));
             }
         }
 
@@ -942,6 +935,14 @@ mgu.run({
         ui.onClick('BTN_ACTION', testGong);
         ui.onClick('BTN_SETTINGS', () => render());
         settings.onChange((key) => {
+            if (key === 'clearModel' && settings.get('clearModel') === true) {
+                // 0.1.114: back to the default runtime (ncnn INT8); the sidecar removes its saved choice
+                sendSidecarLine('runtime_clear\n');
+                runtimeSent = 'ncnn-int8';
+                settings.set('detectRuntime', 'ncnn-int8');
+                settings.set('clearModel', false);
+                fileLog('clear model: detectRuntime set to ncnn-int8, sidecar saved runtime cleared');
+            }
             if (key === 'resetStatus' && settings.get('resetStatus')) {
                 resetCounters();
                 settings.set('resetStatus', false);

@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.113",
+  "version": "0.1.119",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -146,6 +146,12 @@
         ["ov-fp32", "OpenVINO FP32"],
         ["ov-int8", "OpenVINO INT8"]
       ]
+    },
+    {
+      "key": "clearModel",
+      "label": "Clear the saved detection model (back to ncnn INT8; Off after use)",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "resetStatus",
