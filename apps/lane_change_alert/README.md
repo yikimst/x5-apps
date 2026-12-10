@@ -332,3 +332,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 검증: eslint 8 (no-undef, no-use-before-define)로 0.1.109 파일에서 문제 0건. 0.1.102에서는 이 규칙으로 4건(의도한 정리에 따른 것)이 있었다. 사이드카 모의 소켓(상태 줄, 로그 줄)을 8초 붙여 실행했을 때 예외 없이 돌았다.
 - 확인 안 됨: 깜박이가 켜진 상태의 gong 경로(모의 실행에서는 깜박이 요청이 없어 0.1.107 필터에 막힘), 차에서의 실제 화면.
 
+## 0.1.110: 깜박이가 켜져 있는 동안 경고음이 계속 나게 함
+
+- 원인(0.1.104~0.1.109): 풀링이 warnFlag가 1일 때만 requestGong을 보냈다. 사이드카 warn은 검출이 끊기면 0이 되므로, 차에서 경고음은 마지막 요청 뒤 몇 초만 울리고 멈췄다. 모의 실행에서 warn이 5~7초, 8초 이후 0인 동안 요청이 없었고, 깜박이는 20초까지 켜져 있었다.
+- 고침: warn이 0에서 1로 올라갈 때 gongLatched를 1로 둔다. 풀링은 gongLatched가 1인 동안 1초마다 requestGong을 보낸다. warn이 0이 되어도 멈추지 않는다. 정지(깜박이가 꺼짐, blindSpotStopped)에서만 gongLatched를 0으로 하고 stopGong을 보낸다.
+- 검증: eslint(no-undef, no-use-before-define), 모의 실행(sim3: 깜박이 1~20초, warn 2~5초와 7~8초에만 1).
+

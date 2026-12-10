@@ -514,7 +514,8 @@ mgu.run({
         setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectModel(); sendInferenceEngine(); }, 1000);
         // 0.1.109: declared before sendSidecar, which reads them (a let read before its line runs throws at start)
         let warnFlag = 0;           // 0.1.104: the warn flag, 0 at start; set from the sidecar's status warn field
-        let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the flag is 1
+        let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the gong is latched
+        let gongLatched = false;    // 0.1.110: set when a warning starts; cleared only by the stop (turn signal off)
         function sendSidecar() {
             updateTurnSide();
             const receive = wantReceive();
@@ -592,6 +593,7 @@ mgu.run({
                 const warn = !!sidecarSeen.f && f[8] === '1' && sentSide !== null && sentSide !== 'none';
                 if (warn && warnFlag === 0) {
                     warnFlag = 1;
+                    gongLatched = true;
                     gongRequest();
                     if (!gongPoll) gongPoll = setInterval(gongTick, 1000);
                 } else if (!warn && warnFlag === 1) {
@@ -694,10 +696,11 @@ mgu.run({
                 duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 });
         }
         function gongTick() {
-            if (warnFlag === 1) gongRequest();
+            if (gongLatched) gongRequest();   // 0.1.110: keeps the gong going while the turn signal is on, even if warn drops to 0
         }
         function blindSpotStopped() {
             if (gongPoll) { clearInterval(gongPoll); gongPoll = null; }
+            gongLatched = false;
             warnFlag = 0;
             fileLog('blind spot request off (turn signal off): stopGong sent');
             sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
