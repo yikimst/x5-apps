@@ -486,32 +486,20 @@ mgu.run({
                 hwSentAt = now;
             }
         }
-        // 0.1.95: the detection model (detectModel: INT8, FP16 or FP32; default INT8). Sent when it changes and every
-        // 10 s, like the decoder setting; the sidecar switches its model between two samples.
-        let modelSent = null, modelSentAt = 0;
-        function sendDetectModel() {
-            const m = String(settings.get('detectModel') || 'int8');
-            const v = ['int8', 'fp16', 'fp32'].indexOf(m) >= 0 ? m : 'int8';
+        // 0.1.111: the detection runtime (Settings detectRuntime: ncnn-int8, ov-fp32 or ov-int8). Sent when it changes and
+        // every 10 s; the sidecar switches its engine and model between two samples.
+        let runtimeSent = null, runtimeSentAt = 0;
+        function sendDetectRuntime() {
+            const m = String(settings.get('detectRuntime') || 'ncnn-int8');
+            const v = ['ncnn-int8', 'ov-fp32', 'ov-int8'].indexOf(m) >= 0 ? m : 'ncnn-int8';
             const now = Date.now();
-            if (v !== modelSent || now - modelSentAt >= 10000) {
-                sendSidecarLine('model\t' + v + '\n');
-                modelSent = v;
-                modelSentAt = now;
+            if (v !== runtimeSent || now - runtimeSentAt >= 10000) {
+                sendSidecarLine('runtime\t' + v + '\n');
+                runtimeSent = v;
+                runtimeSentAt = now;
             }
         }
-        // 0.1.108: the inference engine (Settings inferenceEngine: ncnn or openvino). Sent when it changes and every 10 s.
-        let engineSent = null, engineSentAt = 0;
-        function sendInferenceEngine() {
-            const m = String(settings.get('inferenceEngine') || 'ncnn');
-            const v = ['ncnn', 'openvino'].indexOf(m) >= 0 ? m : 'ncnn';
-            const now = Date.now();
-            if (v !== engineSent || now - engineSentAt >= 10000) {
-                sendSidecarLine('engine\t' + v + '\n');
-                engineSent = v;
-                engineSentAt = now;
-            }
-        }
-        setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectModel(); sendInferenceEngine(); }, 1000);
+        setInterval(() => { sendSampleFps(); sendTimeZone(); sendDecoderMode(); sendDetectRuntime(); }, 1000);
         // 0.1.109: declared before sendSidecar, which reads them (a let read before its line runs throws at start)
         let warnFlag = 0;           // 0.1.104: the warn flag, 0 at start; set from the sidecar's status warn field
         let gongPoll = null;        // 0.1.104: the 1 s poll that re-requests the gong while the gong is latched

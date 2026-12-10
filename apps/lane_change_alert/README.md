@@ -338,3 +338,9 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 고침: warn이 0에서 1로 올라갈 때 gongLatched를 1로 둔다. 풀링은 gongLatched가 1인 동안 1초마다 requestGong을 보낸다. warn이 0이 되어도 멈추지 않는다. 정지(깜박이가 꺼짐, blindSpotStopped)에서만 gongLatched를 0으로 하고 stopGong을 보낸다.
 - 검증: eslint(no-undef, no-use-before-define), 모의 실행(sim3: 깜박이 1~20초, warn 2~5초와 7~8초에만 1).
 
+
+## 0.1.111: 검출 런타임 선택 (ncnn INT8 / OpenVINO FP32 / OpenVINO INT8)
+
+- 설정 `detectRuntime` 하나로 엔진과 모델을 고른다: `ncnn-int8`(기본), `ov-fp32`, `ov-int8`. 바뀌면 바로 보내고, 10초마다 한 번 더 보낸다. 예전 설정 `detectModel`과 `inferenceEngine`은 없앴다.
+- 사이드카(0.1.80)가 OpenVINO를 지원하지 않는 빌드면 OpenVINO 선택은 거절되고, 상태 줄 "Decoder, model"에 요청과 실제 로드 상태가 보인다.
+- 확인 안 됨: 차에서의 실제 전환, OpenVINO 빌드가 차에 실린 뒤의 동작.

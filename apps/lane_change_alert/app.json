@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.110",
+  "version": "0.1.111",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -137,24 +137,14 @@
       "default": true
     },
     {
-      "key": "detectModel",
-      "label": "Detection model (INT8, FP16 or FP32)",
+      "key": "detectRuntime",
+      "label": "Detection runtime and model (ncnn INT8, or OpenVINO FP32 / INT8 when the sidecar has it)",
       "type": "choice",
-      "default": "int8",
+      "default": "ncnn-int8",
       "options": [
-        ["int8", "INT8"],
-        ["fp16", "FP16"],
-        ["fp32", "FP32"]
-      ]
-    },
-    {
-      "key": "inferenceEngine",
-      "label": "Inference engine (ncnn, or OpenVINO when built in)",
-      "type": "choice",
-      "default": "ncnn",
-      "options": [
-        ["ncnn", "ncnn"],
-        ["openvino", "OpenVINO"]
+        ["ncnn-int8", "ncnn INT8 (ROI 160-480)"],
+        ["ov-fp32", "OpenVINO FP32"],
+        ["ov-int8", "OpenVINO INT8"]
       ]
     },
     {
