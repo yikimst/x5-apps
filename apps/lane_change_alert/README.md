@@ -450,3 +450,8 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 변경: 좌/우(side) WARN 줄은 빨간색, 후방(rear) WARN 줄은 노란색으로 표시한다(`main.js` `logColor`).
 - 변경: FFmpeg 분석 줄은 노란색이 아니라 기본 글자색(흰색)으로 표시한다.
 
+## 0.1.131: 로그 색이 안 나오는 원인 확인, 버전 올림
+
+- 확인: `logColor()`는 샘플 줄(rear WARN 노랑, side WARN 빨강, FFmpeg 기본색)로 맞게 동작한다. 0.1.130이 차에 적용되지 않으면 색이 보이지 않으므로, 차에서 앱 버전을 확인한다.
+- 변경: 버전만 올렸다(사이드카 0.1.95와 함께 커밋).
+
