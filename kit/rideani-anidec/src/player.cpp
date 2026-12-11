@@ -1,5 +1,6 @@
 #include "player.h"
 
+#include <algorithm>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -89,6 +90,23 @@ void Player::close_idle(const char *why)
     log_(std::string("idle: decoder closed (") + why + ")");
 }
 
+/* the picture time of bound i: the largest pts of the records before it (a bound is known once its records are indexed) */
+bool Player::resolve_bound(size_t i)
+{
+    while (resolved_ <= i) {
+        const size_t want = rec_bounds_[resolved_];
+        if (want > idx_.recs.size())
+            return false;   /* not indexed yet: fed later */
+        while (pm_i_ < want) {
+            pm_max_ = std::max<int64_t>(pm_max_, idx_.recs[pm_i_].pts_ms);
+            pm_i_++;
+        }
+        bound_pts_.push_back(pm_max_);
+        resolved_++;
+    }
+    return true;
+}
+
 void Player::seek(int64_t ms, int64_t now)
 {
     if (ms < 0)
@@ -113,6 +131,10 @@ void Player::seek(int64_t ms, int64_t now)
     flushed_ = false;
     eof_sent = false;
     end_since_ = -1;
+    /* chunk ends the seek has passed are not reported again */
+    bound_i_ = 0;
+    while (bound_i_ < rec_bounds_.size() && resolve_bound(bound_i_) && bound_pts_[bound_i_] <= ms)
+        bound_i_++;
     char b[96];
     snprintf(b, sizeof b, "seek %lld: from record %zu (pts %u)", (long long)ms, next_,
              idx_.recs.empty() ? 0u : idx_.recs[next_].pts_ms);
@@ -168,6 +190,13 @@ void Player::show(Staged &s, int64_t now)
     out_->commit();
     shown++;
     last_shown_pts = s.pts;
+    while (bound_i_ < rec_bounds_.size() && resolve_bound(bound_i_) && s.pts >= bound_pts_[bound_i_]) {
+        char b[96];
+        snprintf(b, sizeof b, "{\"ev\":\"chunk_end\",\"rec_end\":%u,\"pts\":%lld}", (unsigned)rec_bounds_[bound_i_],
+                 (long long)s.pts);
+        emit_(b);
+        bound_i_++;
+    }
     if (running()) {
         late_sum_ += (double)(pos(now) - s.pts);
         late_n_++;
@@ -366,6 +395,9 @@ bool Player::command(const std::string &line, int64_t now)
             paused_ = false;
             elapsed_ = frozen_, mono_ = now;
         }
+    } else if (cmd == "chunk" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {
+        if (a > 0 && (rec_bounds_.empty() || (uint64_t)a > rec_bounds_.back()))   /* in order; a repeat is ignored */
+            rec_bounds_.push_back((uint32_t)a);
     } else if (cmd == "seek" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {
         seek(a, now);
     } else if (cmd == "video" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {

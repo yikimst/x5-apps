@@ -208,6 +208,7 @@ class Model {
         } else if (m.ev === 'state') {
             const was = this.state;
             this.state = String(m.state || 'idle');
+            this.buffering = m.buffering === true;   // 0.1.24: waiting for the sound (the picture waits too): loading, not a pause
             if (typeof m.pct === 'number') this.pct = m.pct;
             // another video than the one asked (the daemon's own, after an app restart): title and channel from a list;
             // either way the daemon's title wins unless it is only the id (said while preparing)

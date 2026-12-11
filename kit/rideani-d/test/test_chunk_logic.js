@@ -6,9 +6,9 @@ const { Daemon, isLib } = A;
 const ID = 'lib-3';
 assert.strictEqual(isLib(ID), true, 'lib-3 must be a library id');
 const CH = [
-    { file: '000000.m4a', start_ms: 0, dur_ms: 11925 },
-    { file: '000001.m4a', start_ms: 11925, dur_ms: 11989 },
-    { file: '000002.m4a', start_ms: 23914, dur_ms: 6122 },
+    { file: '000000.m4a', start_ms: 0, dur_ms: 11925, rec_end: 100 },
+    { file: '000001.m4a', start_ms: 11925, dur_ms: 11989, rec_end: 200 },
+    { file: '000002.m4a', start_ms: 23914, dur_ms: 6122, rec_end: 300 },
 ];
 function fake(chunks, over) {
     const cur = { id: ID, dir: '/c/lib-3', chunks: chunks || [], durationMs: 30036 };
@@ -101,14 +101,22 @@ return_(P.libBoundary.call(d)).then(() => {
                     d5.total = 11989; // (the chunk player's own total)
                     P.onTime.call(d5, { elapsed: 1000, total: 11989 });
                     assert.strictEqual(d5.elapsed, 12925, 'chunk clock + base');
-                    // near the chunk end: boundary (switch since the next chunk is missing? here it is present)
-                    const d6 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914 });
+                    // 0.1.24: the boundary is anidec's chunk_end report (onChunkEnd), not the clock: a clock near the end does nothing
+                    const d5b = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914 }); d5b.total = 11989;
+                    P.onTime.call(d5b, { elapsed: 11700, total: 11989 });
+                    assert.deepStrictEqual(d5b.calls, [], 'no switch from the clock');
+                    // the report of the chunk's end: the next chunk is there, so the switch
+                    const d6 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 });
                     d6.total = 11989;
-                    P.onTime.call(d6, { elapsed: 11700, total: 11989 });
+                    P.onChunkEnd.call(d6, 200);
                     assert.deepStrictEqual(d6.calls, [['switchToFull']]);
-                    const d7 = fake(CH.slice(0, 2), { elapsed: 0, chunkBase: 11925, chunkEnd: 23914 }); d7.total = 11989;
-                    // 0.1.21: the boundary is libSwitchMs (300) before the chunk's end, so the wait starts there, at the picture's clock
-                    P.onTime.call(d7, { elapsed: 11700, total: 11989 }); assert.deepStrictEqual(d7.calls, [['waitFull', 23625]]); console.log('ALL PASS (logic)');
+                    // the report of the chunk's end, the next one not there yet: the picture waits for it at that point
+                    const d7 = fake(CH.slice(0, 2), { elapsed: 23914, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 }); d7.total = 11989;
+                    P.onChunkEnd.call(d7, 200); assert.deepStrictEqual(d7.calls, [['waitFull', 23914]]);
+                    // an old or other chunk's end: nothing
+                    const d8 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 }); d8.total = 11989;
+                    P.onChunkEnd.call(d8, 100); assert.deepStrictEqual(d8.calls, []);
+                    console.log('ALL PASS (logic)');
                 });
             });
         });

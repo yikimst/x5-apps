@@ -406,6 +406,39 @@ void test_playback(const std::string &d)
            (unsigned long long)r.p->dropped, (unsigned long long)r.p->decoded);
 }
 
+/* 0.1.24: chunk_end is reported once per boundary, when the frame at or past it is shown; a seek past boundaries
+ * does not report them; a boundary given later still counts */
+void test_chunk_end(const std::string &d)
+{
+    Rig r(d);
+    auto last_ce = [&r]() {
+        for (size_t i = r.events.size(); i-- > 0;)
+            if (r.events[i].find("chunk_end") != std::string::npos)
+                return r.events[i];
+        return std::string();
+    };
+    r.cmd("chunk 31");    /* the first 31 records (the picture up to about 1 s) */
+    r.cmd("chunk 61");
+    r.cmd("chunk 61");    /* a repeat: ignored */
+    r.clock(0);
+    r.run(1500);
+    assert(r.count("chunk_end") == 1);
+    assert(last_ce().find("\"rec_end\":31") != std::string::npos);
+    r.run(1000);
+    assert(r.count("chunk_end") == 2);
+    assert(last_ce().find("\"rec_end\":61") != std::string::npos);
+    /* a seek past both: nothing more is reported for them */
+    r.cmd("seek 2500");
+    r.run(300);
+    assert(r.count("chunk_end") == 2);
+    /* a new boundary after the seek is reported when the picture passes it */
+    r.cmd("chunk 100");
+    r.run(1500);
+    assert(r.count("chunk_end") == 3);
+    assert(last_ce().find("\"rec_end\":100") != std::string::npos);
+    printf("  chunk_end ok\n");
+}
+
 /* idle: 60 s paused (or video 0) flushes the decoder, which ends its MSDK
  * session; the picture and the process stay; resume seeks to the paused
  * position, a seek or video 1 seeks anyway */
@@ -660,6 +693,7 @@ int main()
         write_file(d + "/index.bin", index_bytes(s, s.recs.size()));
         test_playback(d);
         test_idle(d);
+        test_chunk_end(d);
     }
     test_review_fixes(tmpdir(), s);
     test_tail(tmpdir(), s);

@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, 'test_sync_sim.js'), 'utf8');
 const cut = src.indexOf('\nasync function main()');
-const M = new Function('require', '__dirname', src.slice(0, cut) + '\nreturn { world, run, CH, TOTAL, now: () => now };')(require, __dirname);
+const M = new Function('require', '__dirname', src.slice(0, cut) + '\nreturn { world, run, CH, TOTAL, now: () => now, boundaryEnds };')(require, __dirname);
 const { world, run, CH, TOTAL } = M;
 
 let epoch = 0;   // each seek starts a new epoch: a repeat across a seek is the seek's own doing, not a boundary's
@@ -15,6 +15,7 @@ async function seekTo(d, ms, playMs) {
     d.sim.inSeek = true;   // a seek's own replay of its chunk is expected; only the boundaries' restarts count
     const p = d.seek(ms);
     d.sim.truth = ms;
+    d.sim.rep = M.boundaryEnds().filter((e) => e <= ms).length;   // the ends past the seek are still to come
     let worst = await run(d, 1000, 0, '  seek ' + ms);
     await p;
     d.sim.inSeek = false;

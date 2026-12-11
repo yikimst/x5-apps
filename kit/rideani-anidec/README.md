@@ -197,3 +197,13 @@ order, timestamps and planes are right.
 - **테스트 추가** (`test/player_test.cpp`): 큰 화면의 축소 범위와 손상된 index 개수를 검사합니다. 빈 파일 `fwrite`의 UBSan 경고(테스트만)를 고쳤습니다.
 
 확인: 호스트 `make test`와 ASan/UBSan(`-fsanitize=address,undefined`) 모두 통과. `main.cpp`, `decoder_msdk.cpp`, `nal_reader.cpp`는 `-fsyntax-only -Werror`로 확인했습니다. 확인 안 됨: 하드웨어 경로(CAR-ONLY), 재연결 시 종료 코드 5 처리(anid.js가 다시 시작하는지), 비블로킹 stdout의 실제 동작, 로그 회전.
+
+## 0.1.24: 음성 조각의 끝을 화면이 알림 (`chunk` / `chunk_end`, 프레임 개수 기준)
+
+- 데몬이 `chunk <rec_end>`를 보냅니다. `rec_end`는 그 조각까지 `index.bin`에 쓴 영상 레코드의 개수입니다(길이나 시간을 계산하지 않습니다). 같은 값은 한 번만 받고, 오름차순이어야 합니다.
+- 플레이어는 레코드 0 ~ `rec_end-1`의 가장 큰 pts(`bound_pts_`)를 구합니다. 화면에 그 이상의 프레임이 나가는 순간 `{"ev":"chunk_end","rec_end":N,"pts":P}`를 한 번 보냅니다. 시계가 아니라 프레임이 기준입니다.
+- 레코드는 색인이 가진 것만 셉니다. 아직 색인에 없는 레코드까지의 경계는 그 레코드가 들어온 뒤에 풀립니다.
+- 탐색(`seek`)은 탐색 위치 이전에 끝난 경계를 건너뜁니다. 건너뛴 경계는 다시 보고하지 않습니다.
+- `test/player_test.cpp`의 `test_chunk_end`: 한 번씩 보고, 중복 무시, 탐색 뒤 보고, 새 경계 보고를 확인합니다. `make test` 통과.
+- **바이너리**: `build/anidec`은 아직 예전 것입니다. WSL에서 `build_wsl.sh`로 다시 빌드해 `build/anidec`을 커밋해야 데몬이 이 이벤트를 받습니다.
+- 확인 안 됨: 차에서 화면 경계와 소리 파일 교체가 맞는지, 마지막 조각 뒤의 동작.

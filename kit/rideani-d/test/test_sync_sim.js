@@ -10,11 +10,14 @@ assert.strictEqual(isLib(ID), true);
 // the real 60-segment result of 0.1.20 (test data: 120170 ms of sound, 10 chunks)
 const DURS = [12160, 12949, 13909, 12736, 12629, 12352, 13632, 13141, 12181, 4480];
 const CH = [];
-{ let t = 0; DURS.forEach((d, i) => { CH.push({ file: String(i).padStart(6, '0') + '.m4a', start_ms: t, dur_ms: d }); t += d; }); }
+{ let t = 0; DURS.forEach((d, i) => { CH.push({ file: String(i).padStart(6, '0') + '.m4a', start_ms: t, dur_ms: d, rec_end: (i + 1) * 100 }); t += d; }); }
 const TOTAL = CH[CH.length - 1].start_ms + CH[CH.length - 1].dur_ms;
 let now = 1000000;
 Date.now = () => now;
 const P = Daemon.prototype;
+
+// 0.1.24: the chunk ends on the video's clock (what anidec reports as chunk_end, on the frame that passes each)
+function boundaryEnds() { let a = 0; return CH.map((c) => (a += c.dur_ms)); }
 
 function world(opts) {
     const sim = { file: null, p: 0, playing: false, truth: 0, avail: opts.avail || CH.length, log: [] };
@@ -47,6 +50,10 @@ function world(opts) {
 function step(d, dt) {
     now += dt;
     d.sim.truth += dt;   // the video runs on its own clock: the picture does not stop while the sound starts (playFile delay)
+    // anidec reports each chunk end as the picture passes it (once each; a seek sets the next one)
+    const ends = boundaryEnds();
+    d.sim.rep = d.sim.rep || 0;
+    while (d.sim.rep < ends.length && d.sim.truth >= ends[d.sim.rep]) { const r = CH[d.sim.rep].rec_end; d.sim.rep++; d.onChunkEnd(r); }
     if (d.sim.pending && now >= d.sim.pending.at) { d.sim.pending = null; d.sim.playing = true; const w = d.sim.waiters || []; d.sim.waiters = []; w.forEach((r) => r()); }
     if (d.sim.playing && !d.switching && !(d.replaying)) {
         d.sim.p += dt;

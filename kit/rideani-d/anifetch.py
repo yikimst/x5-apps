@@ -2308,12 +2308,12 @@ def _init_tracks(init):
     raise ValueError('video: no moov in the init segment')
 
 
-def hls_video(plist, d, get, on_progress, window=None, on_cut=None):
+def hls_video(plist, d, get, on_progress, window=None, on_cut=None, on_length=None):
     """the picture and the sound of a parsed playlist into d/video.h264, d/index.bin and d/audio.m4a (demux_video);
     returns (frames, bytes, max_ms). Raises HlsRefused (a stream we do not read), HTTPStatus / OSError (the network),
     ValueError (the stream)."""
     if plist['init'] is None:
-        return hls_ts_video(plist, d, get, on_progress, window, on_cut)
+        return hls_ts_video(plist, d, get, on_progress, window, on_cut, on_length)
     init = get(plist['init'])
     trks = _init_tracks(init)
     if sum(1 for x in trks if x['handler'] == b'vide') != 1 or any(x['handler'] not in (b'vide', b'soun') for x in trks):
@@ -2364,14 +2364,22 @@ def hls(a):
         def cut(e):   # 0.1.15: a sound chunk is ready (the daemon plays it; the first one is the head)
             if e['file'] == '000000.m4a':
                 emit(ev='audio_head', ms=e['dur_ms'])
-            emit(ev='chunk', file=e['file'], start_ms=e['start_ms'], dur_ms=e['dur_ms'])
-        frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress, window, cut)
+            emit(ev='chunk', file=e['file'], start_ms=e['start_ms'], dur_ms=e['dur_ms'], rec_end=e.get('rec_end', 0))
+        last = {'ms': dur_s * 1000}
+        def length(est_ms):   # 0.1.24: the length corrected as the picture is measured (about once a second of change)
+            if abs(est_ms - last['ms']) >= 1000:
+                last['ms'] = est_ms
+                emit(ev='meta', title=meta['title'], duration_s=est_ms / 1000.0, chapters=[])
+        frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress, window, cut, length)
     except HlsRefused as e:
         fail(f'{e.code}: {e}')
     except HTTPStatus as e:
         fail(f'video: segment HTTP {e.code}')
     except (OSError, ValueError) as e:
         fail(f'video: {e}')
+    # 0.1.24: the length is the picture's (the playlist's EXTINF can be ~5 % long): corrected when it differs
+    if ms and abs(ms - dur_s * 1000) > 1000:
+        emit(ev='meta', title=meta['title'], duration_s=ms / 1000.0, chapters=[])
     emit(ev='video', ms=ms, frames=frames, bytes=nbytes, pct=100)
     if os.path.exists(os.path.join(a.dir, 'audio', 'index.json')):   # chunks: the sound is all there (emitted as they came)
         n = 0
@@ -2781,7 +2789,7 @@ class TsAudio:
                 pass
 
 
-def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
+def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None, on_length=None):
     """the video and the sound of a playlist of MPEG-TS segments into d/video.h264, d/index.bin and d/audio.m4a;
     returns (frames, bytes, max_ms). Raises HlsRefused (no sound track), HTTPStatus / OSError (the network), ValueError
     (the stream)."""
@@ -2794,6 +2802,7 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
 
     def gate(entry):   # 0.1.20: the picture up to a sound chunk's end is written when that chunk exists
         vid.flush(entry['start_ms'] + entry['dur_ms'])
+        entry['rec_end'] = vid.count   # 0.1.24: the chunk's end as a count of picture records (what anidec reports against)
         if on_cut:
             on_cut(entry)
     aud = TsAudio(apart, os.path.join(d, 'audio'), gate)
@@ -2801,10 +2810,9 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
     waiting, waiting_bytes, base = [], 0, None
     # 0.1.14: --stream: a segment is fetched only while the window has room ahead of the playback position (the same
     # Window as the YouTube stream); window.fetched moves to each segment's end on the video's clock (from 0)
-    seg_end, acc = [], 0
-    for _, dur in plist['segments']:
-        acc += int(round(float(dur) * 1000))
-        seg_end.append(acc)
+    # 0.1.24: the window's clock is the picture's own (the frames written, ms from the stream's PTS), not the playlist's
+    # EXTINF sum: a playlist's EXTINF can run ~5 % long (a 120 s video listed as 127 s), which would put the window ahead
+    # of what is written and stop the fetch short of the playback position
 
     def route(kind, pts, payload):
         if kind == TS_VIDEO:
@@ -2843,12 +2851,20 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
             if aud.base is not None and aud.chunk_ms() >= CHUNK_MS:
                 aud.cut()
             if window is not None:
-                window.fetched = seg_end[k]
+                window.fetched = vid.max_ms   # written frames only (the gate's own clock): never ahead of what is there
             on_progress(vid.max_ms, vid.count, vid.pos)
+            if on_length is not None:
+                # 0.1.24: the length as the picture measures it so far: the playlist's EXTINF of the segments so far, scaled
+                # to the picture's time for them; the rest of the playlist keeps its EXTINF, scaled the same way
+                have = sum(dur for _, dur in plist['segments'][:k + 1])
+                total = sum(dur for _, dur in plist['segments'])
+                seen = max([vid.max_ms] + [ms for ms, _, _ in vid.pend])
+                if have > 0 and seen > 0:
+                    on_length(seen * total / have)   # ms: the picture's ms scaled by the playlist's seconds ratio
         if base is None:
             raise ValueError('ts: no PES')
+        vid.flush(float('inf'))   # the picture to its end (no more sound is coming): before the last chunk, so its rec_end is all of it
         aud.cut()
-        vid.flush(float('inf'))   # the picture after the last sound chunk's end (none more is coming)
         vid.header()
     finally:
         os.close(vfd)
@@ -2856,6 +2872,9 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
         aud.close()
     if vid.count == 0:
         raise ValueError('video: no frames')
+    # the real end: the last frame's start plus one frame (the playlist's EXTINF sum is not it)
+    fr = vid.fps()
+    vid.max_ms += round(1000 * fr.denominator / fr.numerator) if fr else 0
     if aud.rate is None or not aud.sizes:
         raise HlsRefused('unsupported', 'no sound track: the car plays the picture with audio.m4a')
     if not aud.cdir:   # 0.1.15: the chunks (audio/) are the sound; the whole audio.m4a only without them

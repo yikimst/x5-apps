@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.23';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.24';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -124,7 +124,7 @@ function defaults() {
         restreamMs: 10000,   // a catch-up restart at most this often
         ramBudget: 256 << 20, // bytes of RAM a stream may plan for (the unit's tmpfs is 256 MB)
         watchdogMs: 5000,
-        tickMs: 5000,
+                tickMs: 5000,
         availWaitMs: 5000,
         log: function (m) { console.log(new Date().toISOString() + ' ' + m); }
     };
@@ -3305,6 +3305,7 @@ Daemon.prototype.audioPathFor = function (ms, head) {
     if (ms >= k.endMs && !this.fullReady) this.log('chunk: ' + ms + ' ms is past the fetched sound (' + k.endMs + ' ms)');
     this.chunkBase = at.start_ms;
     this.chunkEnd = at.start_ms + at.dur_ms;
+    this.chunkRec = at.rec_end || 0;   // 0.1.24: the same chunk's end as anidec counts it (its picture records)
     this.headFile = true;
     this.head = null;
     this.playingFile = path.join(c.dir, 'audio', at.file);
@@ -3320,9 +3321,18 @@ Daemon.prototype.chunkCovers = function (ms) {
     const last = list[list.length - 1];
     return !!last && ms < last.start_ms + last.dur_ms;
 };
+// 0.1.24: the picture (anidec, on its frames) reached the end of the playing sound chunk: the next chunk starts now, the
+// sound file changes here. No clock: the chunk's end is anidec's report. Not while paused or waiting (onChunk does that)
+Daemon.prototype.onChunkEnd = function (rec) {
+    if (!this.cur || !isLib(this.cur.id) || this.switching || this.paused || this.headWait) return undefined;
+    if (!this.chunkRec || rec !== this.chunkRec) return undefined;   // an old or other chunk
+    return this.libBoundary().catch((e) => this.log('chunk: ' + e));
+};
 // a sound chunk came: the picture waits for it if it was waiting for the sound at this point
 Daemon.prototype.onChunk = function (c, m) {
-    (c.chunks || (c.chunks = [])).push({ file: String(m.file), start_ms: Number(m.start_ms) || 0, dur_ms: Number(m.dur_ms) || 0 });
+    const k = { file: String(m.file), start_ms: Number(m.start_ms) || 0, dur_ms: Number(m.dur_ms) || 0, rec_end: Number(m.rec_end) || 0 };
+    (c.chunks || (c.chunks = [])).push(k);
+    if (this.cur === c && isLib(c.id) && k.rec_end) this.toYtdec('chunk ' + k.rec_end);   // anidec reports this boundary
     // 0.1.18: the wait is for the next chunk (at the current chunk's end), not for the current one's time
     if (this.cur === c && this.headWait && this.chunkCovers(this.chunkEnd)) this.libBoundary().catch((e) => this.log('chunk: ' + e));
 };
@@ -3432,14 +3442,21 @@ Daemon.prototype.switchToFull = async function () {
 };
 // past the head before audio.m4a: pause the player and anidec at ms, buffering until onFullAudio switches
 Daemon.prototype.waitFull = function (ms) {
-    this.log('audio: past the head at ' + ms + ', waiting for audio.m4a');
+    this.log('audio: past the head at ' + ms + ', waiting for the sound');
     this.headWait = true;
     this.elapsed = ms;
     this.firstTime(ms);
     this.toYtdec('pause');
     this.checkBuffering();
     this.sawPlay = false;             // (STOP: PAUSE leaves the player playing; switchToFull plays the full file anyway)
+    // 0.1.24: the wait is for the next chunk's event (onChunk) or the fetch's end (end()): no clock. The buffering state
+    // (loading, not a pause) shows meanwhile
     return this.audio.button('STOP');
+};
+// 0.1.24: the video ended while the sound for the head wait never came: the play fails
+Daemon.prototype.headNoSound = function () {
+    this.log('head: the video ended and no sound came: the play fails');
+    return this.failPlayback('audio: no sound (the video ended)').catch((e) => this.log(e));
 };
 // anifetch.py into a fresh dir; resolves once playable (audio complete or its head, and startVideoMs of video,
 // or all of it), rejects if it ends before. Resolves with the head's ms when it starts on the head only, else null.
@@ -3525,10 +3542,14 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             if (child === this.fetcher) {
                 this.fetcher = null;
                 this.preparing = null;
+                if (done && why === 'exit 0' && this.headWait) return this.headNoSound();   // 0.1.24: the video ended, no sound came
                 if (done && why === 'exit 0') this.fetchedMs = Infinity;
                 else if (started && c.stream && this.restreamLater(err || why)) { /* the video again from where it plays */ }
                 else if (started && this.resumeFetch(id, dir, err || why)) { /* fetched again after a wait */ }
                 else if (started && !this.fullReady) { // playing the head: the rest of the audio never comes
+                    this.failPlayback('fetch: ' + (err || why)).catch((e) => this.log(e));
+                    return;
+                } else if (started && this.headWait) { // 0.1.24: the fetch ended while the sound is awaited: no retry left
                     this.failPlayback('fetch: ' + (err || why)).catch((e) => this.log(e));
                     return;
                 } else if (started) {
@@ -3978,10 +3999,6 @@ Daemon.prototype.onTime = function (v) {
     this.elapsed = v.elapsed;
     this.lastTickAt = Date.now();
     this.total = this.head || this.headFile ? (this.cur.durationMs || v.total) : v.total; // the head's own total is ~60 s
-    if (this.cur && isLib(this.cur.id) && this.chunkEnd !== undefined && this.chunkEnd !== null && v.elapsed >= this.chunkEnd - this.opts.libSwitchMs && !this.switching) {
-        this.libBoundary().catch((e) => this.log('chunk: ' + e));   // 0.1.15: the next chunk, or wait for it
-        return undefined;
-    }
     if (this.head && !this.fullReady && v.elapsed >= this.head.ms - this.opts.headMarginMs) {
         this.waitFull(v.elapsed).catch((e) => this.log(e));
         return;
@@ -4167,6 +4184,7 @@ Daemon.prototype.spawnYtdec = function (seekMs) {
         return this.anidecDied(null, 'spawn: ' + e.message);
     }
     this.child = child;
+    (c.chunks || []).forEach((k) => { if (k.rec_end) this.toYtdec('chunk ' + k.rec_end); });   // 0.1.24: the chunk ends so far
     this.lastProgress = Date.now(); this.played = 0;
     this.lastDecoded = -1;
     this.eof = false;
@@ -4209,6 +4227,8 @@ Daemon.prototype.onYtdecLine = function (child, l) {
         this.lastProgress = Date.now(); this.played = 0;
     } else if (m.ev === 'eof') {
         this.eof = true;
+    } else if (m.ev === 'chunk_end') {   // 0.1.24: the picture reached a sound chunk's end (anidec's own frame clock)
+        this.onChunkEnd(Number(m.rec_end));
     } else if (m.ev === 'error') {
         this.log('anidec error: ' + m.msg);
     }

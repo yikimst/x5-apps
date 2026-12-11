@@ -741,3 +741,35 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - `anid.js` `report()`: `anidec.log`의 마지막 300줄 앞에 `anidec.log.1`(anidec이 1 MiB를 넘을 때 옮겨 둔 파일)의 마지막 300줄을 붙이고, 끝 300줄만 보고서에 넣습니다. 회전 직후 현재 파일이 짧아도 직전 오류 문맥이 빠지지 않습니다.
 - VERSION과 `component.json`을 0.1.23으로 올렸습니다.
 - 확인 안 됨: 차에서 보고서가 `.1`을 포함해 전송되는지.
+
+## 0.1.24: 음성 조각을 기다리는 동안의 멈춤에 끝을 둠
+
+- 원인: 라이브러리 영상은 음성 조각(chunk)이 다음 경계까지 와야 넘어갑니다. 조각이 안 오면 `waitFull()`이 영상을 일시정지하고 STOP한 뒤 `headWait`를 켠 채 기다렸습니다. 그런데 기다리는 끝이 없었습니다. 감시(`watchdog`)는 `headWait` 중에는 아무것도 하지 않았고, fetch가 끝나도 `end()`는 "video incomplete" 오류만 보내고 대기는 그대로 두었습니다.
+- 변경 (`anid.js`): 대기는 시간으로 재지 않고 이벤트로만 끝납니다.
+  - 다음 조각이 오면 `onChunk` → `libBoundary`가 대기를 풉니다(기존 동작).
+  - fetch가 `done`(exit 0)으로 끝났는데 소리가 안 왔으면 `headNoSound()`가 재생을 실패시킵니다("audio: no sound (the video ended)").
+  - fetch가 오류로 끝나면 기존 재시도(`resumeFetch` / `restreamLater`)가 돌고, 재시도도 없으면 `failPlayback`으로 실패시킵니다(대기 중인 경우).
+  - 네트워크가 멈춘 경우의 시간 제한은 `anifetch.py`의 요청 타임아웃과 재시도가 맡고, 그 결과가 오류 이벤트로 올라옵니다. 데몬에는 시계로 기다리는 타이머가 없습니다.
+- 상태: 대기 중에는 여전히 `state: playing`, `buffering: true`를 보냅니다(0.1.24 이전과 같음). 실패하면 `error` 이벤트가 나갑니다.
+- 테스트: `test/test_head_wait.js` 신규(대기 중 시계 타이머가 없음, 영상이 끝났는데 소리가 없으면 실패). 기존 `test_chunk_logic`, `test_sync_sim`, `test_sync_seek`, `test_chunks`, `test_library_play`도 통과했습니다.
+- VERSION과 `component.json`을 0.1.24로 맞췄습니다.
+- 확인 안 됨: 차에서 멈춘 뒤 복구되거나 실패 문구가 나오는지. 실제 조각 데이터로 멈춤을 재현하는 테스트는 아직 없습니다(스텁 테스트만 있습니다).
+
+- 같은 0.1.24에 `anifetch.py`(TS 조각 경로, `hls_ts_video`)도 고쳤습니다.
+  - 원인: 플레이리스트 EXTINF 합계를 창의 `fetched` 시계로 썼습니다. 실제 테스트 세그먼트(60개)에서 EXTINF 합계는 127.085 s인데 영상 프레임과 소리는 약 120.2 s였습니다(약 5 % 과대). 창이 실제보다 앞서 받았다고 판단하는 오차가 긴 영상일수록 커집니다.
+  - 변경: 창의 `fetched`는 기록된 프레임의 시각(`vid.max_ms`, 게이트 통과분)으로 올립니다. 게이트 대기 중인 프레임까지 세면 창이 막혀 교착할 수 있어서 기록된 것만 셉니다.
+  - 길이: 끝 시각은 마지막 프레임 시작 + 한 프레임입니다. 시작 때 낸 EXTINF 길이와 1 s 이상 다르면 `meta`를 한 번 더 냅니다(같은 제목, 보정된 `duration_s`).
+  - 결과(실제 세그먼트): 메타 127.085 → 120.288 s, 영상 2883프레임(끝 120246 ms), 소리 조각 10개 끝 120170 ms. 창 20 s로 실시간 재생 중 `fetched − play`가 약 19 ~ 20 s를 유지했고 끝까지 받았습니다.
+  - 테스트: `test_hls_ts.py`, `test_hls.py`, `test_stream.py`, `test_anifetch.py` 통과.
+  - 확인 안 됨: 차에서 긴 영상의 정지가 사라지는지(4:43 정지의 직접 원인이라는 증거는 아직 없습니다). 데몬이 두 번째 `meta`의 길이로 재생 끝과 진행 바를 맞추는지는 차에서 확인해야 합니다(데몬의 `this.total`은 플레이어 값을 씁니다).
+- 길이를 조각마다 보정합니다(같은 0.1.24). 최초 m3u8의 EXTINF 합계로 시작하고, 조각 하나가 기록될 때마다 "지금까지 잰 영상 시각 ÷ 지금까지 조각들의 EXTINF 합 × 전체 EXTINF 합"으로 전체 길이를 다시 냅니다(약 1 s 이상 바뀔 때만 `meta`를 냅니다). 끝나면 마지막 프레임 기준 값으로 한 번 더 맞춥니다. 실제 세그먼트에서 127.085 → 121.888 → 120.534 → 120.288 s로 수렴했습니다. `hls_ts_video(on_length=...)`, `hls_video(on_length=...)`를 추가했습니다.
+- 청크 전환을 시계에서 떼어냈습니다(같은 0.1.24). 플레이어 시계로 `chunkEnd − 300 ms`에 전환하던 `onTime` 경로를 없애고, anidec이 보내는 `chunk_end`(영상 프레임이 조각 끝을 지나는 순간)로 전환합니다. 데몬은 조각의 끝을 `chunk <rec_end>`로 anidec에 넘깁니다. `rec_end`는 `anifetch.py`가 그 조각을 자를 때 쓴 영상 레코드 개수입니다(spawn 때 이미 있는 것 + 새 조각마다). 데몬은 길이로 끝을 계산하지 않습니다.
+  - `onChunkEnd(rec)`: 재생 중이고 `rec`가 현재 조각의 `rec_end`(`chunkRec`)일 때만 `libBoundary()`를 부릅니다. 다음 조각이 있으면 바로 전환, 없으면 `waitFull`로 `onChunk`를 기다립니다.
+  - 전환 때 소리 파일 교체는 `switchToFull`이 그대로 합니다. 플레이어에 파일을 넘긴 뒤의 시각은 실제로 잰 지연(`est`)으로 맞춥니다.
+  - 확인: `test_chunk_logic`(시계로는 안 바뀜, 끝 보고로 바뀜, 다음 조각 없으면 대기, 엉뚱한 끝 무시), `test_sync_sim`, `test_sync_seek`(시뮬레이션에 같은 `chunk_end`를 넣음), 나머지 테스트 통과.
+  - **확인 안 됨 (중요)**: 시뮬레이션에서 경계에서 바로 바꾸니 되돌아 탐색 한 번에서 플레이어가 파일 끝에서 잠깐 멈추는 경우(`dry 1`)가 생겼습니다. 전에는 300 ms 앞당기는 값이 이걸 막았습니다. 플레이어가 파일을 넘기는 데 걸리는 실제 지연 때문입니다. 그래서 이 방식은 "지연을 재서 보정"으로 해결되지 않고, 차에서 실제 지연을 잰 뒤 판단해야 합니다. 탐색 시뮬레이션 최대 오차는 0 → 200 ms로 늘었습니다(기준 300 ms 이내).
+  - 남은 상수: `libSwitchMs`(300)는 탐색이 경계 가까이면 바로 다음 조각으로 보내는 판단(`seekAudio`)에만 씁니다.
+  - anidec 바이너리를 다시 빌드해야 `chunk_end`가 옵니다(`kit/rideani-anidec/README.md`의 0.1.24).
+- 조각 끝의 단위를 바꿨습니다(같은 0.1.24): 시작 + 길이 ms 대신 `anifetch.py`의 영상 레코드 개수(`rec_end`)를 씁니다. `anifetch.py`는 조각을 자를 때 그 시점까지 쓴 레코드 수를 `chunk` 이벤트에 넣고, 마지막 조각 전에 영상 끝까지 써서 마지막 조각의 `rec_end`가 전체가 되게 했습니다(순서 변경: `vid.flush(inf)` → `aud.cut()`).
+  - 확인: `test_chunk_logic`(`rec_end` 기준 전환, 다음 조각 없으면 대기, 엉뚱한 경계 무시), `test_sync_sim`(dry 0, 최대 오차 0 ms), `test_sync_seek`(최대 오차 200 ms, 같은 조각 재시작 0), `test_hls_ts`, `test_hls`, `test_anifetch`, `test_library_play` 통과.
+  - 확인 안 됨: 차에서 확인. 특히 마지막 조각 뒤 동작은 기존 문제가 남아 있을 수 있습니다(다음 조각이 없어 대기로 들어갈 때).

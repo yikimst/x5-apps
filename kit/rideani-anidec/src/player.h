@@ -76,6 +76,15 @@ public:
 
     /* counters, for stats and tests */
     uint64_t decoded = 0, shown = 0, dropped = 0;
+    /* 0.1.24: the sound chunks' ends as counts of picture records (the daemon's `chunk <rec_end>` lines, ascending).
+     * A chunk ends when the picture passes the last of its records: once a shown frame is at or past the largest pts of
+     * those records, `chunk_end` is reported once for it. No clock: the frames decide. */
+    std::vector<uint32_t> rec_bounds_;
+    std::vector<int64_t> bound_pts_;   /* the picture time of each resolved bound */
+    size_t resolved_ = 0, pm_i_ = 0;   /* bounds resolved; records folded into pm_max_ */
+    int64_t pm_max_ = -1;
+    size_t bound_i_ = 0;               /* the next bound to report */
+    bool resolve_bound(size_t i);
     int64_t last_shown_pts = -1;
     bool eof_sent = false;
     /* Non-zero: main exits with it. kCodecFailed: the index's codec is not
