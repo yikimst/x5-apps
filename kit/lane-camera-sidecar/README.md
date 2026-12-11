@@ -1,5 +1,12 @@
 # lane-camera-sidecar
 
+## 작업 규칙 (모든 작업 전에 먼저 읽기)
+
+- 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
+- 바이너리를 바꿨다면 `tools/rebuild_ov.sh`로 다시 만들고, 패키지 루트 `lane-camera-sidecar`에 복사한 뒤 `cmp`로 같은 파일인지 확인한다.
+- 커밋 전에 `git status`로 바뀐 파일을 모두 확인한다. 커밋 메시지에는 버전과 변경 내용을 쓴다.
+- 대화 기록이 없어도 이 규칙은 그대로 따른다. 작업을 시작하기 전에 이 README를 다시 읽는다.
+
 네이티브 도구(tool) 컴포넌트입니다. 드라이브 레코더의 카메라 프레임(RAM, H.264)을 읽어
 차량 측방 존재 여부를 판정하고, 결과를 로컬 소켓으로 내보냅니다. 화면은 그리지 않습니다.
 화면은 별도 앱 `lane_change_alert`(JS)가 맡습니다.
@@ -1464,4 +1471,4 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 변경: 요청 로그를 `request on left, from now on (no backlog)`로 바꿨습니다. `apply_request`에서 쓰지 않는 `now` 인자를 뺐습니다.
 - 검사: `yolo_worker.cpp`와 `detect_inferencer.cpp`를 `-std=c++14 -Wall -Wextra -Werror`로 컴파일했습니다. `make host`와 `logic_test`도 통과합니다.
 - 확인 안 됨: 차에서 신호 직후 첫 경고까지 걸리는 시간(백로그가 없어져서 늦어질 수 있음), 그리고 새 바이너리로 실제 경고가 맞게 나오는지.
-
+- 0.1.97 로그 정리(같은 판): 50 샘플마다 찍던 `timing` 줄(디코드·추론 평균과 최댓값, GPU가 그림을 준 횟수, GPU가 그림을 못 준 이유, 그림 없는 이유)을 뺐습니다. `kStatEvery`와 그 집계 변수도 없앴습니다. `--bench-live`는 그대로입니다.

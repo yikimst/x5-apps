@@ -50,7 +50,6 @@ std::string engine_choice();
 extern unsigned long g_bench_live;
 
 constexpr size_t kSampleEvery = 3;     // every third picture of a pair: 15 -> 5 pictures per second
-constexpr unsigned long kStatEvery = 50;   // 0.1.43: timing window length (10 s at 5 fps)
 constexpr size_t kMaxPending = 6;      // samples waiting for the detector; when more, the oldest are dropped
 
 // One sampled picture of a pair: arrival time, stream index and Annex B bytes.
@@ -106,7 +105,7 @@ private:
     void process(const SampleJob &job, Blinker side);
     void sync_model();                      // 0.1.60: switch this worker's detector to the model the UI asked for
     FrameDecoder *pick_decoder();           // the decoder the UI's setting asks for, else the other one
-    void account(const SampleResult &r);   // 0.1.43: timing window on stderr
+    void account(const SampleResult &r);   // 0.1.44: the --bench-live run only (no timing logs since 0.1.97)
     void bench_report();                    // 0.1.44: statistics of the --bench-live run, exits after both pairs
 
     int pair_;
@@ -130,11 +129,5 @@ private:
     Blinker side_ = Blinker::None;
     unsigned long dropped_ = 0;
 
-    // 0.1.43: timing window (reset every kStatEvery samples)
-    unsigned long stat_n_ = 0, stat_ok_ = 0;
-    unsigned long stat_gpu_n_ = 0, stat_gpu_ok_ = 0;   // 0.1.67: GPU tries and GPU pictures in the timing window
-    std::map<std::string, unsigned long> stat_gpu_why_;   // 0.1.69: the GPU's no-picture reasons in the timing window
-    double stat_dec_sum_ = 0.0, stat_dec_max_ = 0.0, stat_inf_sum_ = 0.0, stat_inf_max_ = 0.0;
-    std::map<std::string, unsigned long> stat_why_;   // 0.1.63: no-picture reasons in the timing window
     std::vector<double> bench_dec_, bench_inf_;   // 0.1.44: every sample of the --bench-live run
 };

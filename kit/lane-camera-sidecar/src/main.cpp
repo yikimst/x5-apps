@@ -8,7 +8,7 @@
 // kept in a file (--fps-file) and loaded again at the next start.
 // 0.1.44: --bench-live N: the workers decode and infer on the live rolling stream as if a request were on, N samples
 // per pair, print the statistics and exit (benchmark on the unit; no UI needed).
-// 0.1.43: per-sample decode and inference timing printed to stderr every 50 samples (avg and max per window).
+// 0.1.43: per-sample decode and inference timing printed to stderr every 50 samples (avg and max per window); removed in 0.1.97.
 // lane-camera-sidecar 0.1.42: threads get a 1 MB stack by default (was 8 MB); with the page lock the stacks were resident in full.
 // 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
 // 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
