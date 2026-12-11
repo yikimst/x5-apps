@@ -27,30 +27,12 @@ const DIRS = [path.join(APP_ROOT, 'someipInterfaces'), path.join(__dirname, '..'
 // init run inline inside the app's promise chains next to the SDK's own SOME/IP
 // traffic. The SDK always calls them from a fresh setImmediate tick, one at a
 // time - do the same.
-// Two queues, still one call at a time: method calls and the set-up of a proxy for them (proxy, on, onAvailable:
-// the diagnostic link) go before the watch() set-ups waiting. An app that watches ten interfaces queues ~40 of
-// those at start, and every UDS request used to wait behind all of them. After URGENT_RUN urgent calls in a row a
-// set-up waiting goes next: an app with several UDS readers going at once (Live Data's engine page, Redline's
-// knock, gearbox and 12 V) can keep the urgent lane busy without a break, and its signals (rpm, gear) would start
-// late or never.
-const lanes = [[], []];         // [urgent, set-up]
-const URGENT_RUN = 4;
-let running = false, urgentRun = 0;
-function pump() {
-    if (running) return;
-    const setup = lanes[1].length > 0 && (!lanes[0].length || urgentRun >= URGENT_RUN);
-    const job = setup ? lanes[1].shift() : lanes[0].shift();
-    if (!job) return;
-    urgentRun = setup ? 0 : urgentRun + 1;
-    running = true;
-    setImmediate(() => {
-        let p;
-        try { p = Promise.resolve(job.fn()); } catch (e) { p = Promise.reject(e); }
-        p.then(job.resolve, job.reject).then(() => { running = false; pump(); });
-    });
-}
-function nativeTick(fn, urgent) {
-    return new Promise((resolve, reject) => { lanes[urgent ? 0 : 1].push({ fn, resolve, reject }); pump(); });
+let chain = Promise.resolve();
+function nativeTick(fn) {
+    const run = () => new Promise((resolve, reject) => setImmediate(() => { try { Promise.resolve(fn()).then(resolve, reject); } catch (e) { reject(e); } }));
+    const p = chain.then(run, run);
+    chain = p.catch(() => {});
+    return p;
 }
 
 function loadConfig(iface) {
@@ -87,7 +69,7 @@ async function watch(iface, instance, handlers, log, opts) {
         });
         for (const f of fields) {
             try {
-                await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => arrived(iface + '.' + f, handlers[f], v, log) }));
+                await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } }));
             } catch (e) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
@@ -105,12 +87,12 @@ async function watch(iface, instance, handlers, log, opts) {
 async function proxy(iface, instance) {
     if (!someip) throw new Error('someip native module not available');
     const cfg = loadConfig(iface);
-    return nativeTick(() => someip.buildProxy(cfg, String(instance)).then((p) => p.init().then(() => p)), true);
+    return nativeTick(() => someip.buildProxy(cfg, String(instance)).then((p) => p.init().then(() => p)));
 }
 
 /** Call a method on a proxy from proxy(); params = the method's argument struct. */
 function call(p, method, params, timeoutMs) {
-    return nativeTick(() => p.callMethod(method, params || {}, timeoutMs || 5000), true);
+    return nativeTick(() => p.callMethod(method, params || {}, timeoutMs || 5000));
 }
 
 /**
@@ -123,27 +105,15 @@ function set(p, field, value, timeoutMs) {
     return nativeTick(() => p.setValue(field, value, timeoutMs || 5000));
 }
 
-/**
- * Raw arrivals, counted before the handler runs: key -> { n, errs, lastErr, at }. A handler that throws is counted in
- * errs, so 'arrived but not counted by the app' and 'handler failed' can be told apart.
- */
-const arrivals = {};
-function arrival(key) { return arrivals[key] || (arrivals[key] = { n: 0, errs: 0, lastErr: '', at: 0 }); }
-function arrived(key, fn, v, log) {
-    const a = arrival(key);
-    a.n++; a.at = Date.now();
-    try { fn(v); } catch (e) { a.errs++; a.lastErr = String(e); if (log) log.warn(key + ': ' + e); }
-}
-
 /** Subscribe to a broadcast/event or field on a proxy from proxy(). */
 function on(p, name, fn, log) {
-    return nativeTick(() => p.subscribe({ name, onReceive: (v) => arrived(name, fn, v, log) }), true);
+    return nativeTick(() => p.subscribe({ name, onReceive: (v) => { try { fn(v); } catch (e) { if (log) log.warn(name + ': ' + e); } } }));
 }
 
 /** Availability of a proxy's provider; fn(bool) on every change. */
 function onAvailable(p, fn) {
-    return nativeTick(() => { try { return p.subscribeToAvailability((a) => fn(!!a)); } catch (e) { return null; } }, true)
+    return nativeTick(() => { try { return p.subscribeToAvailability((a) => fn(!!a)); } catch (e) { return null; } })
         .then(() => { if (p.isAvailable && p.isAvailable()) fn(true); });
 }
 
-module.exports = { watch, proxy, call, set, on, onAvailable, loadConfig, arrivals, hasNative: () => !!someip };
+module.exports = { watch, proxy, call, set, on, onAvailable, loadConfig, hasNative: () => !!someip };

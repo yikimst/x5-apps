@@ -34,6 +34,8 @@ const CLAIM = 9, TOUCH = 105, CLOSED = 106;
 // mgu-render/1 (mgu-store native/mgu-render/PROTOCOL.md)
 const X = { MODE: 0x4d520001, GRAB: 0x4d520002, READY: 0x4d520101, STATE: 0x4d520102, CCU: 0x4d520103 };
 const X_MODE_LAYER = 1;
+// IterioDev's numbers, which mgu-render/1 uses: pictures (premultiplied RGBA) and videos (PROTOCOL.md "Video")
+const PICTURE = 10, VIDEO = 13, DROP_VIDEO = 14;
 
 function msg(type, payload) {
     const len = payload ? payload.length : 0;
@@ -58,7 +60,7 @@ class RenderClient extends EventEmitter {
         this.placement = null;
         this.visible = false;
         this.inbuf = Buffer.alloc(0);
-        this.sent = { atlas: new Set(), ramp: new Set(), layer: new Set(), image: new Map() };
+        this.sent = { atlas: new Set(), ramp: new Set(), layer: new Set(), image: new Map(), video: new Map() };
         this.stats = null;
         this.waiting = false;        // a frame was sent, no tick back yet
         this.retry = null;
@@ -67,7 +69,6 @@ class RenderClient extends EventEmitter {
         this.claimed = null;         // the claims sent on this connection (JSON), null: none yet
         this.native = false;         // this connection speaks mgu-render/1 (X_READY came)
         this.info = null;            // X_READY: { touch, controller, frontGate }
-        this.area = null;            // X_READY: the app area { x, y, w, h } (screen px), null: not told
         this.onScreen = null;        // X_STATE: the renderer shows us (null: not told)
     }
 
@@ -78,11 +79,6 @@ class RenderClient extends EventEmitter {
         if (this.opts.file) {
             this.fd = fs.openSync(this.opts.file, 'w');
             this.connected = this.ready = true;
-            // testing: the screen another head unit's renderer tells (MGU_RENDERD_SCREEN=2880x960: iDrive 8)
-            const m = /^(\d+)x(\d+)$/.exec(process.env.MGU_RENDERD_SCREEN || '');
-            if (m) this.screen = { w: Number(m[1]), h: Number(m[2]) };
-            // as the car's renderer: touch routing on, so the kit runs the screen (tabs, no button bar)
-            this.touch = process.env.MGU_RENDERD_TOUCH !== '0';
             this._write(msg(M.HELLO, this._hello()));
             if (this.opts.native) { this.native = true; this._write(this._u32msg(X.MODE, [X_MODE_LAYER])); }
             setImmediate(() => this.emit('ready', this.screen));
@@ -100,7 +96,7 @@ class RenderClient extends EventEmitter {
             this._reset();
             this.inbuf = Buffer.alloc(0);   // (a message cut off with the last connection)
             s.setNoDelay && s.setNoDelay(true);
-            this.native = false; this.info = null; this.area = null; this.onScreen = null;
+            this.native = false; this.info = null; this.onScreen = null;
             this.claimed = null;
             this._write(msg(M.HELLO, this._hello()));
             // upstream renderers take these before READY; they are sent again once READY came
@@ -117,18 +113,9 @@ class RenderClient extends EventEmitter {
             const was = this.ready;
             this.connected = this.ready = this.native = false; this.sock = null; this.waiting = false; this.onScreen = null;
             if (was) { this.log.warn('renderd: connection closed'); this.emit('close'); }
-            if (!this.closed) this.retry = setTimeout(() => { this.retry = null; this.connect(); }, this.soon ? 0 : 3000);
-            this.soon = false;
+            if (!this.closed) this.retry = setTimeout(() => { this.retry = null; this.connect(); }, 3000);
         });
         return this;
-    }
-    /** A fresh connection at once: the renderer's READY again, with what it offers now (its capabilities are
-     * those of the moment it answered HELLO). */
-    reconnect() {
-        if (this.closed || !this.sock || !this.ready) return false;
-        this.soon = true;
-        this.sock.destroy();
-        return true;
     }
     /**
      * Have the iDrive controller to ourselves (the HMI ignores the knob, press and tilt while it
@@ -177,26 +164,10 @@ class RenderClient extends EventEmitter {
         if (this.sock) this.sock.destroy();
         if (this.fd !== null) { fs.closeSync(this.fd); this.fd = null; }
     }
-    _reset() { this.sent.atlas.clear(); this.sent.ramp.clear(); this.sent.layer.clear(); this.sent.image.clear(); this.waiting = false; }
+    _reset() { this.sent.atlas.clear(); this.sent.ramp.clear(); this.sent.layer.clear(); this.sent.image.clear(); this.sent.video.clear(); this.waiting = false; }
     _write(b) {
         if (this.fd !== null) { fs.writeSync(this.fd, b); return true; }
         return this.sock && this.connected ? this.sock.write(b) : false;
-    }
-    /* A buffer for one IMAGE message of `size` bytes: the one kept for that size once the socket has passed
-     * it on (a big picture every frame - DOOM's 1920 x 504 view - would otherwise leave two new copies of
-     * several MB a frame, which Node 8 frees late: the app's memory grows until the app manager stops it). */
-    _imageBuf(size) {
-        const pool = this.imgPool || (this.imgPool = new Map());
-        const free = this.fd !== null || !this.sock || this.sock.bufferSize === 0;
-        let b = free ? pool.get(size) : null;
-        if (!b) {
-            b = Buffer.allocUnsafe(size);
-            if (size >= 65536) {
-                if (pool.size >= 4) pool.delete(pool.keys().next().value);
-                pool.set(size, b);
-            }
-        }
-        return b;
     }
     _u32msg(type, arr) { const u = new Uint32Array(arr); return msg(type, words(u)); }
 
@@ -211,8 +182,6 @@ class RenderClient extends EventEmitter {
                 const caps = p.readUInt32LE(8);
                 this.native = true;
                 this.info = { touch: !!(caps & 1), controller: !!(caps & 2), frontGate: !!(caps & 4) };
-                // the app area (where the HMI leaves room for apps, in screen px): after the embed box
-                this.area = p.length >= 44 ? { x: p.readInt32LE(28), y: p.readInt32LE(32), w: p.readInt32LE(36), h: p.readInt32LE(40) } : null;
             } else if (type === E.READY) {
                 this.ready = true; this.errLogged = false;
                 this.screen = { w: p.readUInt32LE(4), h: p.readUInt32LE(8) };
@@ -315,15 +284,14 @@ class RenderClient extends EventEmitter {
     }
     /** upload a pixel image when this connection hasn't got its current version */
     _ensureImage(id) {
-        if (this.native) { if (!this.imgWarned) { this.imgWarned = true; this.log.warn('renderd: pixel images need the upstream dialect'); } return; }
         const im = rec.imageById.get(id);
         if (!im || !im.data) return;
         if (this.sent.image.get(id) === im.ver) return;
-        const n = im.w * im.h * 4, b = this._imageBuf(8 + 12 + n);
-        b.writeUInt32LE(M.IMAGE, 0); b.writeUInt32LE(12 + n, 4);
-        b.writeUInt32LE(id, 8); b.writeUInt32LE(im.w, 12); b.writeUInt32LE(im.h, 16);
-        Buffer.from(im.data.buffer, im.data.byteOffset, n).copy(b, 20);
-        this._write(b);
+        const head = Buffer.alloc(12);
+        head.writeUInt32LE(id, 0); head.writeUInt32LE(im.w, 4); head.writeUInt32LE(im.h, 8);
+        const px = Buffer.from(im.data.buffer, im.data.byteOffset, im.w * im.h * 4);
+        // mgu-render/1: a picture (drawn with Recorder.picture, op 18 there being `x y w h r id`), alpha premultiplied
+        this._write(msg(this.native ? PICTURE : M.IMAGE, Buffer.concat([head, px])));
         this.sent.image.set(id, im.ver);
     }
     _ensureLayer(id) {
@@ -338,6 +306,21 @@ class RenderClient extends EventEmitter {
     }
     dropLayer(id) {
         if (this.sent.layer.delete(id) && this.ready) this._write(this._u32msg(M.DROP_LAYER, [id]));
+    }
+
+    /**
+     * mgu-render/1: frames another program writes to `path` (/dev/shm/mgu-video-<name>), drawn with
+     * Recorder.video(id, ...). Sent once per connection and size (a resize drops videos); call again each frame.
+     */
+    video(id, path) {
+        if (!this.ready || !this.native || this.sent.video.get(id) === path) return;
+        const p = Buffer.alloc(4 + Buffer.byteLength(path) + 1);
+        p.writeUInt32LE(id, 0); p.write(path, 4);
+        this._write(msg(VIDEO, p));
+        this.sent.video.set(id, path);
+    }
+    dropVideo(id) {
+        if (this.sent.video.delete(id) && this.ready) this._write(this._u32msg(DROP_VIDEO, [id]));
     }
 
     /** Send a recorded frame (record.js Recorder). Returns false if not connected. */

@@ -14,3 +14,7 @@
 - 0.1.4: 왼쪽 메뉴(레일)에 Settings를 Now playing 아래에 추가해 별도 설정 화면(SETTINGS)을 엽니다. 상단 헤더(제목과 탭)를 없애고 RideTube처럼 화면 전체를 씁니다. MAIN 메뉴의 설정 목록은 이 화면으로 옮겼습니다.
 - 0.1.5: Settings(왼쪽 메뉴)에서 AniDownloader 서버 주소와 토큰을 입력합니다. 화면 키보드로 주소, 다음에 토큰을 받아 데몬(`library_settings`)에 저장합니다. 토큰은 데몬만 보관하고 앱에 돌아오지 않습니다. 나머지 설정 목록은 다시 MAIN 메뉴에 붙였습니다(0.1.4의 SETTINGS 화면 분리는 되돌림).
 - 0.1.6: 설정을 키트의 설정 목록(listSheet, 차의 Settings 시트와 같은 목록)으로 옮겼습니다. 왼쪽 메뉴 Settings를 누르면 이 목록이 열리고, 맨 아래 'AniDownloader server' 행에서 주소와 토큰을 입력합니다. 현재 주소는 행의 값으로 보입니다. MAIN 메뉴의 HMI 설정 목록은 뺐습니다.
+
+## 0.1.7
+
+- 키트 런타임을 RideTube의 것으로 맞췄습니다(display, canvas, gauges, mgu, record, renderd, sheet, signals, qr, fonts, parked 등 공용 파일, 새로 loop, life, toucharea). 앱 코드는 그대로이고 빌드 확인만 했습니다.
