@@ -1039,6 +1039,9 @@ mgu.run({
             else { cv.roundRect(x, y, TW, TH, 12, C.ph); tri(cv, x + TW / 2 + 2, y + TH / 2, 24, '#ffffff38'); }
             const lines = wrap(cv, String(r.title || ''));
             lines.forEach((l, k) => cv.text(l, x, y + TH + 32 + k * 30, 24, C.text, LITB));
+            // 0.1.18 diagnostic: the title's length, its first code, and its lines (remove when the cause is known)
+            const tt = String(r.title || '');
+            cv.text('DBG len=' + tt.length + ' c0=' + (tt.charCodeAt(0) || 0) + ' lines=' + lines.length + ' w=' + cv.textWidth(tt, 24, LITB), x + 6, y + 22, 16, '#ffff00', LIT);
             const my = y + TH + 32 + lines.length * 30 - 2;
             const meta = libSub(r);
             if (meta) cv.text(fit(cv, meta, 20, TW, LIT), x, my, 20, C.dim, LIT);
