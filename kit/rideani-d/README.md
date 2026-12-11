@@ -533,3 +533,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 받기는 아직 YouTube(yt-dlp)만 지원한다. 외부 m3u8 재생은 다음 버전에서 추가한다.
 - 확인 안 됨: 차에서의 설치, 영상, 소리.
 
+## 0.1.3: 설치 실패 수정 (oapgen.js 경로)
+
+- 원인: 스토어 설치 화면의 "file ../tools/oapgen/gen.js is missing". `component.json`의 `from`이 컴포넌트 폴더 밖(`../tools`)을 가리켰는데, 스토어는 그 경로를 찾지 못했습니다.
+- 변경: `kit/rideani-d/oapgen.js`를 `kit/tools/oapgen/gen.js`의 사본으로 두고, `from`을 `oapgen.js`로 바꿨습니다. 원본(`kit/tools/oapgen/gen.js`)은 그대로 둡니다.
+- 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.3으로 올렸습니다(`test_anid.js`가 두 값이 같은지 봅니다).
+- 확인 안 됨: 스토어 재설치 후 설치 완료 여부.
+
