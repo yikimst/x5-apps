@@ -83,7 +83,8 @@ void write_file(const std::string &p, const std::vector<uint8_t> &b)
 {
     FILE *f = fopen(p.c_str(), "wb");
     assert(f);
-    fwrite(b.data(), 1, b.size(), f);
+    if (!b.empty())
+        fwrite(b.data(), 1, b.size(), f);
     fclose(f);
 }
 
@@ -626,6 +627,26 @@ void test_vp9()
 
 }  // namespace
 
+/* review fixes: a picture bigger than MGVF's limits is scaled into them (not refused), and an index whose
+ * header count is larger than its records reads what is there, in batches (no buffer of the count). */
+void test_review_fixes(const std::string &d, const Stream &s)
+{
+    woc::Fit f = woc::fit_frame(0, 0, 3840, 2160, 1, 1, 2560, 1440, false, true);
+    assert(f.w % 2 == 0 && f.h % 2 == 0 && f.w <= 2048 && f.h <= 2048);
+    assert((size_t)f.w * f.h * 3 <= (12u << 20) && f.w >= 16 && f.h >= 16);
+    assert(f.w * 9 / 16 == f.h || f.w * 9 / 16 + 1 == f.h || f.w * 9 / 16 - 1 == f.h);
+    std::vector<uint8_t> b = index_bytes(s, s.recs.size());
+    const uint32_t huge = 0xfffffff0u;   /* the count the header claims */
+    b[16] = (uint8_t)huge, b[17] = (uint8_t)(huge >> 8), b[18] = (uint8_t)(huge >> 16), b[19] = (uint8_t)(huge >> 24);
+    write_file(d + "/bogus.bin", b);
+    Index idx;
+    std::string err;
+    assert(idx.open(d + "/bogus.bin", &err));
+    assert(idx.recs.size() == s.recs.size());
+    printf("  review fixes ok (picture %ux%u scaled in; index count %u with %zu records)\n", f.w, f.h, huge,
+           idx.recs.size());
+}
+
 int main()
 {
     const Stream s = make_stream(300);
@@ -640,6 +661,7 @@ int main()
         test_playback(d);
         test_idle(d);
     }
+    test_review_fixes(tmpdir(), s);
     test_tail(tmpdir(), s);
     test_idle_before_ready(tmpdir(), s);
     test_idle_owed_frame(tmpdir(), s);

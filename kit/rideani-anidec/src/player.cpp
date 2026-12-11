@@ -149,16 +149,19 @@ void Player::show(Staged &s, int64_t now)
 {
     /* The MGVF frame follows the decoder's (--no-upscale: the stream's size, a new SPS may change it). Here, not in
      * on_frame: frames of the old size may still be queued. */
-    if (fatal)
-        return;   /* a resize failed: the file is closed, main exits */
-    if (s.w != out_->w() || s.h != out_->h()) {
+    if (!out_->is_open() || s.w != out_->w() || s.h != out_->h()) {
         std::string err;
         if (!out_->resize(s.w, s.h, &err)) {
-            emit_("{\"ev\":\"error\",\"msg\":\"mgvf: " + err + "\"}");
-            log_("mgvf: " + err);
-            fatal = 2;
+            /* not fatal: this frame is dropped (the picture stays where it was), and the next one tries again */
+            if (err != show_err_) {
+                emit_("{\"ev\":\"error\",\"msg\":\"mgvf: " + err + "\"}");
+                log_("mgvf: " + err);
+                show_err_ = err;
+            }
+            pool_.push_back(std::move(s.i420));
             return;
         }
+        show_err_.clear();
         log_("frame " + std::to_string(s.w) + "x" + std::to_string(s.h) + ": the MGVF file follows");
     }
     memcpy(out_->begin(), s.i420.data(), s.i420.size());
@@ -172,12 +175,34 @@ void Player::show(Staged &s, int64_t now)
     pool_.push_back(std::move(s.i420));
 }
 
+/* The video file is the one the index was read for. The fetcher renames video.h264.part in place (same inode, the
+ * descriptor stays good); another inode means a new download replaced it: this process would read the old one's
+ * descriptor forever, so it exits (kVideoReplaced) and anid.js starts it again. */
+void Player::check_video(int64_t now)
+{
+    (void)now;
+    struct stat fst, pst;
+    if (video_fd_ < 0 || fstat(video_fd_, &fst) != 0)
+        return;
+    const std::string fin = dir_ + "/video.h264", part = dir_ + "/video.h264.part";
+    const std::string &p = stat(fin.c_str(), &pst) == 0 ? fin : part;
+    if (stat(p.c_str(), &pst) != 0)
+        return;
+    if (pst.st_dev == fst.st_dev && pst.st_ino == fst.st_ino)
+        return;
+    const std::string m = "video file replaced: restarting";
+    emit_("{\"ev\":\"error\",\"msg\":\"" + m + "\"}");
+    log_(m);
+    fatal = kVideoReplaced;
+}
+
 bool Player::feed_one(int64_t now)
 {
     if (next_ >= idx_.recs.size()) {
         if (end_since_ < 0 || now - last_poll_ >= 250) {
             last_poll_ = now;
             idx_.refresh();
+            check_video(now);
         }
         if (next_ >= idx_.recs.size()) {
             if (end_since_ < 0)
@@ -186,7 +211,24 @@ bool Player::feed_one(int64_t now)
         }
     }
     end_since_ = -1;
+    if (fatal)
+        return false;
     const IndexRec &r = idx_.recs[next_];
+    if (r.size > kMaxAu) {
+        /* a damaged record: its bytes are not read (au_ would be that big); the next keyframe resyncs */
+        log_("record " + std::to_string(next_) + ": " + std::to_string(r.size) + " bytes, over the limit: skipped");
+        resync_ = true;
+        next_++;
+        return true;
+    }
+    if (resync_) {
+        /* after a decode error the references are gone: nothing but a keyframe goes to the decoder */
+        if (!r.key) {
+            next_++;
+            return true;
+        }
+        resync_ = false;
+    }
     struct stat st;
     if (fstat(video_fd_, &st) != 0 || (uint64_t)st.st_size < r.pos + r.size)
         return false;   /* the index has it, the video is still coming */
@@ -208,6 +250,7 @@ bool Player::feed_one(int64_t now)
     std::string err;
     if (!dec_->feed(au_.data(), au_.size(), pts, picture, [&](const woc::VideoFrame &f) { on_frame(f, now); },
                     &err)) {
+        resync_ = true;   /* the next keyframe, not the frames that refer to this one */
         if (err != last_err_)
             log_("decode: record " + std::to_string(next_ - 1) + ": " + err);
         last_err_ = err;

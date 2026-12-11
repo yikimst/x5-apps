@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <algorithm>
 #include <string.h>
 #include <unistd.h>
 
@@ -54,20 +55,28 @@ bool Index::refresh()
     if (fd_ < 0 || pread(fd_, c, 4, 16) != 4)
         return false;
     const uint32_t n = le32(c);
-    if (n <= recs.size())
-        return false;
-    /* Only records fully on disk; the count may run ahead of them. */
-    std::vector<uint8_t> buf((n - recs.size()) * kRec);
-    const ssize_t got = pread(fd_, buf.data(), buf.size(), (off_t)(kHead + recs.size() * kRec));
-    if (got <= 0)
-        return false;
-    const size_t whole = (size_t)got / kRec;
-    for (size_t i = 0; i < whole; i++) {
-        const uint8_t *p = &buf[i * kRec];
-        recs.push_back(IndexRec{le32(p), le64(p + 4), le32(p + 12), p[16]});
+    /* Read in batches: a count the file does not hold (a torn or damaged header) costs no more than the bytes
+     * there are, not a buffer of n records (up to 4 G x 17 bytes before). Only whole records are taken; the
+     * count may run ahead of the records on disk. */
+    const size_t kBatch = 4096;
+    bool grew = false;
+    while (recs.size() < n) {
+        const size_t want = std::min<size_t>(n - recs.size(), kBatch);
+        std::vector<uint8_t> buf(want * kRec);
+        const ssize_t got = pread(fd_, buf.data(), buf.size(), (off_t)(kHead + recs.size() * kRec));
+        if (got <= 0)
+            break;
+        const size_t whole = (size_t)got / kRec;
+        for (size_t i = 0; i < whole; i++) {
+            const uint8_t *p = &buf[i * kRec];
+            recs.push_back(IndexRec{le32(p), le64(p + 4), le32(p + 12), p[16]});
+        }
+        grew = grew || whole > 0;
+        if (whole < want)
+            break;
     }
     clean_.resize(recs.size(), -1);
-    return whole > 0;
+    return grew;
 }
 
 uint32_t nal_types(const uint8_t *p, size_t n)

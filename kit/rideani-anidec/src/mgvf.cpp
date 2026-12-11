@@ -13,10 +13,9 @@ namespace anidec {
 bool Mgvf::open(const char *path, uint32_t w, uint32_t h, int nslot, std::string *err, std::string *warn,
                 uint32_t seq)
 {
-    close();
     if (w % 2 || h % 2 || w < 16 || h < 16 || w > 2048 || h > 2048) {
         *err = "frame size must be even, 16..2048";
-        return false;
+        return false;   /* the old mapping, if any, stays valid */
     }
     if ((size_t)w * h * 3 > kMgvfAppLimit) {
         *err = "frame size over the renderer's 12 MiB per-app video limit";
@@ -26,6 +25,7 @@ bool Mgvf::open(const char *path, uint32_t w, uint32_t h, int nslot, std::string
         *err = "nslot must be 1..4";
         return false;
     }
+    close();   /* from here on a failure leaves the file closed (is_open() false) */
     /* No link following: a planted symlink would make root write elsewhere. */
     int fd = ::open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {

@@ -16,7 +16,7 @@ function fake(chunks, over) {
         cur, gen: 1, chunkBase: 0, chunkEnd: null, playingFile: null, head: null, headFile: false,
         fullReady: false, headWait: false, elapsed: 0, stoppedAt: null, switching: false,
         paused: false, ticking: true, total: 30036, lastTickAt: Date.now(), tickWaiter: null,
-        opts: { headMarginMs: 3000, tickGapMaxMs: 3000 }, log: () => {}, calls: [],
+        opts: { headMarginMs: 3000, libSwitchMs: 300, tickGapMaxMs: 3000 }, log: () => {}, calls: [],
         waitFull(ms) { this.calls.push(['waitFull', ms]); return Promise.resolve(); },
         switchToFull() { this.calls.push(['switchToFull']); return Promise.resolve(); },
         libBoundary: Daemon.prototype.libBoundary,
@@ -60,7 +60,9 @@ d = fake(CH.slice(0, 1), { headWait: true, elapsed: 11000, chunkEnd: 11925 });
 P.onChunk.call(d, d.cur, { file: '000001.m4a', start_ms: 11925, dur_ms: 11925 });
 assert.strictEqual(d.cur.chunks.length, 2);
 assert.deepStrictEqual(d.calls, [['switchToFull']]);
-assert.strictEqual(d.elapsed, 11925, 'the next chunk starts the play');
+// 0.1.21: no forced elapsed jump: the switch carries the next chunk's start (libNext), not the early clock
+assert.strictEqual(d.libNext, 11925, 'the next chunk starts the play');
+assert.strictEqual(d.elapsed, 11000, 'the clock is not moved by the boundary itself');
 // not covered yet (the chunk that came ends before chunkEnd): no switch
 d = fake([], { headWait: true, elapsed: 11000, chunkEnd: 11925 });
 P.onChunk.call(d, d.cur, { file: '000000.m4a', start_ms: 0, dur_ms: 11925 });
@@ -102,10 +104,11 @@ return_(P.libBoundary.call(d)).then(() => {
                     // near the chunk end: boundary (switch since the next chunk is missing? here it is present)
                     const d6 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914 });
                     d6.total = 11989;
-                    P.onTime.call(d6, { elapsed: 10000, total: 11989 });
+                    P.onTime.call(d6, { elapsed: 11700, total: 11989 });
                     assert.deepStrictEqual(d6.calls, [['switchToFull']]);
                     const d7 = fake(CH.slice(0, 2), { elapsed: 0, chunkBase: 11925, chunkEnd: 23914 }); d7.total = 11989;
-                    P.onTime.call(d7, { elapsed: 10000, total: 11989 }); assert.deepStrictEqual(d7.calls, [['waitFull', 21925]]); console.log('ALL PASS (logic)');
+                    // 0.1.21: the boundary is libSwitchMs (300) before the chunk's end, so the wait starts there, at the picture's clock
+                    P.onTime.call(d7, { elapsed: 11700, total: 11989 }); assert.deepStrictEqual(d7.calls, [['waitFull', 23625]]); console.log('ALL PASS (logic)');
                 });
             });
         });

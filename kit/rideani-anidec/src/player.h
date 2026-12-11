@@ -62,6 +62,7 @@ public:
     static const size_t kQueue = 3;        /* decoded frames held ahead */
     static const int kStatsMs = 2000;
     static const int kIdleMs = 60000;      /* paused this long: the decoder session closes */
+    static const uint32_t kMaxAu = 32u << 20;   /* a record bigger than this is damaged: skipped */
 
     Player(const std::string &dir, VideoDecoder *dec, Mgvf *out, Emit emit, Log log,
            std::function<double()> cpu_pct);
@@ -82,6 +83,8 @@ public:
      * put out none for kCodecProbe records (anid.js fetches the video again
      * as H.264). */
     static const int kCodecFailed = 4, kCodecProbe = 30;
+    /* 5: video.h264 was replaced by another file (a new download): the caller restarts anidec on it. */
+    static const int kVideoReplaced = 5;
     int fatal = 0;
 
 private:
@@ -101,6 +104,7 @@ private:
     void stats(int64_t now);
     void codec_failed(const std::string &msg);
     void close_idle(const char *why);
+    void check_video(int64_t now);
 
     std::string dir_;
     VideoDecoder *dec_;
@@ -124,6 +128,8 @@ private:
     int64_t end_since_ = -1;         /* every known record fed since then */
     uint64_t fed_ = 0;               /* records fed in all */
     bool closed_ = false;            /* idle: decoder flushed while paused, a seek before the next feed */
+    bool resync_ = false;            /* after a decode error or a damaged record: feed from the next keyframe only */
+    std::string show_err_;           /* the last MGVF resize error, logged once */
     int64_t idle_since_ = -1;        /* paused (or a seek while paused) since */
 
     bool has_clock_ = false, paused_ = false;

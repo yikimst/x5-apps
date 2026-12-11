@@ -122,6 +122,10 @@ struct Decoder::State {
     std::string error;               /* first hard error of the current call */
     int failed = 0;                  /* access units in a row that failed to decode */
     bool picture = true;             /* this call's frames get an atlas */
+    /* A sync wait failed: the GPU may still be writing the VPP output and the decode surfaces, so the session
+     * is closed (its tasks end with it) before anything reuses them. */
+    bool reset_pending = false;
+    bool va_up = false;              /* vaInitialize succeeded: vaTerminate is due */
 
     /* VP9: the plugin's CreatePlugin (dlopen'd once, never closed), and the
      * instance registered in the open session (a new one per session: the
@@ -165,7 +169,7 @@ Decoder::State::~State()
 {
     /* The session uses the VA display, so it closes first. */
     stop();
-    if (va) vaTerminate(va);
+    if (va && va_up) vaTerminate(va);
     if (fd >= 0) close(fd);
 }
 
@@ -255,6 +259,12 @@ void Decoder::State::access_unit(const AccessUnit &au, const FrameSink &cb)
             return;
         }
         if (r == Failed) {
+            if (reset_pending) {
+                reset_pending = false;
+                failed = 0;
+                stop();
+                return;
+            }
             if (++failed >= kFailLimit) {
                 failed = 0;
                 stop();
@@ -394,6 +404,7 @@ bool Decoder::State::start(const AccessUnit &au)
 
 void Decoder::State::stop()
 {
+    reset_pending = false;
     if (running) {
         MFXVideoDECODE_Close(session);
         MFXVideoVPP_Close(session);
@@ -491,7 +502,10 @@ bool Decoder::State::convert(mfxFrameSurface1 *in, const FrameSink &cb)
         return true;
     sts = MFXVideoCORE_SyncOperation(session, sync, kSyncTimeoutMs);
     if (sts != MFX_ERR_NONE)
+    {
+        reset_pending = true;
         return fail(mfx_error("MFXVideoCORE_SyncOperation", sts));
+    }
 
     /* The decode task finished before the VPP task that read its surface,
      * so its flags are set. */
@@ -509,7 +523,10 @@ bool Decoder::State::skip(mfxFrameSurface1 *out, mfxSyncPoint sync, const FrameS
 {
     const mfxStatus sts = MFXVideoCORE_SyncOperation(session, sync, kSyncTimeoutMs);
     if (sts != MFX_ERR_NONE)
+    {
+        reset_pending = true;
         return fail(mfx_error("MFXVideoCORE_SyncOperation", sts));
+    }
     VideoFrame f = {w, h, out->Data.Corrupted, ts_ms(out->Data.TimeStamp), nullptr, nullptr, 0};
     cb(f);
     return true;
@@ -552,6 +569,7 @@ bool Decoder::init(const char *dev, uint32_t out_w, uint32_t out_h, bool fill, b
         *err = std::string("vaInitialize: ") + vaErrorStr(vs);
         return false;
     }
+    s->va_up = true;
 
     /* Opened now to report a missing or refusing MSDK early; the first
      * sequence uses it. */

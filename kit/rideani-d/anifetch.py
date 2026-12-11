@@ -2392,7 +2392,7 @@ def hls(a):
 # the first PES of either kind, so the video and the sound start at the same ms.
 
 TS_SIZE = 188
-CHUNK_MS = 6000          # 0.1.12: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound
+CHUNK_MS = 12000         # 0.1.20: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound (was 6000)
 TS_WAIT_MAX = 32 << 20   # video held while no sound has come (bytes): past it the stream has no sound we read
 TS_CLOCK = 90000
 TS_VIDEO, TS_AAC = 0x1B, 0x0F
@@ -2618,6 +2618,8 @@ class TsVideo:
         self.w = self.h = 0
         self.count = self.pos = self.max_ms = 0
         self.ticks = []
+        self.pend = []        # 0.1.20: access units waiting for their sound chunk (ms, bytes, key), in stream order
+        self.started = False
         os.write(ifd, HDR.pack(b'MGYI', 1, 0, 0, 0, 0, 0, bytes(4)))
 
     def au(self, pts, data):
@@ -2632,19 +2634,30 @@ class TsVideo:
         if 8 in types:
             s, e = nals[types.index(8)]
             self.pps = b'\0\0\0\1' + bytes(data[s:e])
-        if self.count == 0 and not key:
+        if not self.started and not key:
             return
+        self.started = True
         out = bytes(data)
         if key and 7 not in types and 8 not in types and self.sps and self.pps:
             out = self.sps + self.pps + out
         ms = max(0, round((pts - self.base) * 1000 / TS_CLOCK))
-        self.max_ms = max(self.max_ms, ms)
-        os.write(self.vfd, out)
-        os.write(self.ifd, REC.pack(ms, self.pos, len(out), key))
+        self.pend.append((ms, out, key))   # 0.1.20: written by flush(), when the sound up to ms exists
         if len(self.ticks) < 60:
             self.ticks.append(pts)
-        self.pos += len(out)
-        self.count += 1
+
+    def flush(self, upto_ms):
+        """0.1.20: the waiting access units before upto_ms go to video.h264 and index.bin (the sound chunk that
+        covers them is cut). The player's picture is never ahead of its sound."""
+        n = 0
+        while n < len(self.pend) and self.pend[n][0] < upto_ms:
+            ms, out, key = self.pend[n]
+            n += 1
+            self.max_ms = max(self.max_ms, ms)
+            os.write(self.vfd, out)
+            os.write(self.ifd, REC.pack(ms, self.pos, len(out), key))
+            self.pos += len(out)
+            self.count += 1
+        del self.pend[:n]
 
     def fps(self):
         t = sorted(set(self.ticks))
@@ -2777,7 +2790,13 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
     apart = os.path.join(d, 'audio.raw.part')
     vfd = os.open(vpart, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     ifd = os.open(os.path.join(d, 'index.bin'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    vid, aud = TsVideo(vfd, ifd), TsAudio(apart, os.path.join(d, 'audio'), on_cut)
+    vid = TsVideo(vfd, ifd)
+
+    def gate(entry):   # 0.1.20: the picture up to a sound chunk's end is written when that chunk exists
+        vid.flush(entry['start_ms'] + entry['dur_ms'])
+        if on_cut:
+            on_cut(entry)
+    aud = TsAudio(apart, os.path.join(d, 'audio'), gate)
     split = TsSplitter()
     waiting, waiting_bytes, base = [], 0, None
     # 0.1.14: --stream: a segment is fetched only while the window has room ahead of the playback position (the same
@@ -2828,8 +2847,9 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
             on_progress(vid.max_ms, vid.count, vid.pos)
         if base is None:
             raise ValueError('ts: no PES')
-        vid.header()
         aud.cut()
+        vid.flush(float('inf'))   # the picture after the last sound chunk's end (none more is coming)
+        vid.header()
     finally:
         os.close(vfd)
         os.close(ifd)

@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -43,6 +44,11 @@
 namespace {
 
 int g_log = 2;   /* log fd; stderr until --log opens */
+std::string g_logpath;   /* --log's file; empty: stderr */
+int g_log_writes = 0;
+const off_t kLogMax = 1 << 20;   /* the log is moved to <file>.1 when it passes this (anidec.log grows per seek) */
+const size_t kOutMax = 1u << 20; /* stdout backlog (a full pipe): lines beyond this are dropped, logged */
+std::string g_out;               /* stdout lines not written yet (the pipe to anid.js is non-blocking) */
 
 const char kShmPath[] = "/dev/shm/mgu-video-rideani";
 
@@ -51,6 +57,28 @@ int64_t mono_ms()
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* The log file, opened for append; one over kLogMax is moved to <file>.1 first (one old copy is kept). */
+int open_log(const std::string &p)
+{
+    struct stat st;
+    if (stat(p.c_str(), &st) == 0 && st.st_size > kLogMax)
+        rename(p.c_str(), (p + ".1").c_str());
+    return open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+}
+
+void maybe_rotate()
+{
+    struct stat st;
+    if (g_logpath.empty() || fstat(g_log, &st) != 0 || st.st_size <= kLogMax)
+        return;
+    rename(g_logpath.c_str(), (g_logpath + ".1").c_str());
+    const int fd = open_log(g_logpath);
+    if (fd >= 0) {
+        close(g_log);
+        g_log = fd;
+    }
 }
 
 void log_line(const std::string &msg)
@@ -65,14 +93,51 @@ void log_line(const std::string &msg)
     std::string l = ts + msg + "\n";
     if (write(g_log, l.data(), l.size()) < 0) {
     }
+    if (++g_log_writes % 256 == 0)
+        maybe_rotate();
+}
+
+/* Writes what stdout takes now; the rest waits for poll (POLLOUT). A full pipe never blocks the decoder loop
+ * (the clock and the stdin commands are served meanwhile). false: stdout is gone. */
+bool flush_out()
+{
+    while (!g_out.empty()) {
+        const ssize_t n = write(1, g_out.data(), g_out.size());
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN)
+                return true;
+            if (errno == EPIPE)
+                _exit(0);
+            return false;
+        }
+        g_out.erase(0, (size_t)n);
+    }
+    return true;
 }
 
 void emit(const std::string &json)
 {
-    std::string l = json + "\n";
-    /* stdout is a pipe to anid.js: one write per line, never buffered. */
-    if (write(1, l.data(), l.size()) < 0 && errno == EPIPE)
-        _exit(0);
+    /* stdout is a pipe to anid.js: one line per event, written as soon as the pipe takes it */
+    if (g_out.size() + json.size() + 1 <= kOutMax) {
+        g_out += json;
+        g_out += '\n';
+    } else {
+        log_line("stdout backlog full: event dropped");
+    }
+    flush_out();
+}
+
+/* Before exit: the last events (an error line, the eof) get a short chance to reach the pipe. */
+void drain_out()
+{
+    for (int i = 0; i < 50 && !g_out.empty(); i++) {
+        if (!flush_out())
+            return;
+        if (!g_out.empty())
+            usleep(10000);
+    }
 }
 
 /* async-signal-safe: one line, then out, never a core */
@@ -157,6 +222,7 @@ int fail(const std::string &msg, int code)
         if (c == '"' || c == '\\') c = '\'';
     emit("{\"ev\":\"error\",\"msg\":\"" + m + "\"}");
     log_line("error: " + msg);
+    drain_out();
     return code;
 }
 
@@ -184,9 +250,11 @@ int run(int argc, char **argv)
     if (dir.empty())
         return fail("usage: anidec --dir <folder> --rect <W>x<H> [--fill] [--no-upscale] [--log <file>]", 2);
     if (!logpath.empty()) {
-        int fd = open(logpath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-        if (fd >= 0)
+        const int fd = open_log(logpath);
+        if (fd >= 0) {
             g_log = fd;
+            g_logpath = logpath;
+        }
     }
     log_line(std::string("anidec ") + ANIDEC_VERSION + " dir=" + dir + " rect=" + std::to_string(w) + "x" +
              std::to_string(h) + (fill ? " fill" : " fit") + (no_upscale ? " no-upscale" : ""));
@@ -205,15 +273,21 @@ int run(int argc, char **argv)
     anidec::Player player(dir, &dec, &out, emit, log_line, cpu_pct);
     cpu_pct();
     fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+    fcntl(1, F_SETFL, fcntl(1, F_GETFL) | O_NONBLOCK);
     std::string inbuf;
     for (;;) {
         const int wait = player.step(mono_ms());
-        if (player.fatal)
+        if (player.fatal) {
+            drain_out();
             return player.fatal;   /* the error event and log line are out */
-        struct pollfd p = {0, POLLIN, 0};
-        if (poll(&p, 1, wait) < 0 && errno != EINTR)
+        }
+        struct pollfd p[2] = {{0, POLLIN, 0}, {1, POLLOUT, 0}};
+        const nfds_t np = g_out.empty() ? 1 : 2;
+        if (poll(p, np, wait) < 0 && errno != EINTR)
             return fail(std::string("poll: ") + strerror(errno), 1);
-        if (!(p.revents & (POLLIN | POLLHUP | POLLERR)))
+        if (np == 2 && (p[1].revents & (POLLOUT | POLLERR | POLLHUP)) && !flush_out())
+            break;
+        if (!(p[0].revents & (POLLIN | POLLHUP | POLLERR)))
             continue;
         char b[4096];
         const ssize_t n = read(0, b, sizeof b);
@@ -240,6 +314,7 @@ int run(int argc, char **argv)
         if (inbuf.size() > 65536)
             inbuf.clear();   /* no newline in 64 KiB: not ours */
     }
+    drain_out();
     out.close();
     dec.d.shutdown();
     return 0;

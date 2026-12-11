@@ -35,6 +35,7 @@ public:
     uint8_t *begin();
     void commit();
     void close();
+    bool is_open() const { return head_ != nullptr; }
     uint32_t seq() const { return head_ ? head_->seq : 0; }
     uint32_t w() const { return w_; }
     uint32_t h() const { return h_; }

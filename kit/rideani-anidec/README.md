@@ -182,3 +182,18 @@ order, timestamps and planes are right.
 ## Dockerfile 줄바꿈 (버전 변경 없음)
 
 - `docker/Dockerfile`이 Windows 줄바꿈(CRLF)이라 Docker 빌드의 RUN 줄이 깨질 수 있어 LF로 고쳤습니다. 내용은 그대로입니다.
+
+## 0.1.22: 리뷰 수정 (영상 처리, 종료, 자원)
+
+코드 리뷰(2026-12-11)에서 나온 항목을 고쳤습니다. 차에서는 아직 확인하지 않았습니다. 이 절을 쓴 시점에 `build/anidec`은 예전 바이너리이므로, `build_wsl.sh`로 다시 빌드해서 `../rideani-d/build/anidec`에 복사한 뒤 함께 커밋해야 합니다.
+
+- **큰 화면에서 종료하지 않음** (`fit.h`, `mgvf.cpp`, `player.cpp`): `--no-upscale`에서 원본이 MGVF 한도(변 2048, w*h*3 12 MiB)를 넘으면 한도 안으로 줄입니다. 이전에는 프레임을 거부해서 anidec이 종료했습니다. `Mgvf::open`은 크기를 검사한 뒤에야 예전 매핑을 닫고, `is_open()`으로 닫힌 상태를 알 수 있게 했습니다. 리사이즈 실패는 그 프레임만 버리고 다음 프레임에 다시 시도합니다(이전에는 `fatal`로 종료).
+- **디코드 오류 뒤 키프레임까지 대기** (`player.cpp`): 디코드 실패 뒤에는 `resync_`가 켜져서, 다음 키프레임 전의 프레임은 디코더에 넣지 않습니다. 참조가 깨진 프레임이 계속 나오지 않습니다.
+- **GPU 동기화 실패 뒤 세션 다시 열기** (`decoder_msdk.cpp`): `SyncOperation`이 1초 안에 끝나지 않으면 `reset_pending`을 세우고, 세션을 닫은 뒤 다시 엽니다. GPU가 아직 쓰고 있는 VPP 출력 버퍼와 디코더 표면을 다음 호출이 재사용하지 않습니다.
+- **손상된 index와 record** (`index.cpp`, `player.cpp`): `refresh()`는 개수를 4096개씩 나눠 읽습니다(헤더 개수가 실제보다 크면 그만큼만 읽음, 이전에는 개수만큼 버퍼를 만들었습니다). record 크기가 32 MiB를 넘으면 건너뛰고 키프레임까지 대기합니다.
+- **video.h264 교체 감지** (`player.cpp`): 열린 파일의 inode가 `video.h264`(또는 `.part`)와 다르면 종료 코드 5(`kVideoReplaced`)로 끝납니다. 이전에는 지워진 파일의 디스크립터를 계속 읽었습니다. `.part`에서 `video.h264`로 이름을 바꾼 경우는 같은 inode라 바뀌지 않습니다.
+- **stdout이 막혀도 멈추지 않음** (`main.cpp`): stdout을 비블로킹으로 쓰고, 못 쓴 줄은 `poll(POLLOUT)`이 열릴 때 씁니다. 대기 줄이 1 MiB를 넘으면 그 이벤트를 버리고 로그에 남깁니다. 종료 전 `drain_out()`으로 마지막 오류 줄을 짧게 기다립니다.
+- **로그 회전** (`main.cpp`): `--log` 파일이 1 MiB를 넘으면 `<file>.1`로 옮기고 새로 씁니다(한 개만 보관).
+- **테스트 추가** (`test/player_test.cpp`): 큰 화면의 축소 범위와 손상된 index 개수를 검사합니다. 빈 파일 `fwrite`의 UBSan 경고(테스트만)를 고쳤습니다.
+
+확인: 호스트 `make test`와 ASan/UBSan(`-fsanitize=address,undefined`) 모두 통과. `main.cpp`, `decoder_msdk.cpp`, `nal_reader.cpp`는 `-fsyntax-only -Werror`로 확인했습니다. 확인 안 됨: 하드웨어 경로(CAR-ONLY), 재연결 시 종료 코드 5 처리(anid.js가 다시 시작하는지), 비블로킹 stdout의 실제 동작, 로그 회전.

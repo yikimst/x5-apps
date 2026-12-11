@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.19';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.23';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -93,6 +93,7 @@ function defaults() {
         skip: ['sponsor', 'selfpromo', 'interaction', 'intro'], // SponsorBlock categories skipped (the play's own `skip` wins)
         sbCategories: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], // looked up, sent in extras  // a prefetched stream lookup is used this long (anifetch: 30 min, URLs: ~6 h)
         headMarginMs: 1500,  // on the head file: wait for audio.m4a this close to the head's end
+        libSwitchMs: 300,    // 0.1.21: a library sound chunk's switch starts this close to its end (the next one from its start)
         tickGapMaxMs: 2000,  // no player time for longer = the car holds our sound: the clock stays where the times stopped
         audioRetryMs: 1000,  // the audio start (connect + playFile) failed: tried once more after this
         audioBusyWaitsMs: [1000, 2000, 3000, 4000],   // the car refused the route (E_NOT_POSSIBLE): asked again after each
@@ -3032,7 +3033,10 @@ Daemon.prototype.known = function () {
 Daemon.prototype.report = function (app, health) {
     const k = this.known(), salt = crypto.randomBytes(16).toString('hex');
     const red = (ls) => redactLog(ls.join('\n'), k, salt, this.opts.cacheDir).split('\n');
-    const anidec = tailLines(path.join(this.opts.logDir, 'anidec.log'), 300);
+    // 0.1.23: anidec.log.1 (the rolled copy, anidec's --log moves the file there past 1 MiB) comes first: right after a roll
+    // the current file alone may hold too little of the lead-up to a failure
+    const alog = path.join(this.opts.logDir, 'anidec.log');
+    const anidec = tailLines(alog + '.1', 300).concat(tailLines(alog, 300)).slice(-300);
     const hl = (health || []).map((h) => 'health ' + h.key + ' ' + (h.ok ? 'ok' : 'FAIL') + ' ' + h.text);
     const log = ['--- anidec.log, last ' + anidec.length + ' lines'].concat(anidec, ['--- rideani-d ' + VERSION + ', last ' + this.ring.length + ' lines'], this.ring,
         this.audio.diag.length ? ['--- someip'].concat(this.audio.diag) : [], hl.length ? ['--- health'].concat(hl) : []);
@@ -3324,14 +3328,18 @@ Daemon.prototype.onChunk = function (c, m) {
 };
 // the end of the current chunk: the next one plays from here when it is there, else the picture waits for it
 // 0.1.18: no next chunk and all of them are there = the video's end: nothing to switch to (the player runs out).
+// 0.1.21: the switch starts at the chunk's end, never before it: a switch that starts inside the old chunk played the
+// old chunk again from there (the restart storm the simulation test showed). The picture moves on with it, by at most
+// opts.libSwitchMs.
 Daemon.prototype.libBoundary = async function () {
     if (!this.cur) return undefined;
     if (!this.chunkCovers(this.chunkEnd)) {
         if (this.fullReady) return undefined;
         return this.waitFull(this.elapsed);
     }
-    // a wait that ended at a chunk's end goes on at the next chunk's start (the wait's own place is still in this chunk)
-    if (this.headWait && this.chunkEnd > this.elapsed) this.elapsed = this.chunkEnd;
+    // 0.1.21: the next chunk starts at this chunk's end, on the video's clock; the switch is started libSwitchMs
+    // early, which is about the player's own start delay (playFile), so the new file's 0 is the end when it plays
+    this.libNext = this.chunkEnd;
     return this.switchToFull();
 };
 // a seek in a library video: the chunk for ms plays when it is another one, then the player is set inside it
@@ -3340,8 +3348,25 @@ Daemon.prototype.seekAudio = async function (ms) {
     if (!this.fullReady && !this.chunkCovers(ms)) return this.waitFull(ms);   // not fetched that far yet: wait for it
     const prev = this.playingFile;
     this.audioPathFor(ms, false);
-    if (this.playingFile !== prev) await this.audio.replay(this.playingFile);
-    return this.audio.seek(this.localMs(ms));
+    // 0.1.21: a seek within libSwitchMs of this chunk's end (the start delay included) goes straight to the next chunk:
+    // the player would run out before a tick starts the switch (the simulation: dry stops at 1 ms before a boundary)
+    if (this.chunkEnd !== null && this.chunkEnd !== undefined && ms + this.opts.libSwitchMs >= this.chunkEnd && this.chunkCovers(this.chunkEnd)) {
+        this.libNext = this.chunkEnd;
+        return this.switchToFull();
+    }
+    if (this.playingFile === prev) return this.audio.seek(this.localMs(ms));
+    // 0.1.21: the new file's first ticks (its 0, before our seek lands) must not move the clock: switching holds them
+    this.switching = true;
+    try {
+        // the picture is at ms from now on; the new file starts a little later (playFile), so the player is set at
+        // where the picture is by then, not at ms (the car: sound a start-delay behind a seek's picture)
+        const t0 = Date.now();
+        await this.audio.replay(this.playingFile);
+        const at = Math.min(ms + (Date.now() - t0), this.chunkEnd - 1);
+        await this.audio.seek(this.localMs(at));
+        this.elapsed = at; this.lastTickAt = Date.now();   // the ticks held while switching would have said this
+        return undefined;
+    } finally { this.switching = false; }
 };
 // audio.m4a is complete. On the head: switch now; paused: resume() switches (as after a STOP mid-file)
 Daemon.prototype.onFullAudio = function () {
@@ -3378,12 +3403,16 @@ Daemon.prototype.switchToFull = async function () {
     // setTime is kept for when the sound comes back, so the place is where the times stopped (sampled before the
     // playFile, whose own reply can be slow while the times are dropped as the restart's)
     const held = Date.now() - this.lastTickAt > this.opts.tickGapMaxMs;
+    const next = this.libNext;   // 0.1.21: a library boundary's switch: the next chunk's start, not the early clock
+    this.libNext = null;
     let target;
     try {
-        await this.audio.replay(this.audioPathFor(held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt), false));
+        const est = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
+        await this.audio.replay(this.audioPathFor(next !== null && next !== undefined ? Math.max(est, next) : est, false));
         this.headFile = isLib(this.cur.id);
         if (gen !== this.gen) return undefined;
         target = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
+        if (next !== null && next !== undefined && target < next) target = next;
         if (this.total) target = Math.min(target, Math.max(0, this.total - 1000));
         await this.audio.seek(this.localMs(target));
     } catch (e) {
@@ -3949,7 +3978,7 @@ Daemon.prototype.onTime = function (v) {
     this.elapsed = v.elapsed;
     this.lastTickAt = Date.now();
     this.total = this.head || this.headFile ? (this.cur.durationMs || v.total) : v.total; // the head's own total is ~60 s
-    if (this.cur && isLib(this.cur.id) && this.chunkEnd !== undefined && this.chunkEnd !== null && v.elapsed >= this.chunkEnd - this.opts.headMarginMs && !this.switching) {
+    if (this.cur && isLib(this.cur.id) && this.chunkEnd !== undefined && this.chunkEnd !== null && v.elapsed >= this.chunkEnd - this.opts.libSwitchMs && !this.switching) {
         this.libBoundary().catch((e) => this.log('chunk: ' + e));   // 0.1.15: the next chunk, or wait for it
         return undefined;
     }

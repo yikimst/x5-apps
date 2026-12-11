@@ -11,6 +11,8 @@
 #define ANIDEC_FIT_H
 
 #include <stdint.h>
+#include <algorithm>
+#include <cmath>
 
 namespace woc {
 
@@ -62,6 +64,14 @@ inline Fit fit_frame(uint16_t cx, uint16_t cy, uint16_t cw, uint16_t ch, uint16_
         }
         if (f.pic_w < 16) f.pic_w = 16;   /* MGVF's smallest frame */
         if (f.pic_h < 16) f.pic_h = 16;
+        /* MGVF's largest (mgvf.h: sides 2048, 12 MiB of w*h*3): a bigger source is scaled down to it, and the
+         * renderer scales it up in the same place. Without this anidec refused the frame and exited. */
+        const double s = std::min(1.0, std::min(2048.0 / f.pic_w, std::min(2048.0 / f.pic_h,
+                         std::sqrt(12582912.0 / (3.0 * f.pic_w * f.pic_h)))));
+        if (s < 1.0) {
+            f.pic_w = fit_even(f.pic_w * s);
+            f.pic_h = fit_even(f.pic_h * s);
+        }
         f.w = f.pic_w, f.h = f.pic_h, f.pic_x = f.pic_y = 0;
     }
     return f;
