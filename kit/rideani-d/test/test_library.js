@@ -38,7 +38,8 @@ bad(() => L.checkToken('x'.repeat(257)), 'bad_settings');
 bad(() => L.checkToken(42), 'bad_settings');
 ok('checkToken rejects spaces, empty, too long, non-string');
 
-// not configured
+// not configured (the built-in server is the default when library.json is absent: cleared here for this check)
+lib.cfg = null;
 assert.deepStrictEqual(lib.status(), { configured: false, server: null });
 const notConfigured = failsWith(lib.series(0, 10), 'not_configured');
 const config = { server: 'https://ani.example.com/prefix/', token: 'tok-123' };

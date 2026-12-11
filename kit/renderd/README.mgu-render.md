@@ -1,5 +1,11 @@
 <!-- mgu-render's own README, from robertnisipeanu/mgu-store (native/mgu-render, 1d9dfec). In this repository it is built and installed as mgu-renderd: see README.md for the paths, units and the differences. -->
 
+## 필독: 배포 방식 (GitHub → MGU Store → 차)
+
+- GitHub에 올리면 MGU Store가 소스를 내려받아 **차에서 빌드하고 설치**합니다.
+- 그래서 저장소에 있는 소스가 곧 배포 내용입니다. 버전(`component.json`, `VERSION`)과 README 기록을 맞춰서 올립니다.
+- 주의: `component.json`이 `build/` 아래 파일을 패키지에 넣는 경우, 그 파일이 `.gitignore`로 빠져 있으면 Store가 설치를 끝낼 수 없습니다. 올리기 전에 확인합니다.
+
 # mgu-render
 
 The renderer for apps on the head unit: apps send draw commands (or pixels)

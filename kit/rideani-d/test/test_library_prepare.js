@@ -34,8 +34,8 @@ lib.prepare(42).then((r) => {
     assert.strictEqual(meta.title, 'Ep 3');
     assert.strictEqual(meta.durationMs, 8500);
     assert.ok(!fs.existsSync(path.join(d, 'playlist.m3u8.tmp')));
-    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(d, 'playlist.m3u8')).mode & 0o777, 0o600);
-    ok('prepare saves playlist.m3u8 and meta.json (0600, no tmp left)');
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.join(d, 'playlist.m3u8')).mode & 0o777, 0o644);   // 0.1.6: readable by the fetch uid
+    ok('prepare saves playlist.m3u8 and meta.json (0644, no tmp left)');
     playlistBody = M3U8.replace('#EXT-X-ENDLIST', '');
     return lib.prepare(42).then(() => { throw new Error('live must fail'); }, (e) => {
         assert.strictEqual(e.code, 'unsupported');

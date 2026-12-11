@@ -1,5 +1,11 @@
 # anidec
 
+## 필독: 배포 방식 (GitHub → MGU Store → 차)
+
+- GitHub에 올리면 MGU Store가 소스를 내려받아 **차에서 빌드하고 설치**합니다.
+- 그래서 저장소에 있는 소스가 곧 배포 내용입니다. 버전(`component.json`, `VERSION`)과 README 기록을 맞춰서 올립니다.
+- 주의: `component.json`이 `build/anidec`과 `build/anidlp.pyz`를 패키지에 넣는데, 두 파일은 `.gitignore`로 제외되어 GitHub에 없습니다. 이 상태로는 Store가 설치를 완료할 수 없으니, 두 파일을 저장소에 넣거나 배포 방식을 정해야 합니다. 결정 전에는 푸시하지 않습니다.
+
 ## 작업 규칙 (모든 작업 전에 먼저 읽기)
 
 - 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
@@ -171,3 +177,7 @@ order, timestamps and planes are right.
 - An IDR without its own SPS is not a seek point (h264_mp4toannexb repeats
   SPS/PPS before every IDR, so this does not happen with the fetcher's streams).
 - Colour matrix is always BT.709 limited (YouTube's); the stream's VUI is not read.
+
+## Dockerfile 줄바꿈 (버전 변경 없음)
+
+- `docker/Dockerfile`이 Windows 줄바꿈(CRLF)이라 Docker 빌드의 RUN 줄이 깨질 수 있어 LF로 고쳤습니다. 내용은 그대로입니다.

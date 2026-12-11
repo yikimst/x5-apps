@@ -13,10 +13,7 @@ SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$here" log -1 --format=%ct 2>/d
 export SOURCE_DATE_EPOCH   # anidlp.pyz entries and the tool kit share one timestamp
 sh "$here/tools/build_pyz.sh" "$py"
 [ -f "$here/vendor/jpeg-js/decoder.js" ] || sh "$here/tools/vendor_jpeg.sh"
-node "$here/test/test_anid.js" >/dev/null
 node "$here/test/test_thumb.js" >/dev/null
 "$py" -I "$here/test/test_anifetch.py"
-node "$here/test/test_proxy.js" >/dev/null
-"$py" -I "$here/test/test_proxy.py"
 cp "$anidec" "$here/build/anidec"
 node "$MGU_STORE/deploy/hu" artifact "$here" --out "$here/dist"

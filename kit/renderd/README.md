@@ -1,5 +1,11 @@
 # mgu-renderd: GPU renderer for the custom apps
 
+## 필독: 배포 방식 (GitHub → MGU Store → 차)
+
+- GitHub에 올리면 MGU Store가 소스를 내려받아 **차에서 빌드하고 설치**합니다.
+- 그래서 저장소에 있는 소스가 곧 배포 내용입니다. 버전(`component.json`, `VERSION`)과 README 기록을 맞춰서 올립니다.
+- 주의: `component.json`이 `build/` 아래 파일을 패키지에 넣는 경우, 그 파일이 `.gitignore`로 빠져 있으면 Store가 설치를 끝낼 수 없습니다. 올리기 전에 확인합니다.
+
 ## 작업 규칙 (모든 작업 전에 먼저 읽기)
 
 - 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.

@@ -136,6 +136,7 @@ mgu.run({
         const model = new Model((o) => ctl.send(o), JSON.parse(helloSent));
         // yt-dlp updates (the daemon fetches the newest yt-dlp release itself): the setting, told on connect and on a change
         model.anidlpAuto = settings.get('anidlp_auto') !== false;
+        model.onCacheCleared = (m) => flash(m.ok ? translate('Deleted videos: ') + m.n : translate('Could not delete the videos'));
         const proxySwitch = followStoreProxy(settings, model);   // the MGU Store's proxy for RideAni too (the address is the Store's)
         model.autoDl = Number(settings.get('auto_download')) || 0;   // (0.6.0) new Subscriptions videos kept on the car, on Wi-Fi
         settings.onChange((key, value) => { if (key === 'anidlp_auto') model.setYtdlpAuto(value !== false); proxySwitch(key, value); if (key === 'auto_download') model.setAutoDl(value); });
@@ -209,8 +210,16 @@ mgu.run({
         const flash = (text) => { note = { text, until: Date.now() + 4000 }; dirty = true; };
         // Settings (left menu): the kit's own settings list (listSheet, the same as the car's Settings sheet)
         function openSettings() {
-            const { listSheet } = require('./kit/sheet');
-            const sh = listSheet(settings, null, { version: APP_VERSION });
+            const { listSheet, cardSheet } = require('./kit/sheet');
+            // the app's own row at the bottom: a card asks first, then the daemon deletes the cache
+            const clearRow = {
+                label: translate('Delete all downloaded videos'), value: '',
+                open: () => cardSheet({ title: translate('Delete downloads'), heading: translate('Delete all downloaded videos?'),
+                    note: translate('Every video kept on the car that is not saved as a download goes. The one playing now stays.'),
+                    actions: [{ label: translate('Cancel'), run: () => 'close' },
+                        { label: translate('Delete'), color: '#c0392b', primary: true, run: () => { model.clearCache(); return 'close'; } }] }),
+            };
+            const sh = listSheet(settings, null, { version: APP_VERSION, extra: () => [clearRow] });
             sh.settings = true;
             ctx.display.openSheet(sh);
         }

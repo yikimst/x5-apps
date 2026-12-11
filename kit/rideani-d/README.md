@@ -1,5 +1,11 @@
 # rideani-d
 
+## 필독: 배포 방식 (GitHub → MGU Store → 차)
+
+- GitHub에 올리면 MGU Store가 소스를 내려받아 **차에서 빌드하고 설치**합니다.
+- 그래서 저장소에 있는 소스가 곧 배포 내용입니다. 버전(`component.json`, `VERSION`)과 README 기록을 맞춰서 올립니다.
+- 주의: `component.json`이 `build/anidec`과 `build/anidlp.pyz`를 패키지에 넣는데, 두 파일은 `.gitignore`로 제외되어 GitHub에 없습니다. 이 상태로는 Store가 설치를 완료할 수 없으니, 두 파일을 저장소에 넣거나 배포 방식을 정해야 합니다. 결정 전에는 푸시하지 않습니다.
+
 ## 작업 규칙 (모든 작업 전에 먼저 읽기)
 
 - 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
@@ -588,3 +594,97 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경: `anifetch.py`의 `hls_get`이 조각 요청에 브라우저 `User-Agent`를 붙입니다. 토큰은 0.1.9 규칙대로 라이브러리 서버 주소에만 붙습니다.
 - 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.10으로 올렸습니다.
 - 확인 안 됨: 차에서 재생 완료.
+
+## 0.1.11: 라이브러리 영상 파일을 재생 종료 시 삭제
+
+- 변경: `stop()`에서, 재생 중이던 라이브러리 항목(`lib-N`)의 받은 파일(`cache/lib-N`)을 지웁니다. 저장된 다운로드(`saved`)이거나, 같은 영상이 곧 다시 재생될 때(화질 변경, 반복)는 지우지 않습니다.
+- 이유: 받은 영상이 디스크에 쌓이지 않게 하기 위해서입니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.11로 올렸습니다.
+- 확인 안 됨: 차에서 재생 종료 후 `cache/lib-N`이 사라지는지, 화질 변경 시 다시 받는지.
+- 아직 안 한 것: 다운로드 후 재생을 조각 단위 스트리밍으로 바꾸는 작업(별도 버전 예정). 지금은 받은 뒤 재생하는 방식이 그대로입니다.
+
+## 0.1.12: 라이브러리 소리를 조각 파일로도 씀 (재생 구조 변경의 첫 단계)
+
+- 변경: `anifetch.py`의 MPEG-TS 경로(`hls_ts_video`)가 소리를 모아 약 12초 단위 파일 `audio/NNNNNN.m4a`로 자르고, 각 조각의 시작 시간(`start_ms`)과 길이(`dur_ms`)를 `audio/index.json`에 적습니다. 최종 `audio.m4a`는 아직 그대로 만듭니다. 데몬은 아직 조각을 쓰지 않습니다.
+- 확인: 샌드박스에서 ffmpeg로 만든 30초 테스트 스트림(H.264 + AAC, 6초 조각 5개)으로 시험했습니다. 조각 3개가 모두 오류 없이 디코딩되고 길이 합이 최종 소리 파일과 같습니다(30.04초).
+- 아직 안 한 것: 데몬이 조각을 재생 위치에 맞춰 바꿔 재생하는 것, 영상을 받으면서 재생하는 것, 재생 준비 조건을 바꾸는 것, 최종 `audio.m4a`를 없애는 것. 이 부분은 다음 버전에서 합니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.12로 올렸습니다.
+
+## 0.1.13: 재생 시간에 맞는 소리 조각 고르기 (함수와 테스트)
+
+- 변경: `anid.js`에 `chunkAt(chunks, ms)`를 추가했습니다. `audio/index.json`의 조각 목록과 영상 시간을 받아, 그 시간에 틀어야 할 조각 파일과 조각 안의 위치(`offsetMs`)를 돌려줍니다. `module.exports`에도 넣었습니다.
+- 테스트: `test/test_chunks.js` (`node test/test_chunks.js`). 샌드박스 테스트 스트림의 조각 목록으로 시험했고 통과했습니다.
+- 아직 연결 안 함: 재생기가 이 함수를 써서 조각을 바꾸는 부분은 아직 없습니다. 재생 쪽 연결은 차에서 확인하면서 진행합니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.13으로 올렸습니다.
+
+## 0.1.14: 라이브러리 MPEG-TS 조각 받기를 재생 위치에 맞춤 (`--stream`, 라이드튜브 방식)
+
+- 변경: `anifetch.py`의 `hls` 경로가 `--stream AHEAD,BEHIND`를 받으면 `Window`(라이드튜브 유튜브 스트림과 같은 클래스)로 조각 받기를 조절합니다. 재생 위치(`pos <ms>`, stdin)에서 AHEAD 이상 앞서 받지 않습니다. `--stream`이 없으면 예전처럼 전부 받습니다.
+- 확인: 샌드박스의 30초 테스트 스트림으로 시험했습니다. 재생 위치 0일 때 18초분(3개 조각)에서 멈추고, 위치 10초일 때 4개, 30초일 때 5개까지 받았습니다. 마지막 결과는 전부 받은 경우와 같습니다(750프레임, 같은 바이트 수).
+- 아직 안 한 것: 데몬(`anid.js`)이 라이브러리 항목에 `--stream`을 넘기고 `pos`를 보내는 것, 재생 준비 조건을 조각 기준으로 바꾸는 것, 조각 소리를 재생 위치에 맞춰 바꿔 끼우는 것, 받은 영상의 앞부분을 지우는 것.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.14로 올렸습니다.
+
+## 0.1.15: 라이브러리 영상을 받으면서 재생 (전체를 받은 뒤 재생 방식 폐기)
+
+- 변경(데몬, `anid.js`): 라이브러리 항목은 `hls` 작업에 `--stream`을 넘겨서 재생 위치 주변만 받습니다(라이드튜브 유튜브 스트림과 같은 방식). 소리는 전체 파일 대신 조각(`audio/NNNNNN.m4a`)으로 받고, 조각이 올 때마다 `chunk` 이벤트를 받아 목록에 넣습니다. 재생할 조각은 `audioPathFor`가 고르고, 조각 시작 위치만큼 시간을 보정합니다(`chunkBase`). 조각 끝에 오면 다음 조각으로 바꾸고, 다음 조각이 없으면 기다립니다(`waitFull`, 다음 조각이 오면 재개). 사용자가 위치를 옮기면 `seekAudio`가 조각을 골라 맞춥니다.
+- 변경(조각 받기, `anifetch.py`): 영상은 `video.h264`에 바로 씁니다(재생기가 자라는 파일을 읽을 수 있게). 라이브러리에서는 전체 `audio.m4a`를 만들지 않습니다. 조각이 생기면 `audio_head`(첫 조각 길이)와 `chunk` 이벤트를 냅니다.
+- 라이브러리에서 끊는 것: 재생 중 따라잡기(`catchUp`), 다시 받기(`restreamLater`, `resumeFetch`). 라이브러리 작업은 시작 위치를 받지 않아서 다시 받으면 처음부터 다시 받게 되므로 막았습니다.
+- 확인(샌드박스, ffmpeg로 만든 30초 테스트 스트림): 재생 위치 0에서 조각 1개와 3개 중 재생 위치에 맞춰 나옴, 전부 받으면 조각 3개(길이 합 30.04초), 모든 조각과 영상이 디코딩 오류 없이 읽힘, `video.h264`가 완성본과 같음(242657 바이트), 전체 `audio.m4a` 없음. `test/test_chunks.js` 통과.
+- 확인 안 됨(차에서 해야 함): 실제 MediaPlayer에서 조각 바꿔 끼우기가 끊김 없이 되는지, 조각 경계 시간 보정이 맞는지, anidec이 자라는 `video.h264`를 읽는지, 위치 옮기기(seek), 일시정지 후 재개, 재생 끝난 뒤 `cache/lib-N` 삭제.
+- 되돌리기: 문제가 생기면 0.1.14 커밋으로 되돌릴 수 있습니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.15로 올렸습니다.
+
+## 0.1.16: 재생이 끝나면 영상 파일 지우기 스위치 (앱 설정 `drop_after_play`)
+
+- 변경: 앱 설정(`drop_after_play`, 기본 켜짐)을 데몬이 받습니다(`{cmd: drop_after, on}`). 값은 `state/dropafter.json`에 저장되고, 켜져 있으면 재생이 멈출 때 저장된 다운로드가 아닌 영상의 파일을 지웁니다(라이브러리와 유튜브 모두). 꺼져 있으면 아무것도 지우지 않습니다.
+- 이전(0.1.11)에는 라이브러리 영상만 지웠습니다. 이제 설정으로 바꿀 수 있고, 기본값은 켜짐이라 같습니다. 유튜브 영상 폴더도 같은 설정을 따릅니다(꺼두면 기존 방식의 캐시 정리만 남습니다).
+- `CAPS`에 `drop_after`를 넣었습니다(앱이 이 기능이 있는지 확인).
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.16으로 올렸습니다.
+- 확인 안 됨: 차에서 설정을 끄고 켜는 것, 재생 종료 후 폴더 삭제 여부.
+
+## 0.1.17: 설정 스위치를 버튼으로 바꿈 (캐시 비우기 명령 `clear_cache`)
+
+- 변경: 0.1.16의 설정 스위치(`drop_after_play`)를 없앴습니다. 대신 앱 설정 아래의 버튼 "Delete all downloaded videos"가 `{cmd: clear_cache}`를 보냅니다. 데몬은 저장된 다운로드가 아니고, 지금 재생·준비·받는 중인 영상이 아닌 영상의 폴더를 모두 지우고 `cache_cleared {ok, n}`을 보냅니다(`clearCache`, 기존 정리 함수에 보관 개수 0을 준 것).
+- 자동 삭제: 0.1.11과 같이 라이브러리 영상은 재생이 멈추면 받은 파일을 지웁니다. 유튜브 영상은 0.1.16의 자동 삭제를 되돌려서 예전처럼 캐시 정리(LRU)만 합니다.
+- `CAPS`에 `clear_cache`를 넣었습니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.17로 올렸습니다.
+- 확인 안 됨: 차에서 버튼을 누른 뒤 캐시 폴더가 비는지, 재생 중인 영상이 남는지.
+
+
+## 테스트 정리 (버전 변경 없음)
+
+- YouTube/yt-dlp 전용 테스트 삭제: test_anid.js, live_stream.py, next_tvhtml5.json, search_tvhtml5.json, search_shorts_tvhtml5.json, test_proxy.py, test_proxy.js.
+- test_anifetch.py: yt-dlp/YouTube 클래스 삭제 (Dns, ClockWrong, CertTime, NoCaptions, Playable, InfoDir, Update, Online, CheckJson, Redirect, _Release).
+- test_stream.py: YouTube 기준 클래스 삭제 (FakeYt, PlanTests, Webm, FetchStream, _FileServer).
+- test_hls_ts.py: 원본 audio.m4a 비교 테스트를 청크 검사(test_sound_chunks_are_contiguous_aac)로 교체. 전체 오디오를 만들지 않음.
+- test_stream.py: cues_to_front 옵션이 없는 ffmpeg에서는 해당 WebM 테스트를 건너뜀 (ffmpeg_has_option).
+- test_anifetch.py test_audio_flatten: 기준을 조각난 복사본(a.m4a)이 아니라 클립 원본 오디오의 평면 m4a로 바꿨습니다. 조각난 복사본은 마지막 샘플이 1024 바이트로 부풀어 보이고, 원본과 flatten 결과는 1015 바이트로 같습니다. 앱 코드는 그대로입니다.
+
+## 0.1.18: 라이브러리 소리 조각 경계 수정
+
+- 영상 끝: 다음 조각이 없고 모든 조각이 받아졌으면 (`fullReady`) 대기하지 않고 플레이어가 끝나게 둡니다. 전에는 대기 상태로 멈출 수 있었습니다.
+- 대기 중 다음 조각이 오면 (`onChunk`) 현재 조각의 끝(`chunkEnd`)을 기준으로 봅니다. 전에는 현재 시각을 기준으로 봐서 같은 조각을 한 번 더 재생했습니다.
+- 대기가 조각 끝에서 끝났으면 다음 조각의 시작(`chunkEnd`)에서 이어 재생합니다.
+- `anid.js` VERSION, `BUILT` (2026-12-11), `component.json`을 0.1.18로 올렸습니다.
+- `test/test_chunk_logic.js`: 대기 중 다음 조각 도착, 영상 끝 케이스로 바꾸고 통과합니다.
+- 확인 안 됨: 차에서 조각 경계와 영상 끝 동작.
+
+## build.sh: 삭제한 테스트 빼기 (버전 변경 없음)
+
+- `build.sh`에서 `test/test_anid.js`, `test/test_proxy.js`, `test/test_proxy.py` 실행 줄 세 개를 뺐습니다. 이 파일들은 YouTube/yt-dlp 전용이라 삭제했습니다.
+- 남은 테스트: `test_thumb.js`, `test_anifetch.py`(`-I`).
+- 앱 코드와 버전은 바꾸지 않았습니다.
+
+## 셸 스크립트 줄바꿈 (버전 변경 없음)
+
+- `tools/build_pyz.sh`, `tools/vendor_jpeg.sh`, `check.sh`가 Windows 줄바꿈(CRLF)이라 WSL의 `sh`가 `set -eu` 줄에서 "Illegal option -"로 멈췄습니다. LF로 고쳤습니다. 내용은 그대로입니다.
+
+## 0.1.19: 테스트와 빌드 스크립트 정리
+
+- 버전 규칙에 따라 0.1.18 이후 테스트 코드(.js, .py) 변경을 0.1.19로 묶었습니다. 앱 동작은 0.1.18과 같습니다.
+- YouTube 전용 테스트 삭제: test_anid.js, live_stream.py, 유튜브 JSON 3개, test_proxy.py, test_proxy.js. test_anifetch.py와 test_stream.py에서 yt-dlp/YouTube 클래스 삭제.
+- test_hls_ts.py: audio.m4a 전체 비교를 청크 검사로 교체.
+- test_stream.py: cues_to_front를 지원하지 않는 ffmpeg에서 해당 테스트 건너뜀.
+- test_anifetch.py test_audio_flatten: 기준을 클립 원본 오디오로 변경.
+- build.sh: 삭제된 테스트 실행 줄 제거. tools/*.sh 및 check.sh: CRLF를 LF로 변경.
+- 앞 섹션의 "버전 변경 없음" 표시는 이 0.1.19 항목으로 대체됩니다.

@@ -1,5 +1,11 @@
 # RideAni
 
+## 필독: 배포 방식 (GitHub → MGU Store → 차)
+
+- GitHub에 올리면 MGU Store가 소스를 내려받아 **차에서 빌드하고 설치**합니다.
+- 그래서 저장소에 있는 소스가 곧 배포 내용입니다. 버전(`component.json`, `VERSION`)과 README 기록을 맞춰서 올립니다.
+- 주의: `component.json`이 `build/anidec`과 `build/anidlp.pyz`를 패키지에 넣는데, 두 파일은 `.gitignore`로 제외되어 GitHub에 없습니다. 이 상태로는 Store가 설치를 완료할 수 없으니, 두 파일을 저장소에 넣거나 배포 방식을 정해야 합니다. 결정 전에는 푸시하지 않습니다.
+
 ## 작업 규칙 (모든 작업 전에 먼저 읽기)
 
 - 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
@@ -107,3 +113,18 @@
 - 원인: RideTube는 빌드 때 `korean.json`을 항상 넣고, 앱 안에서 언어를 고릅니다. RideAni 공용 빌드는 한국어 빌드에서만 넣어서, 기본 빌드의 에피소드 제목(한글)이 빈칸이었습니다.
 - 변경: `kit/tools/build.py`에서 RideAni 패키지에 `korean.json`과 `OFL-NotoSansKR.txt`를 항상 넣습니다. 빌드 기본 언어는 영문 그대로입니다.
 - 확인 안 됨: 스토어 설치 (0.1.19/0.1.20의 "64MiB 초과" 오류와의 관계), 한글 제목 표시.
+
+## 0.1.23: 설정 "재생이 끝나면 영상 파일 지우기" (drop_after_play)
+
+- 변경: 설정 목록(`app.json`)에 `drop_after_play`(기본 켜짐)를 추가했습니다. 켜면 재생이 끝날 때 저장된 다운로드가 아닌 영상의 파일을 지웁니다. 꺼면 파일을 남깁니다.
+- 연결: `main.js`가 설정 값을 읽고 바뀔 때마다 `ani.js`의 `setDropAfter`로 데몬에 보냅니다. 데몬이 `drop_after` 기능을 알려줄 때 연결 시에도 보냅니다.
+- 버전: `app.json`의 version을 0.1.23으로 올렸습니다. 데몬은 rideani-d 0.1.16이 필요합니다.
+- 확인 안 됨: 차에서 설정을 바꿨을 때 데몬에 전달되는지, 끄면 파일이 남는지.
+
+## 0.1.24: 설정 스위치 대신 "Delete all downloaded videos" 버튼
+
+- 변경: 0.1.23의 스위치(`drop_after_play`)를 없앴습니다. 설정 목록 아래에 버튼 "Delete all downloaded videos"를 넣었습니다. 누르면 확인 카드가 뜨고, Delete를 누르면 `clear_cache`를 데몬에 보냅니다.
+- 결과: 데몬이 `cache_cleared`를 보내면 화면 아래에 "Deleted videos: N"을 띄웁니다(실패하면 실패 문구).
+- `ani.js`: `clearCache()`(명령 보내기)와 `ev_cache_cleared`(결과 받기)를 넣었습니다. 0.1.23의 `setDropAfter`는 없앴습니다.
+- 버전: `app.json`의 version을 0.1.24로 올렸습니다. 데몬은 rideani-d 0.1.17이 필요합니다.
+- 확인 안 됨: 차에서 버튼이 보이는지, 확인 카드가 뜨는지, 데몬이 지우고 응답하는지.

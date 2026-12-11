@@ -2308,12 +2308,12 @@ def _init_tracks(init):
     raise ValueError('video: no moov in the init segment')
 
 
-def hls_video(plist, d, get, on_progress):
+def hls_video(plist, d, get, on_progress, window=None, on_cut=None):
     """the picture and the sound of a parsed playlist into d/video.h264, d/index.bin and d/audio.m4a (demux_video);
     returns (frames, bytes, max_ms). Raises HlsRefused (a stream we do not read), HTTPStatus / OSError (the network),
     ValueError (the stream)."""
     if plist['init'] is None:
-        return hls_ts_video(plist, d, get, on_progress)
+        return hls_ts_video(plist, d, get, on_progress, window, on_cut)
     init = get(plist['init'])
     trks = _init_tracks(init)
     if sum(1 for x in trks if x['handler'] == b'vide') != 1 or any(x['handler'] not in (b'vide', b'soun') for x in trks):
@@ -2357,7 +2357,15 @@ def hls(a):
                  pct=min(100, round(ms * 100 / (dur_s * 1000))) if dur_s else 0)
 
     try:
-        frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress)
+        window = None
+        if getattr(a, 'stream', None):   # 0.1.14: fetched as the playback position asks (anid.js's "pos <ms>" on stdin)
+            window = Window(a.stream[0], a.stream[1])
+            window.listen(sys.stdin)
+        def cut(e):   # 0.1.15: a sound chunk is ready (the daemon plays it; the first one is the head)
+            if e['file'] == '000000.m4a':
+                emit(ev='audio_head', ms=e['dur_ms'])
+            emit(ev='chunk', file=e['file'], start_ms=e['start_ms'], dur_ms=e['dur_ms'])
+        frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress, window, cut)
     except HlsRefused as e:
         fail(f'{e.code}: {e}')
     except HTTPStatus as e:
@@ -2365,10 +2373,13 @@ def hls(a):
     except (OSError, ValueError) as e:
         fail(f'video: {e}')
     emit(ev='video', ms=ms, frames=frames, bytes=nbytes, pct=100)
-    try:
-        n = os.path.getsize(os.path.join(a.dir, 'audio.m4a'))
-    except OSError:
-        fail('audio: no sound written')
+    if os.path.exists(os.path.join(a.dir, 'audio', 'index.json')):   # chunks: the sound is all there (emitted as they came)
+        n = 0
+    else:
+        try:
+            n = os.path.getsize(os.path.join(a.dir, 'audio.m4a'))
+        except OSError:
+            fail('audio: no sound written')
     emit(ev='audio_ready', bytes=n)
     emit(ev='done')
     return 0
@@ -2381,6 +2392,7 @@ def hls(a):
 # the first PES of either kind, so the video and the sound start at the same ms.
 
 TS_SIZE = 188
+CHUNK_MS = 6000          # 0.1.12: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound
 TS_WAIT_MAX = 32 << 20   # video held while no sound has come (bytes): past it the stream has no sound we read
 TS_CLOCK = 90000
 TS_VIDEO, TS_AAC = 0x1B, 0x0F
@@ -2660,13 +2672,23 @@ def aac_stsd(rate, ch, aot, sfi):
 
 class TsAudio:
     """The AAC frames of the audio PES, ADTS headers stripped, into a raw file with their sizes and runs (the input of
-    write_flat_m4a). Frames before the base are dropped."""
+    write_flat_m4a). Frames before the base are dropped.
+    0.1.12: also cut into small playable files audio/NNNNNN.m4a (chunk_dir, about CHUNK_MS each, each on its own clock
+    from 0), listed in audio/index.json with start_ms (on the video's clock) and dur_ms: the car switches between them."""
 
-    def __init__(self, path):
-        self.f = open(path, 'wb')
+    def __init__(self, path, chunk_dir=None, on_cut=None):
+        # 0.1.15: with chunk_dir the sound is only kept as chunks (no whole raw file, no whole audio.m4a)
+        self.f = None if chunk_dir else open(path, 'wb')
+        self.on_cut = on_cut
         self.base = None
         self.rate = self.ch = self.aot = self.sfi = None
         self.sizes, self.durs, self.chunks, self.pos = [], [], [], 0
+        self.cdir = chunk_dir
+        self.index = []
+        if chunk_dir:
+            os.makedirs(chunk_dir, exist_ok=True)
+            self.cf = open(os.path.join(chunk_dir, 'chunk.raw.part'), 'wb')
+            self.csizes, self.cdurs, self.cchunks, self.cpos, self.cfirst = [], [], [], 0, None
 
     def pes(self, pts, data):
         n, i, frames = len(data), 0, []
@@ -2688,35 +2710,82 @@ class TsAudio:
                 self.ch = max(1, ((data[i + 2] & 1) << 2) | (data[i + 3] >> 6))
             frames.append((i + hdr, i + ln))
             i += ln
-        start, cnt = self.pos, 0
+        start, cnt, cstart = self.pos, 0, self.cpos
         for k, (a, b) in enumerate(frames):
             fpts = pts + k * AAC_FRAME * TS_CLOCK // self.rate
             if self.base is None or fpts < self.base:
                 continue
-            self.f.write(bytes(data[a:b]))
+            if self.f:
+                self.f.write(bytes(data[a:b]))
             self.sizes.append(b - a)
             self.durs.append(AAC_FRAME)
             self.pos += b - a
             cnt += 1
+            if self.cdir:
+                if self.cfirst is None:
+                    self.cfirst = fpts - self.base
+                self.cf.write(bytes(data[a:b]))
+                self.csizes.append(b - a)
+                self.cdurs.append(AAC_FRAME)
+                self.cpos += b - a
         if cnt:
             self.chunks.append((start, cnt))
+            if self.cdir:
+                self.cchunks.append((cstart, cnt))
+
+    def chunk_ms(self):
+        return len(self.cdurs) * AAC_FRAME * 1000 // self.rate if self.cdurs and self.rate else 0
+
+    def cut(self):
+        """the frames collected since the last cut -> audio/NNNNNN.m4a (written whole, then renamed), listed in index.json"""
+        if not self.cdir or not self.cdurs:
+            return
+        self.cf.close()
+        raw = os.path.join(self.cdir, 'chunk.raw.part')
+        name = '%06d.m4a' % len(self.index)
+        dst = os.path.join(self.cdir, name)
+        write_flat_m4a(raw, dst + '.part', self.rate, aac_stsd(self.rate, self.ch, self.aot, self.sfi),
+                       self.cdurs, self.csizes, self.cchunks)
+        os.replace(dst + '.part', dst)
+        self.index.append({'file': name, 'start_ms': self.cfirst * 1000 // TS_CLOCK, 'dur_ms': self.chunk_ms()})
+        tmp = os.path.join(self.cdir, 'index.json.part')
+        with open(tmp, 'w') as g:
+            json.dump({'chunks': self.index}, g)
+        os.replace(tmp, os.path.join(self.cdir, 'index.json'))
+        if self.on_cut:
+            self.on_cut(self.index[-1])
+        self.cf = open(raw, 'wb')
+        self.csizes, self.cdurs, self.cchunks, self.cpos, self.cfirst = [], [], [], 0, None
 
     def close(self):
-        if not self.f.closed:
+        if self.f and not self.f.closed:
             self.f.close()
+        if self.cdir and not self.cf.closed:
+            self.cf.close()
+            try:
+                os.remove(os.path.join(self.cdir, 'chunk.raw.part'))   # the last cut's empty leftover
+            except OSError:
+                pass
 
 
-def hls_ts_video(plist, d, get, on_progress):
+def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None):
     """the video and the sound of a playlist of MPEG-TS segments into d/video.h264, d/index.bin and d/audio.m4a;
     returns (frames, bytes, max_ms). Raises HlsRefused (no sound track), HTTPStatus / OSError (the network), ValueError
     (the stream)."""
-    vpart = os.path.join(d, 'video.h264.part')
+    # 0.1.15: the picture is written as video.h264 itself (the player reads it while it grows; index.bin says where)
+    vpart = os.path.join(d, 'video.h264')
     apart = os.path.join(d, 'audio.raw.part')
     vfd = os.open(vpart, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     ifd = os.open(os.path.join(d, 'index.bin'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    vid, aud = TsVideo(vfd, ifd), TsAudio(apart)
+    vid, aud = TsVideo(vfd, ifd), TsAudio(apart, os.path.join(d, 'audio'), on_cut)
     split = TsSplitter()
     waiting, waiting_bytes, base = [], 0, None
+    # 0.1.14: --stream: a segment is fetched only while the window has room ahead of the playback position (the same
+    # Window as the YouTube stream); window.fetched moves to each segment's end on the video's clock (from 0)
+    seg_end, acc = [], 0
+    for _, dur in plist['segments']:
+        acc += int(round(float(dur) * 1000))
+        seg_end.append(acc)
 
     def route(kind, pts, payload):
         if kind == TS_VIDEO:
@@ -2728,6 +2797,8 @@ def hls_ts_video(plist, d, get, on_progress):
         urls = [u for u, _ in plist['segments']]
         for k, url in enumerate(urls):
             last = k == len(urls) - 1
+            if window is not None:
+                window.wait_room(lambda: True)
             split.feed(get(url))
             if last:
                 split.flush()
@@ -2750,10 +2821,15 @@ def hls_ts_video(plist, d, get, on_progress):
                 for kind, pts, payload in done:
                     route(kind, pts, payload)
             vid.header()
+            if aud.base is not None and aud.chunk_ms() >= CHUNK_MS:
+                aud.cut()
+            if window is not None:
+                window.fetched = seg_end[k]
             on_progress(vid.max_ms, vid.count, vid.pos)
         if base is None:
             raise ValueError('ts: no PES')
         vid.header()
+        aud.cut()
     finally:
         os.close(vfd)
         os.close(ifd)
@@ -2762,11 +2838,11 @@ def hls_ts_video(plist, d, get, on_progress):
         raise ValueError('video: no frames')
     if aud.rate is None or not aud.sizes:
         raise HlsRefused('unsupported', 'no sound track: the car plays the picture with audio.m4a')
-    os.replace(vpart, os.path.join(d, 'video.h264'))
-    stsd = aac_stsd(aud.rate, aud.ch, aud.aot, aud.sfi)
-    write_flat_m4a(apart, os.path.join(d, 'audio.m4a.part'), aud.rate, stsd, aud.durs, aud.sizes, aud.chunks)
-    os.replace(os.path.join(d, 'audio.m4a.part'), os.path.join(d, 'audio.m4a'))
-    os.remove(apart)
+    if not aud.cdir:   # 0.1.15: the chunks (audio/) are the sound; the whole audio.m4a only without them
+        stsd = aac_stsd(aud.rate, aud.ch, aud.aot, aud.sfi)
+        write_flat_m4a(apart, os.path.join(d, 'audio.m4a.part'), aud.rate, stsd, aud.durs, aud.sizes, aud.chunks)
+        os.replace(os.path.join(d, 'audio.m4a.part'), os.path.join(d, 'audio.m4a'))
+        os.remove(apart)
     return vid.count, vid.pos, vid.max_ms
 
 

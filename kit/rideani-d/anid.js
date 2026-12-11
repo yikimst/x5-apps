@@ -31,13 +31,13 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.10';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.19';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-11-29';
+const BUILT = '2026-12-11';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
-const CAPS = ['related', 'hist', 'health', 'remote', 'anidlp', 'download', 'proxy', 'loop', 'comments', 'summary', 'ask', 'library'];
+const CAPS = ['related', 'hist', 'health', 'remote', 'anidlp', 'download', 'proxy', 'loop', 'comments', 'summary', 'ask', 'library', 'clear_cache'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_ANI_REPORT_URL or opts.reportUrl override it
 const REPORT_URL = '';   // RideAni: no log relay (the upstream one is not used); set MGU_ANI_REPORT_URL to a relay of your own to turn send_logs on
@@ -1433,6 +1433,7 @@ function Daemon(o) {
     this.videoBehind = false; // its last seek went past the video fetched: a new anidec at the clock once it is there
     this.buffering = false;
     this.head = null;      // {ms}: playing audio.head.m4a (the first ms of the audio) until audio.m4a is ready
+    this.chunkBase = 0; this.chunkEnd = null; this.playingFile = null;   // 0.1.15: a library video's current sound chunk
     this.fullReady = false; // audio.m4a complete
     this.headWait = false; // past the head, waiting for audio.m4a: the player is paused, the state buffering
     this.switching = false; // head -> full: the player's events until the seek are the restart's, not ours
@@ -2169,6 +2170,7 @@ Daemon.prototype.onLine = function (line) {
     case 'download': return this.download(m.id, m.meta, m.quality);
     case 'remove': return this.remove(m.id);
     case 'auto_download': return this.setAutoMax(m.max);
+    case 'clear_cache': return this.clearCache();
     // RideAni library (library.js): the AniDownloader server's API
     case 'library_settings': return this.librarySettings(m);
     case 'library_status': return this.emit(Object.assign({ ev: 'library', what: 'status' }, this.lib().status()));
@@ -2911,6 +2913,21 @@ Daemon.prototype.autoMax = function () {
     if (this.autoN === undefined) { const s = readJson(path.join(this.opts.stateDir, 'autodl.json')); this.autoN = s && s.max > 0 && s.max <= 10 ? Math.floor(s.max) : 0; }
     return this.autoN;
 };
+// ---- clear the cache (the app's button "Delete all downloaded videos"): every video's folder that is not saved as a
+// download, and not playing, preparing or downloading now, goes (the LRU cleanup with nothing kept). Answers cache_cleared.
+Daemon.prototype.clearCache = function () {
+    const protect = [];
+    if (this.cur) protect.push(this.cur.id);
+    if (this.preparing) protect.push(this.preparing);
+    if (this.dl) protect.push(this.dl.id);
+    if (this.dlStopping) protect.push(this.dlStopping.id);
+    const saved = savedIds(this.opts.cacheDir);
+    if (!saved) { this.log('clear cache: the downloads cannot be read, nothing removed'); return this.emit({ ev: 'cache_cleared', ok: false, n: 0 }); }
+    this.pruneRam(protect);
+    const removed = pruneCache(this.opts.cacheDir, 0, protect, this.log, (p) => this.rmTree(p), saved);
+    this.log('clear cache: ' + removed.length + ' video(s) removed');
+    return this.emit({ ev: 'cache_cleared', ok: true, n: removed.length });
+};
 Daemon.prototype.setAutoMax = function (n) {
     n = Number(n) > 0 && Number(n) <= 10 ? Math.floor(Number(n)) : 0;
     if (n !== this.autoMax()) {
@@ -3235,7 +3252,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
             this.setState('paused');
             return undefined;
         }
-        await this.startAudio(path.join(this.cur.dir, this.head ? 'audio.head.m4a' : 'audio.m4a'), gen);
+        await this.startAudio(this.audioPathFor(this.resumeMs(), !!this.head), gen);
     } catch (e) {
         if (gen !== this.gen) return this.audio.release();
         return this.failPlayback(e.message);
@@ -3252,7 +3269,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
 // asked again after each of audioBusyWaitsMs (10 s in all). gen: the play or resume it belongs to, gone stale -> the
 // error as it is, nothing asked again
 Daemon.prototype.startAudio = async function (file, gen) {
-    this.headFile = path.basename(file) === 'audio.head.m4a'; // the player's file: paused on the head, onFullAudio drops `head` first
+    this.headFile = isLib(this.cur.id) || path.basename(file) === 'audio.head.m4a'; // the player's file: paused on the head, onFullAudio (a library chunk: always) drops `head` first
     let size = '?';
     try { size = fs.statSync(file).size; } catch (e) { /* missing: playFile says so */ }
     this.log('audio: ' + path.basename(file) + ' (' + size + ' B) to the player');
@@ -3269,6 +3286,62 @@ Daemon.prototype.startAudio = async function (file, gen) {
             if (gen !== this.gen) throw e;
         }
     }
+};
+// 0.1.15: a library video plays from its sound chunks (audio/NNNNNN.m4a, each on its own clock from 0, listed by the
+// hls job's 'chunk' events as they come). audioPathFor(ms): the chunk that plays at video time ms; it sets chunkBase (the
+// chunk's start on the video's clock: the player's own times plus it are the video's), chunkEnd (its end) and playingFile.
+// Past the last chunk while the video is still fetching: that chunk's end (nothing else exists yet; see seekAudio).
+Daemon.prototype.audioPathFor = function (ms, head) {
+    const c = this.cur;
+    if (!c || !isLib(c.id)) return path.join(c.dir, head ? 'audio.head.m4a' : 'audio.m4a');
+    const list = c.chunks || [];
+    if (!list.length) return path.join(c.dir, 'audio', 'none.m4a');   // (play waits for the first chunk: never here)
+    const k = chunkAt(list, Math.max(0, ms));
+    const at = list[k.i];
+    if (ms >= k.endMs && !this.fullReady) this.log('chunk: ' + ms + ' ms is past the fetched sound (' + k.endMs + ' ms)');
+    this.chunkBase = at.start_ms;
+    this.chunkEnd = at.start_ms + at.dur_ms;
+    this.headFile = true;
+    this.head = null;
+    this.playingFile = path.join(c.dir, 'audio', at.file);
+    return this.playingFile;
+};
+// the video time the file to play next starts from (the stop's, else the clock's)
+Daemon.prototype.resumeMs = function () { return this.stoppedAt !== null && this.stoppedAt !== undefined ? this.stoppedAt : this.elapsed; };
+// a video time as the player's own (the current chunk's start taken away); the video's as is for the others
+Daemon.prototype.localMs = function (ms) { return this.cur && isLib(this.cur.id) ? Math.max(0, Math.round(ms - (this.chunkBase || 0))) : ms; };
+// whether the sound of the video at ms is there yet (its chunks so far)
+Daemon.prototype.chunkCovers = function (ms) {
+    const list = (this.cur && this.cur.chunks) || [];
+    const last = list[list.length - 1];
+    return !!last && ms < last.start_ms + last.dur_ms;
+};
+// a sound chunk came: the picture waits for it if it was waiting for the sound at this point
+Daemon.prototype.onChunk = function (c, m) {
+    (c.chunks || (c.chunks = [])).push({ file: String(m.file), start_ms: Number(m.start_ms) || 0, dur_ms: Number(m.dur_ms) || 0 });
+    // 0.1.18: the wait is for the next chunk (at the current chunk's end), not for the current one's time
+    if (this.cur === c && this.headWait && this.chunkCovers(this.chunkEnd)) this.libBoundary().catch((e) => this.log('chunk: ' + e));
+};
+// the end of the current chunk: the next one plays from here when it is there, else the picture waits for it
+// 0.1.18: no next chunk and all of them are there = the video's end: nothing to switch to (the player runs out).
+Daemon.prototype.libBoundary = async function () {
+    if (!this.cur) return undefined;
+    if (!this.chunkCovers(this.chunkEnd)) {
+        if (this.fullReady) return undefined;
+        return this.waitFull(this.elapsed);
+    }
+    // a wait that ended at a chunk's end goes on at the next chunk's start (the wait's own place is still in this chunk)
+    if (this.headWait && this.chunkEnd > this.elapsed) this.elapsed = this.chunkEnd;
+    return this.switchToFull();
+};
+// a seek in a library video: the chunk for ms plays when it is another one, then the player is set inside it
+Daemon.prototype.seekAudio = async function (ms) {
+    if (!this.cur || !isLib(this.cur.id)) return this.audio.seek(ms);
+    if (!this.fullReady && !this.chunkCovers(ms)) return this.waitFull(ms);   // not fetched that far yet: wait for it
+    const prev = this.playingFile;
+    this.audioPathFor(ms, false);
+    if (this.playingFile !== prev) await this.audio.replay(this.playingFile);
+    return this.audio.seek(this.localMs(ms));
 };
 // audio.m4a is complete. On the head: switch now; paused: resume() switches (as after a STOP mid-file)
 Daemon.prototype.onFullAudio = function () {
@@ -3307,12 +3380,12 @@ Daemon.prototype.switchToFull = async function () {
     const held = Date.now() - this.lastTickAt > this.opts.tickGapMaxMs;
     let target;
     try {
-        await this.audio.replay(path.join(this.cur.dir, 'audio.m4a'));
-        this.headFile = false;
+        await this.audio.replay(this.audioPathFor(held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt), false));
+        this.headFile = isLib(this.cur.id);
         if (gen !== this.gen) return undefined;
         target = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
         if (this.total) target = Math.min(target, Math.max(0, this.total - 1000));
-        await this.audio.seek(target);
+        await this.audio.seek(this.localMs(target));
     } catch (e) {
         if (gen !== this.gen) return undefined;
         this.switching = false;
@@ -3350,6 +3423,16 @@ Daemon.prototype.waitFull = function (ms) {
 // library items: the folder of a library item's saved files (library.js prepare)
 Daemon.prototype.libFile = function (n, name) { return path.join(this.opts.stateDir, 'library', String(n), name); };
 // the playlist is kept from the server on first play; later plays use the kept copy
+// 0.1.12: the sound chunks of a library video (audio/index.json: [{file, start_ms, dur_ms}] on the video's clock): the
+// chunk that plays at ms, and the position inside it. Past the last chunk's end it is still the last one (offsetMs past
+// its dur_ms: the caller sees the end). null when there are no chunks.
+function chunkAt(chunks, ms) {
+    if (!Array.isArray(chunks) || !chunks.length) return null;
+    let i = 0;
+    for (let k = 0; k < chunks.length; k++) if (ms >= chunks[k].start_ms) i = k;
+    const c = chunks[i];
+    return { i: i, file: c.file, offsetMs: Math.max(0, ms - c.start_ms), endMs: c.start_ms + c.dur_ms };
+}
 Daemon.prototype.libraryReady = async function (id) {
     const n = libNo(id);
     if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && readJson(this.libFile(n, 'meta.json'))) {
@@ -3367,13 +3450,15 @@ Daemon.prototype.libToken = function () { const c = this.lib().cfg; return c && 
 Daemon.prototype.libOrigin = function () { const c = this.lib().cfg; return c && c.server ? String(c.server) : ''; };
 Daemon.prototype.hlsJob = function (id, dir) {
     const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
-    return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || '')];
+    // 0.1.15: --stream: fetched as the playback position asks (pos on stdin), in chunks of sound (audio/)
+    return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || ''),
+        '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs];
 };
 Daemon.prototype.fetchVideo = function (id, dir, how, at) {
     return new Promise((resolve, reject) => {
         const again = how === 'again', c = this.cur;
-        const stream = isLib(id) ? false : at ? true : again ? !!c.stream : !this.isSaved(id);
-        const vram = stream && this.ram ? path.join(this.ram, id) : null, win = path.join(dir, 'win');
+        const stream = isLib(id) ? true : at ? true : again ? !!c.stream : !this.isSaved(id);
+        const vram = !isLib(id) && stream && this.ram ? path.join(this.ram, id) : null, win = path.join(dir, 'win');
         const startMs = at ? at.ms : (!again && this.restart ? Math.floor(this.restart.ms) || 0 : (again ? this.elapsed : 0));
         if (!again) {
             this.rmTree(dir); // a killed fetch's leftovers
@@ -3446,6 +3531,8 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 this.fetchedMs = 0;
                 if (vram) this.rmTree(vram);
                 this.log('fetch ' + id + ': the whole video on flash: ' + m.why);
+            } else if (m.ev === 'chunk') {   // 0.1.15: a sound chunk of a library video is ready
+                this.onChunk(c, m);
             } else if (m.ev === 'trim') {
                 c.trimMs = Number(m.ms) || 0;
             } else if (m.ev === 'net') {
@@ -3459,7 +3546,8 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             else if (m.ev === 'audio_ready') {
                 audio = true;
                 pct(70);
-                if (started) this.onFullAudio();
+                if (isLib(id)) this.fullReady = true;   // 0.1.15: all its chunks are there
+                else if (started) this.onFullAudio();
                 else this.fullReady = true;
             }
             else if (m.ev === 'video') {
@@ -3489,6 +3577,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
 // on the head its audio_ready switches as usual), anidec again once the new index starts. False: not this time.
 // shortcut: it fetches from 0 again (anifetch.py has no start position), audio included; WP8's streaming fetcher brings `pos`
 Daemon.prototype.resumeFetch = function (id, dir, why) {
+    if (isLib(id)) return false;   // 0.1.15: a library video is not fetched again (no start position in the hls job)
     const c = this.cur, n = (c && c.fetchAgain) || 0;
     if (!c || n >= 2 || PERMANENT_RE.test(why) || /storage almost full/.test(why)) return false;
     c.fetchAgain = n + 1;
@@ -3539,6 +3628,7 @@ Daemon.prototype.restream = function (ms, why) {
 // Also back: a seek before where the stream starts (a resume, then a seek to 0) made while the head played, or while
 // waiting for audio.m4a, cannot restream then (the fetcher still writes the audio): the first tick on the full file does.
 Daemon.prototype.catchUp = function (elapsed) {
+    if (this.cur && isLib(this.cur.id)) return undefined;   // 0.1.15: see resumeFetch
     const c = this.cur;
     if (!c || !c.stream || !this.fullReady || this.head || Date.now() - (c.restreamAt || 0) < this.opts.restreamMs) return;
     if (elapsed + 2000 < (c.lowMs || 0)) return void this.restream(elapsed, 'before the stream');
@@ -3548,6 +3638,7 @@ Daemon.prototype.catchUp = function (elapsed) {
 // the streaming fetcher ended early while playing: the video again from where it plays, after a wait, 5 times a video at
 // most (each fetch already tries the link again for as long as it runs: this is for what it could not get past)
 Daemon.prototype.restreamLater = function (why) {
+    if (this.cur && isLib(this.cur.id)) return false;   // 0.1.15: see resumeFetch
     const c = this.cur;
     if (!c || !this.fullReady || PERMANENT_RE.test(why) || (c.restreamDied || 0) >= 5) return false;
     c.restreamDied = (c.restreamDied || 0) + 1;
@@ -3591,6 +3682,7 @@ Daemon.prototype.failPlayback = async function (msg) {
 };
 // reason: 'idle' | 'ended' | null (internal, before a new play: no state event)
 Daemon.prototype.stop = async function (reason) {
+    const was = this.cur;   // 0.1.11: the item that was playing, for its library files below
     if (reason) {   // a stop cancels a start under way (a quality restart's too), and none starts while it tears down
         this.restart = null;
         if (this.cur) this.cur.stopped = true;
@@ -3609,6 +3701,11 @@ Daemon.prototype.stop = async function (reason) {
     this.ticking = false;
     this.killYtdec();
     await Promise.all([this.audio.release(), this.stopFetch()]);
+    // 0.1.11: a library video's downloaded files are deleted when its playback stops (nothing piles up on the disk);
+    // kept only when it is saved as a download, or when the same video is about to play again (quality change, loop)
+    if (was && isLib(was.id) && !this.isSaved(was.id) && this.preparing !== was.id && !(this.cur && this.cur.id === was.id)) {
+        try { this.rmTree(was.dir); } catch (e) { this.log('library files: ' + e.message); }
+    }
     if (g !== this.gen) return;   // another stop or a play came in while this one waited: the late tail would wipe it
     if (reason) {
         this.setState(reason);
@@ -3732,7 +3829,7 @@ Daemon.prototype.replayFile = async function (why, me) {
     try {
         await this.audio.release();
         if (gone()) return;
-        await this.startAudio(path.join(this.cur.dir, this.head ? 'audio.head.m4a' : 'audio.m4a'), gen);
+        await this.startAudio(this.audioPathFor(this.resumeMs(), !!this.head), gen);
     } catch (e) {
         if (!gone()) await this.failPlayback(why + ': ' + e.message);
         return;
@@ -3749,7 +3846,7 @@ Daemon.prototype.replayFile = async function (why, me) {
     this.stoppedAt = null;
     this.settle = { ms: at, until: Date.now() + 3000 };
     this.lastTickAt = Date.now(); // the clock extrapolates from here, not from before the stop
-    await this.audio.seek(at);
+    await this.audio.seek(this.localMs(at));
 };
 // `loop` on, the audio at its end: the same video again from 0 with nothing torn down. The player stopped at the file's
 // end, so this is a stop mid-file held at 0 (seek keeps stoppedAt) and started again there (replayAt: a new connection,
@@ -3795,7 +3892,7 @@ Daemon.prototype.seek = async function (ms) {
     if (this.head && !this.switching && ms > this.head.ms - this.opts.headMarginMs) return this.waitFull(ms);
     this.checkBuffering();
     if (this.stoppedAt !== null && this.stoppedAt !== undefined) { this.stoppedAt = ms; return undefined; } // resume() replays there
-    await this.audio.seek(ms);
+    await this.seekAudio(ms);
 };
 Daemon.prototype.setVideo = function (on) {
     this.videoOn = on;
@@ -3835,6 +3932,7 @@ Daemon.prototype.refetch = async function (quality, h) {
 Daemon.prototype.onTime = function (v) {
     if (!this.ticking || !v || typeof v.elapsed !== 'number') return;
     if (!(v.total > 1)) return; // {elapsed:0,total:1} right after playFile
+    if (this.cur && isLib(this.cur.id)) v = Object.assign({}, v, { elapsed: v.elapsed + (this.chunkBase || 0) });   // 0.1.15: the chunk's own clock, on the video's
     if (this.tickWaiter) { this.tickWaiter(); return; } // resume(): the restarted file plays, its setTime can follow
     if (this.replayingNow()) return; // replayAt: the file restarts at 0, our setTime is still to come
     if (this.switching) return; // the restart's times
@@ -3851,6 +3949,10 @@ Daemon.prototype.onTime = function (v) {
     this.elapsed = v.elapsed;
     this.lastTickAt = Date.now();
     this.total = this.head || this.headFile ? (this.cur.durationMs || v.total) : v.total; // the head's own total is ~60 s
+    if (this.cur && isLib(this.cur.id) && this.chunkEnd !== undefined && this.chunkEnd !== null && v.elapsed >= this.chunkEnd - this.opts.headMarginMs && !this.switching) {
+        this.libBoundary().catch((e) => this.log('chunk: ' + e));   // 0.1.15: the next chunk, or wait for it
+        return undefined;
+    }
     if (this.head && !this.fullReady && v.elapsed >= this.head.ms - this.opts.headMarginMs) {
         this.waitFull(v.elapsed).catch((e) => this.log(e));
         return;
@@ -3965,7 +4067,7 @@ Daemon.prototype.retryUnplayable = async function (msg) {
             this.head = null;
             try { fs.unlinkSync(path.join(this.cur.dir, 'audio.head.m4a')); } catch (e) { /* gone */ }
         }
-        await this.startAudio(path.join(this.cur.dir, this.head ? 'audio.head.m4a' : 'audio.m4a'), gen);
+        await this.startAudio(this.audioPathFor(this.resumeMs(), !!this.head), gen);
     } catch (e) {
         if (gen === this.gen) { this.switching = false; await this.failPlayback(msg); }
         return;
@@ -4152,7 +4254,7 @@ Daemon.prototype.close = async function () {
     if (this.server) this.server.close();
 };
 
-module.exports = { isLib: isLib, BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, Account: Account, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, ytRequest: ytRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
+module.exports = { chunkAt: chunkAt, isLib: isLib, BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, Account: Account, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, ytRequest: ytRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
 
 // the head unit's date (YYYY-MM-DD) when its clock is provably wrong (before BUILT), else null. A clock ahead of real
 // time cannot be proven wrong: it gets nothing

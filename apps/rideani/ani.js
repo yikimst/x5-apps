@@ -454,6 +454,8 @@ class Model {
     setStoreProxy(on) { this.storeProxy = !!on; return this.connected && this.can('proxy') ? this.send({ cmd: 'proxy', mode: this.storeProxy ? 'store' : 'off' }) : false; }
     /** the yt-dlp updates setting: kept for the next connect, told now when connected */
     setYtdlpAuto(on) { this.anidlpAuto = !!on; return this.connected && this.can('anidlp') ? this.send({ cmd: 'anidlp', auto: this.anidlpAuto }) : false; }
+    /** the "Delete all downloaded videos" button: the daemon deletes every video kept but not saved as a download */
+    clearCache() { return this.connected && this.can('clear_cache') ? this.send({ cmd: 'clear_cache' }) : false; }
     /** (re)load the subscribed channels (the daemon keeps them 10 min); shown meanwhile */
     loadChannels() {
         const c = this.chans = this.chans || { items: [] };
@@ -795,6 +797,7 @@ class Model {
         this._changed();
     }
     ev_auto_download(m) { if (m.max >= 0) this.autoDl = m.max; }
+    ev_cache_cleared(m) { if (this.onCacheCleared) this.onCacheCleared(m); }
     /** id's download: its library item, or null */
     saved(id) { return this.library.find((r) => r.id === id) || null; }
     /** the downloads on the car, ready to play */

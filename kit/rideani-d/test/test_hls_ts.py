@@ -2,6 +2,7 @@
 6 s H.264 + AAC transport stream cut into 2 s HLS segments by ffmpeg (-c copy). The segments come from a dict, not the
 network. The video the m3u8 path writes must decode to the same frames, the sound must be the same ADTS frames ffmpeg
 copies out of the original, and index.bin must list every frame with its keyframe flag."""
+import json
 import os
 import shutil
 import subprocess
@@ -97,13 +98,21 @@ class HlsTs(unittest.TestCase):
                       os.path.join(d, 'video.h264')).split()[0])
         self.assertEqual(got, frames)
 
-    def test_sound_equals_ffmpeg_copy(self):
-        d, _, _, _ = self.convert('c')
-        ref = os.path.join(self.tmp, 'ref.aac')
-        got = os.path.join(self.tmp, 'got.aac')
-        run(FF, '-y', '-v', 'error', '-i', self.src, '-map', '0:a', '-c', 'copy', '-f', 'adts', ref)
-        run(FF, '-y', '-v', 'error', '-i', os.path.join(d, 'audio.m4a'), '-c', 'copy', '-f', 'adts', got)
-        self.assertEqual(rd(got), rd(ref))
+    def test_sound_chunks_are_contiguous_aac(self):
+        # the ts path writes the sound as audio/NNNNNN.m4a chunks, never one whole track:
+        # each chunk must be readable AAC, and the chunks must follow each other without gaps
+        d, _, _, ms = self.convert('c')
+        adir = os.path.join(d, 'audio')
+        chunks = json.load(open(os.path.join(adir, 'index.json')))['chunks']
+        self.assertGreater(len(chunks), 0)
+        t = 0
+        for c in chunks:
+            self.assertEqual(c['start_ms'], t)
+            t += c['dur_ms']
+            codec = run(FP, '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+                        'stream=codec_name', '-of', 'csv=p=0', os.path.join(adir, c['file'])).strip()
+            self.assertEqual(codec, 'aac')
+        self.assertLessEqual(abs(t - ms), 2 * 2000)
         self.assertFalse(os.path.exists(os.path.join(d, 'audio.raw.part')))
 
     def test_no_sound_refused(self):
