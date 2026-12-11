@@ -567,3 +567,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경: 재생 전에 저장된 `playlist.m3u8`과 `meta.json`을 0644로 바꿉니다.
 - 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.7로 올렸습니다.
 - 확인 안 됨: 차에서 재생이 시작되는지, "No connection" 재시도가 그치는지.
+
+## 0.1.8: 영상 조각 요청에 API 토큰을 보냄 (HTTP 403 수정)
+
+- 원인: 재생 목록은 받았지만, 조각(segment) 요청(`anifetch.py`의 `hls_get`)에 `X-Api-Token` 헤더가 없어서 서버가 403을 돌려줬습니다(`Error: video: segment HTTP 403`).
+- 변경: 데몬이 토큰을 자식 프로세스의 환경 변수(`MGU_LIB_TOKEN`)로 넘기고, `hls_get`이 헤더에 넣습니다. 토큰은 명령줄 인자로 넘기지 않습니다.
+- 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.8로 올렸습니다. `anifetch.py`도 함께 바뀝니다.
+- 확인 안 됨: 차에서 재생 시작, 조각 받기 완료.

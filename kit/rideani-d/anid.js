@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.7';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.8';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-11-29';
@@ -1508,9 +1508,9 @@ Daemon.prototype.feedPos = function (ms, now) {
     c.fedMax = Math.max(c.fedMax || 0, ms);
     try { f.stdin.write('pos ' + ms + '\n'); } catch (e) { /* it ended */ }
 };
-Daemon.prototype.spawnFetchUid = function (cmd, args, stdin) {
+Daemon.prototype.spawnFetchUid = function (cmd, args, stdin, extraEnv) {
     const ids = this.opts.noSetuid ? {} : { uid: this.uid(), gid: this.uid() };
-    return cp.spawn(cmd[0], cmd.slice(1).concat(args), Object.assign(ids, { cwd: '/', env: this.proxyEnv(), stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] }));
+    return cp.spawn(cmd[0], cmd.slice(1).concat(args), Object.assign(ids, { cwd: '/', env: Object.assign({}, this.proxyEnv(), extraEnv || {}), stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] }));
 };
 // The Store's proxy as every fetch-uid child's env (proxy.js toEnv), read again at each spawn: a change in the Store
 // applies to the next request. A change drops the spare (its yt-dlp was set up with the old one) and is logged by
@@ -1646,7 +1646,7 @@ Daemon.prototype.skipSegments = function () {
 
 // ---- speed: a warm anifetch.py (yt-dlp loaded: ~1.2 s on the car) takes the next job, and the stream lookup
 // (~2.5 s) runs while the controller rests on a tile (prefetch), so a play skips both
-Daemon.prototype.spawnJob = function (job) {
+Daemon.prototype.spawnJob = function (job, extraEnv) {
     if (this.certTime()) job = [job[0], '--no-cert-time'].concat(job.slice(1));
     this.proxySetting();   // a Store proxy change since the spare started drops it
     const s = this.spare;
@@ -1657,7 +1657,7 @@ Daemon.prototype.spawnJob = function (job) {
         return s.child;
     }
     if (s) { try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ } }
-    return this.spawnFetchUid(this.opts.fetcher, job, job.indexOf('--stream') >= 0);
+    return this.spawnFetchUid(this.opts.fetcher, job, job.indexOf('--stream') >= 0, extraEnv);
 };
 // from tick: a spare while the app is in use and no fetch is starting; none past warmMs
 Daemon.prototype.keepWarm = function () {
@@ -3361,6 +3361,8 @@ Daemon.prototype.libraryReady = async function (id) {
     return undefined;
 };
 // the job for a library item: hls (anifetch.py) reads the kept playlist into the cache folder
+// 0.1.8: the library's API token, for the segment requests (the fetch uid cannot read library.json); env, never argv
+Daemon.prototype.libToken = function () { const c = this.lib().cfg; return c && c.token ? String(c.token) : ''; };
 Daemon.prototype.hlsJob = function (id, dir) {
     const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
     return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || '')];
@@ -3389,7 +3391,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         const sargs = !stream ? [] : ['--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs]
             .concat(vram ? ['--video-dir', vram, '--budget', String(this.opts.ramBudget)] : [], startMs > 0 ? ['--start-ms', String(startMs)] : [],
                 at && at.videoOnly ? ['--video-only'] : []);
-        const child = this.spawnJob(isLib(id) ? this.hlsJob(id, dir) : ['fetch', '--cache-dir', this.ytc(), '--height', String(this.cur.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], info, sargs, this.pyzArgs(), ['--', id, dir]));
+        const child = isLib(id) ? this.spawnJob(this.hlsJob(id, dir), { MGU_LIB_TOKEN: this.libToken() }) : this.spawnJob(['fetch', '--cache-dir', this.ytc(), '--height', String(this.cur.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], info, sargs, this.pyzArgs(), ['--', id, dir]));
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
         this.preparing = id;
