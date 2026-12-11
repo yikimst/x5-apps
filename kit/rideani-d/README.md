@@ -906,3 +906,31 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 테스트: `test/test_plan.js`에 항목 8 추가 (seek 대기 없음 → 로딩 아님, 대기 있음 → 로딩).
 - 확인 안 됨: 차 화면에서 실제 표시. 로그에서 `buffering`이 true로 바뀌는 시점으로 확인할 수 있습니다.
 
+
+## 0.1.34: 설정 화면에 서비스와 anidec 버전 표시
+
+- 요청: 차 설정 화면에서 anidec 컴포넌트의 해시와 버전을 볼 수 있게 합니다.
+- anidec (`anidec --version`): 빌드의 버전을 한 줄로 출력하고 끝납니다. 버전은 빌드 때 `git describe`로 정해지므로 커밋 해시가 들어갑니다(`ANIDEC_VERSION`).
+- 데몬 (`anid.js` `anidecVersion`): 처음 상태를 보낼 때 `anidec --version`을 한 번 실행해 저장합니다(3초 제한). 옛 바이너리(옵션 없음)나 없는 파일이면 `null`입니다. 상태 메시지에 `daemon`(이 서비스의 VERSION)과 `anidec`을 넣습니다.
+- 앱 (`apps/rideani`): 상태 메시지의 두 값을 `model.versions`에 보관하고, 설정 목록 아래에 "RideAni service", "anidec" 두 줄을 보입니다. 값이 없으면 `-`.
+- 버전 0.1.34 (`anid.js`, `component.json`, 앱은 `app.json` 0.1.26).
+- 테스트: `test/test_plan.js` 항목 9 (실행 파일 출력, 옛 바이너리, 없는 파일).
+- 확인 안 됨: 차에서 값이 보이는지. 새 anidec 바이너리를 빌드해 올려야 해시가 보입니다(지금 `build/anidec`은 옛 빌드라 `-`로 보입니다).
+
+## 0.1.35
+
+- 데몬의 로그 줄(최근 10줄)을 앱에 `{ev:'log', line}` 이벤트로 보냅니다. 로그가 찍히는 순간 바로 나갑니다.
+- 앱의 재생 화면 왼쪽 위에 그 줄들을 작게 표시합니다. 영상이 어디서 멈추는지 화면에서 바로 볼 수 있습니다.
+- 로그 줄은 120자까지만 보냅니다. 기존 로그 파일과 로그 보내기 동작은 그대로입니다.
+- 테스트: test_plan.js, test_chunk_logic.js, test_underrun_lib.js 통과. 차에서는 아직 확인하지 않았습니다.
+
+## 0.1.36
+
+- 로딩 판단 수정: 재생 위치가 이미 완성된 조각 안에 있으면 로딩을 띄우지 않습니다. 앞으로 건너뛰어 받은 뒤 뒤로 가면, 받아 둔 구간인데도 "Loading..."이 남던 문제를 고쳤습니다(`isBuffering`의 `fetchedMs` 비교를 `chunkCovers`로 보완).
+- 차에서 아직 확인하지 않았습니다. 30초에서 10초 뒤로 갔을 때 로딩이 사라지는지 확인해야 합니다.
+
+## 0.1.37
+
+- component.json과 anid.js VERSION을 0.1.37로 맞췄습니다(0.1.36 로딩 수정과 함께 묶음).
+- anidec 빌드 해시는 `f608259-dirty`로 나옵니다. 작업 트리에 커밋되지 않은 변경이 있던 상태에서 빌드되었기 때문입니다.
+

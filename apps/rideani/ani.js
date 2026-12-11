@@ -205,10 +205,13 @@ class Model {
             if (SIZES.indexOf(w + 'x' + h) < 0 || buf.length !== w * h * 4) return;     // (stays asked: not asked again)
             this.pending.delete(m.id);
             this.thumbs[m.id] = { w, h, buf };
+        } else if (m.ev === 'log') {   // 0.1.35: the daemon's last log lines, shown on the player
+            this.tail = (this.tail || []).concat([String(m.line || '').slice(0, 120)]).slice(-10);
         } else if (m.ev === 'state') {
             const was = this.state;
             this.state = String(m.state || 'idle');
             this.buffering = m.buffering === true;   // 0.1.24: waiting for the sound (the picture waits too): loading, not a pause
+            this.versions = { daemon: m.daemon || null, anidec: m.anidec || null };   // 0.1.34: shown in the settings
             if (typeof m.pct === 'number') this.pct = m.pct;
             // another video than the one asked (the daemon's own, after an app restart): title and channel from a list;
             // either way the daemon's title wins unless it is only the id (said while preparing)

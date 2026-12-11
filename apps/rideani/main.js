@@ -219,7 +219,13 @@ mgu.run({
                     actions: [{ label: translate('Cancel'), run: () => 'close' },
                         { label: translate('Delete'), color: '#c0392b', primary: true, run: () => { model.clearCache(); return 'close'; } }] }),
             };
-            const sh = listSheet(settings, null, { version: APP_VERSION, extra: () => [clearRow] });
+            // 0.1.34: the service's and anidec's versions (anidec's: the build's commit hash), told by the daemon
+            const verRow = (label, value) => ({ label: translate(label), value: () => value() || '-', open: () => null });
+            const versionRows = [verRow('RideAni service', () => model.versions && model.versions.daemon),
+                verRow('anidec', () => model.versions && model.versions.anidec)];
+            // 0.1.27: the log send is in the settings too (the same page as the menu's: it asks first, then sends)
+            const logsRow = { label: translate('Send logs to the developer'), value: '', open: () => { openLogs(); ui.open('VIEW'); return null; } };
+            const sh = listSheet(settings, null, { version: APP_VERSION, extra: () => [logsRow, clearRow].concat(versionRows) });
             sh.settings = true;
             ctx.display.openSheet(sh);
         }
@@ -1521,6 +1527,8 @@ mgu.run({
                 cv.text(fit(cv, mid, 34, 1500, LIT), W / 2, BOX.y + BOX.h / 2 + (model.state === 'paused' ? 50 : 12), 34, '#ffffff', { literal: true, align: 'center' });
                 if (offlineHint()) cv.text(fit(cv, offlineHint(), 26, 1500, LIT), W / 2, BOX.y + BOX.h / 2 + 56, 26, '#ffd27a', { literal: true, align: 'center' });
             }
+            // 0.1.35: the service's last log lines over the video's top-left, small: where a playback stops, seen on the screen
+            if (model.tail && model.tail.length) model.tail.forEach((l, i) => cv.text(l, BOX.x + 14, BOX.y + 26 + i * 22, 18, '#ffffffd0', { literal: true }));
             // the progress bar at the bottom: the track, the part played, the scrubber; the times under it
             if (model.total > 0 && model.active() && model.state !== 'preparing') {
                 cv.gradientRect(BOX.x, bot - 120, BOX.w, 120, [[0, '#00000000'], [1, '#000000d8']]);

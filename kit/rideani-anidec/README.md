@@ -227,3 +227,9 @@ order, timestamps and planes are right.
 - 빌드: WSL에서 `build_wsl.sh`로 만들어 `kit/rideani-d/build/anidec`에 복사했습니다. 이 바이너리를 쓰는 데몬은 `rideani-d` 0.1.32입니다(`chunkFiles` 옵션을 켜야 `open`을 씁니다).
 - 확인: `make test`(`nal_reader_test`, `player_test`)는 소스가 같을 때 통과했습니다.
 
+
+## 0.1.34: `--version` (설정 화면에 해시 표시)
+
+- `anidec --version`은 `ANIDEC_VERSION`(빌드 때 `git describe`, 커밋 해시)을 한 줄로 출력하고 끝납니다. 재생 인자는 받지 않습니다.
+- 데몬이 이 값을 읽어 설정 화면에 보입니다(`rideani-d` 0.1.34). 이 줄을 쓰려면 새로 빌드해야 합니다. 옛 빌드는 `--version`을 모르므로 설정에 `-`가 나옵니다.
+- 확인: `g++ -fsyntax-only -Werror` 통과.

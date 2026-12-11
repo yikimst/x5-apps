@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.33';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.37';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1413,7 +1413,13 @@ function Daemon(o) {
         if (this.ring.length > RING_MAX) this.ring.shift();
         out(m);
     };
-    this.log = this.opts.log;
+    // 0.1.35: the last log lines go to the app too (its player shows them: where a playback stops, read on the screen)
+    this.logging = false;
+    this.log = (m) => {
+        const line = String(m).replace(/\s+/g, ' ').slice(0, 120);
+        if (!this.logging) { this.logging = true; try { this.emit({ ev: 'log', line: new Date().toTimeString().slice(0, 8) + ' ' + line }); } catch (e) { /* no app yet */ } this.logging = false; }
+        this.opts.log(m);
+    };
     this.seen = {};        // video/playlist/channel ids the app sent: a log report tags them (see report)
     this.reporting = false;
     this.state = 'idle';
@@ -2702,10 +2708,20 @@ Daemon.prototype.setState = function (s) {
     this.state = s;
     this.sendState();
 };
+// 0.1.34: anidec's own version (its --version: the build's git commit hash), asked once; null when the binary is older
+// (no --version) or missing. Shown in the car's settings with this service's VERSION.
+Daemon.prototype.anidecVersion = function () {
+    if (this._anidecVer === undefined) {
+        try { this._anidecVer = cp.execFileSync(this.opts.anidec, ['--version'], { timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || null; }
+        catch (e) { this._anidecVer = null; }
+    }
+    return this._anidecVer;
+};
 Daemon.prototype.sendState = function (pct) {
     this.buffering = this.isBuffering();
     const o = { ev: 'state', state: this.state, pct: pct === undefined ? (this.state === 'preparing' ? this.pct || 0 : null) : pct,
-        id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, buffering: this.buffering };
+        id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, buffering: this.buffering,
+        daemon: VERSION, anidec: this.anidecVersion() };
     if (this.ram && this.cur) o.stored = this.cur.stored || 'flash';   // WP8 (cap `stream`): where the playing video is held
     this.emit(o);
 };
@@ -2714,7 +2730,10 @@ Daemon.prototype.isBuffering = function () {
     const short = !!this.fetcher || !!(this.cur && this.cur.stream);   // (WP8: fetched again soon: not playing on)
     // 0.1.33: the video's seek waits for its chunk (videoSeekPending): loading too, as the sound's wait is
     const seekWait = this.videoSeekPending !== null && this.videoSeekPending !== undefined;
-    return this.state === 'playing' && (this.headWait || seekWait || (short && this.elapsed + 1000 > this.fetchedMs));
+    // 0.1.36: a position inside a chunk already cut (done) is played, not loading: fetchedMs is where the fetch is now, which a
+    // seek back (inside what was fetched before a forward seek) does not match
+    const cut = !!this.chunkMode() && this.chunkCovers(this.elapsed + 1000);
+    return this.state === 'playing' && (this.headWait || seekWait || (short && !cut && this.elapsed + 1000 > this.fetchedMs));
 };
 Daemon.prototype.checkBuffering = function () {
     if (this.isBuffering() !== this.buffering) this.sendState();

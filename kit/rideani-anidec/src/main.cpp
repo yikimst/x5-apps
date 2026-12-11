@@ -228,6 +228,11 @@ int fail(const std::string &msg, int code)
 
 int run(int argc, char **argv)
 {
+    // 0.1.34: the build's version (git describe, the commit hash) for the daemon and the settings screen
+    if (argc == 2 && std::string(argv[1]) == "--version") {
+        printf("%s\n", ANIDEC_VERSION);
+        return 0;
+    }
     std::string dir, logpath;
     unsigned w = 1280, h = 720;
     bool fill = false, no_upscale = false;

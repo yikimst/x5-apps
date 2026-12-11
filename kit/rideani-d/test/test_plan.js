@@ -104,6 +104,20 @@ async function main() {
     g.videoSeekPending = 25000;
     assert.strictEqual(P.isBuffering.call(g), true, 'seek waits for its chunk: loading');
 
+    // 9. anidec's version: its --version line, asked once; no binary or an old one: null
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anidecver-'));
+    const bin = path.join(tmp, 'anidec');
+    fs.writeFileSync(bin, '#!/bin/sh\necho f608259\n', { mode: 0o755 });
+    const v = fake(); v.opts = Object.assign({}, v.opts, { anidec: bin });
+    assert.strictEqual(P.anidecVersion.call(v), 'f608259');
+    fs.writeFileSync(bin, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+    const w = fake(); w.opts = Object.assign({}, w.opts, { anidec: bin });
+    assert.strictEqual(P.anidecVersion.call(w), null, 'an old binary: null');
+    const x = fake(); x.opts = Object.assign({}, x.opts, { anidec: path.join(tmp, 'missing') });
+    assert.strictEqual(P.anidecVersion.call(x), null, 'no binary: null');
+    fs.rmSync(tmp, { recursive: true, force: true });
+
     console.log('test_plan: ALL PASS');
 }
 
