@@ -30,3 +30,11 @@
 - Settings: 키트 설정 목록을 열 수 없으면 주소·토큰 입력(스피커)으로 바로 들어갑니다. 목록은 전체 화면 렌더러가 켜진 때만 뜹니다.
 - MAIN 메뉴에 HMI 설정 목록을 다시 붙였습니다(화질, 자막 차단, 배터리 등).
 - 추가 행(AniDownloader server)이 안 보이던 원인: RideTube의 sheet.js에는 추가 행(opts.extra) 기능이 없었습니다. x5의 sheet.js(추가 행 지원)를 이 앱의 runtime/에만 넣었습니다.
+
+## 런타임은 공용 kit/runtime과 다릅니다 (필독)
+
+- 이 앱은 `runtime/` 폴더를 가지고 있고, `kit/tools/build.py`가 이 폴더의 파일을 공용 `kit/runtime` 위에 덮어써서 빌드합니다. 다른 앱에는 영향이 없습니다.
+- `runtime/`은 RideTube의 키트 런타임입니다. 전체 화면 레이아웃(`display.js`, `canvas.js`, `loop.js`, `life.js`, `toucharea.js`)과 `gauges.js`, `mgu.js`, `record.js`, `renderd.js`, `signals.js`, `qr.js`, `fonts.js`, `parked.js`, `themes.js`, `touchpad.js`, `i18n.js`, `locale.json`, `credits.js`, `hmi-text.js`가 들어 있습니다.
+- 예외: `sheet.js`는 x5의 것입니다. RideTube 것에는 추가 행(`opts.extra`)이 없어서 AniDownloader 서버 행이 안 보였기 때문입니다.
+- 공용 `kit/runtime`을 바꿔도 이 앱은 바뀌지 않습니다. 반대로 이 앱의 `runtime/`을 바꾸면 이 앱만 바뀝니다. 공용 런타임을 교체하면 다른 앱(Traffic ETA 등)이 깨졌던 적이 있으니, 공용 쪽 변경은 앱별로 따로 확인하세요.
+- 런타임 파일을 고칠 때도 이 README의 버전 규칙을 따릅니다.
