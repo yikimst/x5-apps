@@ -367,8 +367,8 @@ void YoloPairWorker::push(SampleJob &&job) {
 }
 
 // Called every loop: the request from the UI app. A new request (receive on with a side, or a change of side)
-// starts with the backlog: the samples of the last kBacklogS seconds, oldest first.
-void YoloPairWorker::apply_request(bool active, Blinker side, double now) {
+// starts with the samples that arrive from now on; nothing from before the request is worked (0.1.97).
+void YoloPairWorker::apply_request(bool active, Blinker side) {
     if (!active) {
         if (active_) {
             // 0.1.93: the signal went off. The decoders hold frames they have not given yet (the MSDK decoder keeps some
@@ -386,11 +386,8 @@ void YoloPairWorker::apply_request(bool active, Blinker side, double now) {
     active_ = true;
     side_ = side;
     pending_.clear();
-    for (const auto &s : ring_) {
-        if (now - s->t_s <= kBacklogS) pending_.push_back(s);
-    }
-    std::fprintf(stderr, "worker %s: request on %s, backlog %zu sample(s)\n", pair_ == 0 ? "rear" : "side",
-                 side == Blinker::Left ? "left" : "right", pending_.size());
+    std::fprintf(stderr, "worker %s: request on %s, from now on (no backlog)\n", pair_ == 0 ? "rear" : "side",
+                 side == Blinker::Left ? "left" : "right");
 }
 
 void YoloPairWorker::process(const SampleJob &job, Blinker side) {
@@ -508,21 +505,18 @@ void YoloPairWorker::run() {
             receive = true;
             analyse = Blinker::Left;
         }
-        const double now = now_s();
-        apply_request(receive && analyse != Blinker::None, analyse, now);
+        apply_request(receive && analyse != Blinker::None, analyse);
         sync_model();   // 0.1.61: a model request is applied at once, also with no turn signal (between samples)
 
-        // the new samples: kept in the ring (for a later backlog), and queued while a request is on
+        // the new samples: queued while a request is on (nothing is kept for a later request)
         {
             std::unique_lock<std::mutex> l(m_);
             if (incoming_.empty() && pending_.empty()) cv_.wait_for(l, std::chrono::milliseconds(20));
             while (!incoming_.empty()) {
-                ring_.push_back(incoming_.front());
                 if (active_) pending_.push_back(incoming_.front());
                 incoming_.pop_front();
             }
         }
-        while (!ring_.empty() && now - ring_.front()->t_s > kRingS) ring_.pop_front();
         while (pending_.size() > kMaxPending) {   // the detector is behind: the oldest samples are dropped
             pending_.pop_front();
             if (++dropped_ % 50 == 1) std::fprintf(stderr, "worker %d: detector behind, %lu sample(s) dropped\n", pair_, dropped_);

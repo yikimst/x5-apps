@@ -2,8 +2,9 @@
 // 0.1.36: one worker thread per recorder pair (rear = pair 9, side = pair 10), each on its own CPU, with its own
 // decoder and its own YOLO detector (INT8 320x160 ROI). The camera thread gives it every third picture of its pair
 // (kSampleEvery: 15 pictures/s per pair -> 5 fps). While the UI asks for detection (receive on, a turn signal on)
-// the worker first works the samples of the last kBacklogS seconds, then every new sample, and pushes one result
-// per sample to the main thread, which decides the warning. The workers never decide anything themselves.
+// the worker works every new sample from the moment the request comes on, and pushes one result per sample to the
+// main thread, which decides the warning. Nothing from before the request is worked (0.1.97: no backlog, no ring).
+// The workers never decide anything themselves.
 #pragma once
 
 #include <condition_variable>
@@ -49,8 +50,6 @@ std::string engine_choice();
 extern unsigned long g_bench_live;
 
 constexpr size_t kSampleEvery = 3;     // every third picture of a pair: 15 -> 5 pictures per second
-constexpr double kBacklogS = 1.0;      // on a request: the samples of this many seconds before it are worked first
-constexpr double kRingS = 1.5;         // samples kept in memory (the backlog and a little more)
 constexpr unsigned long kStatEvery = 50;   // 0.1.43: timing window length (10 s at 5 fps)
 constexpr size_t kMaxPending = 6;      // samples waiting for the detector; when more, the oldest are dropped
 
@@ -103,7 +102,7 @@ public:
     unsigned long dropped() const { return dropped_; }
 
 private:
-    void apply_request(bool active, Blinker side, double now);
+    void apply_request(bool active, Blinker side);
     void process(const SampleJob &job, Blinker side);
     void sync_model();                      // 0.1.60: switch this worker's detector to the model the UI asked for
     FrameDecoder *pick_decoder();           // the decoder the UI's setting asks for, else the other one
@@ -125,7 +124,6 @@ private:
     std::deque<std::shared_ptr<const SampleJob>> incoming_;
 
     // worker thread only
-    std::deque<std::shared_ptr<const SampleJob>> ring_;     // the last kRingS seconds of samples
     std::deque<std::shared_ptr<const SampleJob>> pending_;  // to work, oldest first
     unsigned long model_gen_seen_ = 0;   // 0.1.60: the model generation this worker has applied
     bool active_ = false;

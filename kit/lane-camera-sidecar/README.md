@@ -1451,9 +1451,17 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 
 ## 0.1.96: 롤링 창 없음, 신호가 켜진 뒤의 영상만 처리
 
-- 변경: 1.5 s 롤링 창을 없앴습니다. 분석 신호(깜박이 켜짐 또는 쪽 변경)가 오면 그때부터 들어온 영상만 씁니다. 각 쌍(9, 10)의 가장 최신 픽처 하나만 메모리에 둡니다(`lane_logic.h`, `pipeline.cpp`). 신호 전 영상은 쓰지 않습니다.
+- 변경(정정): `lane_logic.h`와 `pipeline.cpp`의 롤링 창만 없앴습니다. 이 둘은 실행 경로가 아니어서 차의 동작은 바뀌지 않았습니다. 실제 실행 경로는 `yolo_worker.cpp`이며, 이 판의 정정은 0.1.97에 있습니다.
 - 변경: 측방 히트존(`side_zone_right`, `side_zone_left`)을 파란 박스에 맞췄습니다. 오른쪽은 그리신 파란 박스 그대로, 왼쪽은 좌우 뒤집은 값(x → 1 − x)입니다. 값은 1920x720 측방 화면의 절반(960x720) 기준 비율입니다.
 - 테스트: `logic_test`를 새 동작에 맞췄습니다(롤링 창 대신 쌍별 최신 픽처, 신호 전 픽처 미사용 검사 H 추가). 호스트에서 전체 통과합니다.
 - 패키지 바이너리: 루트 `lane-camera-sidecar`를 `build/ov/target/lane-camera-sidecar`(`tools/rebuild_ov.sh`로 만든 OpenVINO 빌드)로 바꿨다. cmp로 같은 파일을 확인했다(0.1.91 규칙).
 - 확인 안 됨: 차에서 측방 경고가 새 히트존과 새 입력 방식으로 맞게 울리는지. 신호가 켜진 직후 디코더가 한 장씩 디코딩하는 동작도 클립으로 다시 확인해야 합니다.
+
+## 0.1.97: 실행 경로(yolo_worker)의 백로그와 링 버퍼 제거
+
+- 확인: 실행 경로는 `YoloPairWorker`(`yolo_worker.cpp`)입니다. 0.1.96의 롤링 창 제거는 여기에 적용되지 않았습니다. 로그의 `request on left, backlog 4 sample(s)`는 `kBacklogS = 1.0 s`(쌍마다 5 fps면 4장)의 백로그였습니다.
+- 변경: `kBacklogS`와 `kRingS`, 링 버퍼 `ring_`을 없앴습니다. 분석 요청이 켜지면(또는 쪽이 바뀌면) 그 시점부터 들어오는 샘플만 `pending_`에 넣습니다. 요청 전 샘플은 쓰지 않습니다.
+- 변경: 요청 로그를 `request on left, from now on (no backlog)`로 바꿨습니다. `apply_request`에서 쓰지 않는 `now` 인자를 뺐습니다.
+- 검사: `yolo_worker.cpp`와 `detect_inferencer.cpp`를 `-std=c++14 -Wall -Wextra -Werror`로 컴파일했습니다. `make host`와 `logic_test`도 통과합니다.
+- 확인 안 됨: 차에서 신호 직후 첫 경고까지 걸리는 시간(백로그가 없어져서 늦어질 수 있음), 그리고 새 바이너리로 실제 경고가 맞게 나오는지.
 
