@@ -73,7 +73,7 @@ const { setImage } = require('./kit/record');
 const { HMI } = require('./kit/display');
 const Parked = require('./kit/parked');
 const { Touchpad, TouchMode, MODE: PAD_MODE } = require('./kit/touchpad');
-const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, driveLock } = require('./yt');
+const { Ctl, Model, clock, SOCKET, FEEDS, SHELF_MAX, followStoreProxy, driveLock } = require('./ani');
 const { spell } = require('./speller');
 
 const W = 1600, H = 520;
@@ -94,8 +94,8 @@ const OVERLAY_MS = 4000;                                 // the player's control
 const SEARCH_MS = 8000;                                  // a search with no answer by then is an error on screen
 const SUGGEST = ['Music', 'News', 'Cars', 'Podcasts', 'Comedy', 'Trailers'];
 const SLOTS = ['BTN_S1', 'BTN_S2', 'BTN_S3', 'BTN_S4', 'BTN_S5', 'BTN_S6'];
-const TABS = ['home', 'subs', 'wl', 'pl'];
-const NAMES = { home: 'Home', subs: 'Subscriptions', wl: 'Watch later', pl: 'Playlists', list: 'Playlist', results: 'Results', hist: 'History', health: 'Health check', remote: 'Phone remote', library: 'Library' };
+const TABS = ['tv', 'movies', 'player'];
+const NAMES = { tv: 'TV', movies: 'Movies', player: 'Now playing', series: 'Series', home: 'Home', subs: 'Subscriptions', wl: 'Watch later', pl: 'Playlists', list: 'Playlist', results: 'Results', hist: 'History', health: 'Health check', remote: 'Phone remote', library: 'Library' };
 const FEED_MS = 15000;                                   // a feed with no answer by then is an error on screen
 const SIGNIN_URL = 'https://www.google.com/device';
 const APP_VERSION = String(mgu.SPEC.version).split('-')[0];   // (a localized build's "0.3.12-zh.cn.4": the release's)
@@ -148,7 +148,8 @@ mgu.run({
         const proxySwitch = followStoreProxy(settings, model);   // the MGU Store's proxy for RideAni too (the address is the Store's)
         model.autoDl = Number(settings.get('auto_download')) || 0;   // (0.6.0) new Subscriptions videos kept on the car, on Wi-Fi
         settings.onChange((key, value) => { if (key === 'anidlp_auto') model.setYtdlpAuto(value !== false); proxySwitch(key, value); if (key === 'auto_download') model.setAutoDl(value); });
-        let mode = 'home', browse = 'home', dirty = true;   // browse: the list the player goes back to
+        let openSeries = null;   // the series the TV page opened: {id, title} (declared before show, which reads it)
+        let mode = 'tv', browse = 'tv', dirty = true;   // browse: the list the player goes back to
         // the page's loop (ctx.loop, end of run): input that comes through signals, not the kit, kicks it
         let viewLoop = null;
         const kick = () => { if (viewLoop) viewLoop.kick(); };
@@ -172,6 +173,10 @@ mgu.run({
             if (m === 'risk') riskAsk = true;
             if (m !== mode) { dirty = true; if (laid.mode === mode && laid.where[focusKey]) backKey[mode] = focusKey; }   // (a tile of this page)
             mode = m;
+            // the library's lists come from the server each time their screen is entered (not the pictures)
+            if (m === 'tv') model.reqSeries();
+            else if (m === 'movies') model.reqMovies();
+            else if (m === 'series' && openSeries) model.reqEpisodes(openSeries.id);
             if (m !== 'player' && m !== 'logs' && m !== 'clock' && m !== 'risk' && m !== 'news' && m !== 'signin') browse = m; else if (m === 'player') wake();
             openFeed(); sync(); labels();
         }
@@ -918,50 +923,35 @@ mgu.run({
             [0, 1, 2].forEach((i) => cv.roundRect(x - 18 * k, y + (i * 10 - 15) * k, (i === 2 ? 15 : 27) * k, 4 * k, 2 * k, c));
             tri(cv, x + 9 * k, y + 8 * k, 16 * k, c);
         };
-        /* the left rail: Search, Home, Subscriptions, Watch later, Playlists */
+        /* the left rail: TV, Movies (the AniDownloader server's library) and Now playing (the player) */
+        const tvGlyph = (cv, x, y, c, bg) => {
+            cv.roundRect(x - 19, y - 15, 38, 27, 5, c); cv.fillRect(x - 13, y - 9, 26, 15, bg);
+            cv.fillRect(x - 9, y + 13, 18, 3, c);
+        };
+        const movieGlyph = (cv, x, y, c, bg) => {
+            cv.roundRect(x - 18, y - 16, 36, 32, 4, c);
+            [-12, 12].forEach((dx) => { cv.fillRect(x + dx - 2, y - 12, 4, 4, bg); cv.fillRect(x + dx - 2, y + 8, 4, 4, bg); });
+            tri(cv, x + 3, y, 14, bg);
+        };
+        // the rail: [mode, name, glyph]; the player entry is always there (the car's Now playing)
         const RAIL = [
-            ['search', 'Search', (cv, x, y, c) => { cv.arc(x - 4, y - 4, 9, 12.5, 0, 360, c); cv.line(x + 4.5, y + 4.5, x + 14, y + 14, 4.5, c); }],
-            ['home', 'Home', (cv, x, y, c, bg) => {
-                cv.quad([[x, y - 18], [x + 19, y - 1], [x - 19, y - 1], [x, y - 18]], c);
-                cv.fillRect(x - 13, y - 3, 26, 19, c); cv.fillRect(x - 4, y + 6, 8, 10, bg);
-            }],
-            ['subs', 'Subscriptions', (cv, x, y, c, bg) => {
-                cv.roundRect(x - 11, y - 18, 22, 3, 1.5, c); cv.roundRect(x - 15, y - 12, 30, 3, 1.5, c);
-                cv.roundRect(x - 18, y - 6, 36, 24, 5, c); tri(cv, x + 1, y + 6, 12, bg);
-            }],
-            ['wl', 'Watch later', (cv, x, y, c) => { cv.arc(x, y, 14, 17.5, 0, 360, c); cv.line(x, y + 1, x, y - 9, 3.5, c); cv.line(x, y, x + 7, y + 5, 3.5, c); }],
-            ['pl', 'Playlists', (cv, x, y, c) => listGlyph(cv, x, y, 36, c)],
+            ['tv', 'TV', tvGlyph],
+            ['movies', 'Movies', movieGlyph],
+            ['player', 'Now playing', (cv, x, y, c) => { [10, 20, 14].forEach((h, k) => cv.roundRect(x - 15 + k * 11, y + 8 - h, 8, h + 8, 2, c)); }],
         ];
-        // rail entries of later packages: [mode, name, glyph, cap], shown when the service has the cap (none yet)
-        const RAIL_MORE = [
-            ['hist', 'History', (cv, x, y, c) => {                // a clock with an arrow turning back
-                cv.arc(x, y, 14, 17.5, 20, 300, c); cv.quad([[x - 22, y - 5], [x - 7, y - 6], [x - 15, y - 17], [x - 22, y - 5]], c);
-                cv.line(x, y + 1, x, y - 8, 3.5, c); cv.line(x, y, x + 6, y + 4, 3.5, c);
-            }, 'hist'],
-            ['library', 'Library', (cv, x, y, c) => {             // an arrow down onto a tray: on this car
-                cv.line(x, y - 17, x, y + 3, 5, c); cv.polyline([[x - 10, y - 6], [x, y + 5], [x + 10, y - 6]], 5, c);
-                cv.roundRect(x - 17, y + 11, 34, 5, 2.5, c);
-            }, 'download'],
-        ];
-        // pages of later packages: mode -> draw(cv), dispatched by render
+        // pages: mode -> draw(cv), dispatched by render
         const PAGES = {};
-        // while something plays: back to the player (the bar's Now playing, where the kit runs the screen)
-        const PLAYING = ['player', 'Playing', (cv, x, y, c) => { [10, 20, 14].forEach((h, k) => cv.roundRect(x - 15 + k * 11, y + 8 - h, 8, h + 8, 2, c)); }];
-        const railSel = () => (mode === 'results' ? 'search' : mode === 'channel' ? 'subs' : mode === 'list' ? 'pl' : mode === 'signin' ? 'home' : mode);   // the entry lit
+        const railSel = () => (mode === 'series' ? 'tv' : mode);   // the entry lit
         function drawRail(cv) {
             const sel = railSel(), bottom = H + (cv.own ? cv.extra : 0);
-            const rail = RAIL.concat(RAIL_MORE.filter((r) => model.can(r[3])));
-            const items = cv.own && model.active() ? rail.concat([PLAYING]) : rail;
-            // where the kit runs the screen the entries share the whole strip, top to bottom (20/11: Badre saw an empty band
-            // above Search); under the HMI's tabs they start below them, as before
-            const n = items.length, pitch = cv.own ? bottom / n : Math.min(100, (bottom - 156) / (n - 1));
-            items.forEach(([m, name, glyph], i) => {
+            const n = RAIL.length, pitch = cv.own ? bottom / n : Math.min(100, (bottom - 156) / (n - 1));
+            RAIL.forEach(([m, name, glyph], i) => {
                 const cx = 62 + RX, cy = cv.own ? Math.round(pitch * (i + 0.5)) - 4 : 96 + Math.round(i * pitch), on = m === sel, bg = on ? '#2c2c2c' : C.bg, c = on ? '#ffffff' : C.dim;
                 if (on) { cv.roundRect(18 + RX, cy - 38, 90, 84, 16, bg); cv.roundRect(18 + RX, cy - 14, 5, 28, 2.5, C.red); }
                 glyph(cv, cx, cy - 8, c, bg);
-                cv.text(fit(cv, translate(name === 'Subscriptions' ? 'Subs' : name === 'Watch later' && dict.Later ? 'Later' : name === 'Library' && dict.Lib ? 'Lib' : name), 18, 90, { literal: true, font: on ? 'bold' : 'label' }), cx, cy + 34, 18, c, { literal: true, align: 'center', font: on ? 'bold' : 'label' });
-                const th = Math.min(84, Math.floor(pitch));     // (more entries: the targets as tall as the pitch, never overlapping)
-                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => show(m === 'search' ? 'results' : m), 'rail:' + m, 16);
+                cv.text(fit(cv, translate(name), 18, 90, { literal: true, font: on ? 'bold' : 'label' }), cx, cy + 34, 18, c, { literal: true, align: 'center', font: on ? 'bold' : 'label' });
+                const th = Math.min(84, Math.floor(pitch));     // (the targets as tall as the pitch, never overlapping)
+                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => show(m), 'rail:' + m, 16);
             });
         }
 
@@ -1020,6 +1010,88 @@ mgu.run({
             drawPage(cv, secs);
         };
         PAGES.signin = (cv) => (model.connected ? drawSignIn(cv) : say(cv, OFF, OFF2));
+
+        /* the AniDownloader server's library: TV (series posters; tapped: the series' episodes with stills), Movies.
+           Played as lib-<n> ids (the daemon's library items), never YouTube. */
+        const libSub = (r) => (Array.isArray(r.meta) ? r.meta : []).filter((x) => typeof x === 'string' && x).join(' · ');
+        // a series tile: its poster (160 x 240, drawn TH tall) centred in the tile, its title and counts under
+        function drawSeriesTile(cv, r, x, y, key) {
+            if (key === focusKey) focusCard(cv, x, y);
+            const pw = Math.round(TH * 160 / 240), px = x + Math.round((TW - pw) / 2);
+            const th = model.libThumbs['sr:' + r.id];
+            if (th === undefined) model.wantLibThumb('sr', r.id);
+            const pid = th && cv.place ? slot('sr:' + r.id, th) : null;
+            if (pid) cv.picture(pid, px, y, pw, TH, 10);
+            else { cv.roundRect(px, y, pw, TH, 10, C.ph); tri(cv, px + pw / 2 + 2, y + TH / 2, 24, '#ffffff38'); }
+            const lines = wrap(cv, String(r.title || ''));
+            lines.forEach((l, k) => cv.text(l, x, y + TH + 32 + k * 30, 24, C.text, LITB));
+            const my = y + TH + 32 + lines.length * 30 - 2;
+            const meta = [r.seasonCount > 0 ? count(r.seasonCount, '{count} season', '{count} seasons') : null,
+                r.episodeCount > 0 ? count(r.episodeCount, '{count} episode', '{count} episodes') : null].filter(Boolean).join(' · ');
+            if (meta) cv.text(fit(cv, meta, 20, TW, LIT), x, my, 20, C.dim, LIT);
+        }
+        // an episode tile: its still (320 x 180), its title in two lines, "S1 E3" under
+        function drawEpTile(cv, r, x, y, key) {
+            if (key === focusKey) focusCard(cv, x, y);
+            const e = r.ep, th = model.libThumbs['ep:' + e.id];
+            if (th === undefined) model.wantLibThumb('ep', e.id);
+            const pid = th && cv.place ? slot('ep:' + e.id, th) : null;
+            if (pid) cv.picture(pid, x, y, TW, TH, 12);
+            else { cv.roundRect(x, y, TW, TH, 12, C.ph); tri(cv, x + TW / 2 + 2, y + TH / 2, 24, '#ffffff38'); }
+            const lines = wrap(cv, String(r.title || ''));
+            lines.forEach((l, k) => cv.text(l, x, y + TH + 32 + k * 30, 24, C.text, LITB));
+            const my = y + TH + 32 + lines.length * 30 - 2;
+            const meta = libSub(r);
+            if (meta) cv.text(fit(cv, meta, 20, TW, LIT), x, my, 20, C.dim, LIT);
+        }
+        // a movie tile (no picture yet): its title in a card, its year under
+        function drawMovieTile(cv, r, x, y, key) {
+            if (key === focusKey) focusCard(cv, x, y);
+            cv.roundRect(x, y, TW, TH, 12, C.ph);
+            const lines = wrap(cv, String(r.title || ''));
+            lines.slice(0, 3).forEach((l, k) => cv.text(l, x + 16, y + 56 + k * 34, 26, C.text, LITB));
+            if (r.year) cv.text(String(r.year), x + 16, y + TH - 18, 22, C.dim, LIT);
+        }
+        const episodeRec = (x, st) => ({ id: 'lib-' + x.id, title: x.episodeTitle || translate('Episode') + ' ' + x.episode,
+            channel: st, duration_s: 0, meta: ['S' + x.season + ' E' + x.episode], ep: x });
+        const movieRec = (x) => ({ id: 'lib-' + x.id, title: String(x.title || ''), channel: '', duration_s: 0, meta: x.year ? [String(x.year)] : [], year: x.year });
+        const libFail = (cv, st) => say(cv, translate('The AniDownloader server is not reachable'), st.msg || st.error);
+
+        // TV: the series, as posters; tapped: its episodes
+        PAGES.tv = (cv) => {
+            if (!model.connected) return say(cv, OFF, OFF2);
+            if (!model.can('library')) return say(cv, translate('The TV library needs a newer rideani-d on the car'));
+            const s = model.series;
+            if (!s) model.reqSeries();   // (the first draw; each entry asks again, see show)
+            if (!s || (s.loading && !s.items.length)) return say(cv, translate('Loading...'));
+            if (s.error) return libFail(cv, s);
+            if (!s.items.length) return say(cv, translate('No TV series yet'), translate('Series from the AniDownloader server show here'));
+            drawPage(cv, [{ title: translate('TV'), sub: count(s.items.length, '{count} series', '{count} series'), items: s.items, grid: true, draw: drawSeriesTile,
+                open: (r) => { openSeries = { id: r.id, title: String(r.title || '') }; show('series'); } }]);
+        };
+        // one series' episodes, a grid of stills
+        PAGES.series = (cv) => {
+            if (!model.connected) return say(cv, OFF, OFF2);
+            if (!openSeries) return say(cv, translate('No series chosen'));
+            const id = openSeries.id, e = model.episodes[id];
+            if (!e) model.reqEpisodes(id);
+            if (!e || (e.loading && !e.items.length)) return say(cv, translate('Loading...'));
+            if (e.error) return libFail(cv, e);
+            if (!e.items.length) return say(cv, translate('No episodes here yet'));
+            const rows = e.items.map((x) => episodeRec(x, openSeries.title));
+            drawPage(cv, [{ title: openSeries.title, sub: count(rows.length, '{count} episode', '{count} episodes'), items: rows, grid: true, draw: drawEpTile }]);
+        };
+        // Movies: the movie list, a grid of cards; tapped: played
+        PAGES.movies = (cv) => {
+            if (!model.connected) return say(cv, OFF, OFF2);
+            if (!model.can('library')) return say(cv, translate('The movie library needs a newer rideani-d on the car'));
+            const m = model.movies;
+            if (!m) model.reqMovies();
+            if (!m || (m.loading && !m.items.length)) return say(cv, translate('Loading...'));
+            if (m.error) return libFail(cv, m);
+            if (!m.items.length) return say(cv, translate('No movies here yet'), translate('Movies from the AniDownloader server show here'));
+            drawPage(cv, [{ title: translate('Movies'), sub: count(m.items.length, '{count} movie', '{count} movies'), items: m.items.map(movieRec), grid: true, draw: drawMovieTile }]);
+        };
 
         /* a playlist: its first video's picture (two edges behind it: a stack), the video count, its name, its meta */
         function drawPlTile(cv, r, x, y, key) {
@@ -1131,7 +1203,7 @@ mgu.run({
                 chunks.forEach((items, k) => {
                     const title = k === 0 ? sc.title : null, h = (title ? HEAD_H : 0) + TILE_H + (sc.grid && k < chunks.length - 1 ? GRID_GAP : SHELF_GAP);
                     // all: what a tile played goes on with (autoplay): a grid's whole list, not its row of four
-                    rows.push({ title, sub: k === 0 ? sc.sub : null, items, all: sc.items, y, h, hs: !sc.grid && items.length > PER_ROW, chan: !!sc.chan, pl: !!sc.pl });
+                    rows.push({ title, sub: k === 0 ? sc.sub : null, items, all: sc.items, y, h, hs: !sc.grid && items.length > PER_ROW, chan: !!sc.chan, pl: !!sc.pl, draw: sc.draw, open: sc.open });
                     y += h;
                 });
             });
@@ -1165,8 +1237,8 @@ mgu.run({
                 // every tile a target (the knob enters a row at its first tile, whatever its offset), the ones in view drawn
                 for (let i = 0; i < n; i++) {
                     const r = row.items[i], x = X0 + (i - off) * PITCH, key = letter + ':' + ri + ':' + r.id;
-                    if (shown && i >= off - 1 && i <= off + PER_ROW && x + TW > RAIL_W && x < W) (row.chan || r.act ? drawChan : row.pl ? drawPlTile : drawTile)(cv, r, x, ty, key);
-                    const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : () => play(r.id, r, row.all);
+                    if (shown && i >= off - 1 && i <= off + PER_ROW && x + TW > RAIL_W && x < W) (row.draw || (row.chan || r.act ? drawChan : row.pl ? drawPlTile : drawTile))(cv, r, x, ty, key);
+                    const run = r.act ? () => r.act() : row.chan ? () => openChannel(r) : row.pl ? () => openPlaylist(r) : row.open ? () => row.open(r) : () => play(r.id, r, row.all);
                     if (cv.own) { cv.target(x - 10, ty - 10, TW + 20, TILE_H + 16, run, key, 18); where[key] = { ri, i }; }
                 }
             });
@@ -2032,7 +2104,8 @@ mgu.run({
         function hmiIcons(cv) {
             cv.xf(1, 0, 0);
             cv.circle(44, 42, 30, '#00000099');
-            RAIL[1][2](cv, 44, 44, '#ffffff', '#1a1a1a');
+            cv.quad([[44, 26], [63, 43], [25, 43], [44, 26]], '#ffffff');   // the home mark (the HMI's)
+            cv.fillRect(31, 41, 26, 19, '#ffffff'); cv.fillRect(40, 50, 8, 10, '#1a1a1a');
             cv.circle(52, 398, 30, '#00000099');
             cv.polyline([[60, 384], [46, 398], [60, 412]], 5, '#ffffff');
             cv.xf();
@@ -2078,7 +2151,7 @@ mgu.run({
                         cv.text(nt, MID, ny + 42, 26, '#ffd27a', { literal: true, align: 'center' });
                     }
                     // where the kit runs the screen the rail has the pages: the header shows just the name
-                    if (cv.own) G.frame(cv, ctx.theme(), [], -1); else G.frame(cv, ctx.theme(), TABS.map((m) => NAMES[m]), TABS.indexOf(mode));
+                    if (cv.own) G.frame(cv, ctx.theme(), [], -1); else G.frame(cv, ctx.theme(), TABS.map((m) => NAMES[m]), TABS.indexOf(mode === 'series' ? 'tv' : mode));
                 }
                 drawVolume(cv);
                 last = cv;

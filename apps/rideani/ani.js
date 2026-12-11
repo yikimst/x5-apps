@@ -64,7 +64,7 @@ class Ctl {
         this.handlers = { msg: [], up: [], down: [] };
     }
     on(ev, fn) { this.handlers[ev].push(fn); return this; }
-    _emit(ev, a) { this.handlers[ev].forEach((fn) => { try { fn(a); } catch (e) { this.log.error('yt ' + ev, e); } }); }
+    _emit(ev, a) { this.handlers[ev].forEach((fn) => { try { fn(a); } catch (e) { this.log.error('rideani-d ' + ev, e); } }); }
     connect() {
         if (this.closed) return this;
         const s = this.sock = net.createConnection(this.path);
@@ -127,6 +127,13 @@ class Model {
         this.error = null;
         this.videoOn = true;         // what the daemon was last told
         this.wantVideo = false;      // player shown and parked
+        // the AniDownloader server's library (rideani-d library_* cmds): null until asked; each {items, error, msg, loading, t}
+        this.series = null;          // TV: the series list
+        this.movies = null;          // movies: the movie list
+        this.episodes = {};          // series id -> its episode list
+        this.libThumbs = {};         // 'ep:<id>' (320x180 still) | 'sr:<id>' (160x240 poster) -> {w, h, buf}, or null (failed)
+        this.libPending = new Set(); // library picture keys asked and not yet come
+        this.librarySettings = null; // the daemon's answer to library_settings / library_status: {configured, server, error, msg}
         // the account: unknown (not asked yet) | asking | signed_out | code | signed_in | error | unsupported (older daemon)
         this.auth = { state: 'unknown', code: null, url: null, msg: null };
         this.feeds = {};             // home|subs|wl -> {items, loading, error, t}
@@ -719,7 +726,65 @@ class Model {
     startOver() { this.resumed = null; return this.skip(-this.elapsed); }
 
     /* ---------- 0.6.0 (cap download): downloads, kept on the car and played with no network ---------- */
-    ev_library(m) { this.library = valid(m.items, 300); this._prune(); }
+    ev_library(m) {
+        if (m.what !== undefined) return this.libReply(m);     // the AniDownloader server's answers (library_* cmds)
+        this.library = valid(m.items, 300); this._prune();
+    }
+    // ---- the AniDownloader server's library, through the car daemon: TV series, their episodes, movies, pictures
+    /** the series list, asked from the server each time the TV screen is entered (the items stay until the answer) */
+    reqSeries() {
+        if (!this.connected || !this.can('library')) return false;
+        this.series = Object.assign({}, this.series, { items: (this.series && this.series.items) || [], error: null, msg: null, loading: true, t: Date.now() });
+        return this.send({ cmd: 'library_series', offset: 0, limit: 200 });
+    }
+    /** the movie list */
+    reqMovies() {
+        if (!this.connected || !this.can('library')) return false;
+        this.movies = Object.assign({}, this.movies, { items: (this.movies && this.movies.items) || [], error: null, msg: null, loading: true, t: Date.now() });
+        return this.send({ cmd: 'library_movies', offset: 0, limit: 200 });
+    }
+    /** a series' episodes (season, episode order), asked from the server each time the series is entered */
+    reqEpisodes(id) {
+        if (!this.connected || !this.can('library')) return false;
+        const prev = this.episodes[id];
+        this.episodes[id] = Object.assign({}, prev, { items: (prev && prev.items) || [], error: null, msg: null, loading: true, t: Date.now() });
+        return this.send({ cmd: 'library_series_episodes', id });
+    }
+    /** the picture of a library episode ('ep', 320x180) or series ('sr', 160x240 poster): asked once until it comes; true when asked now */
+    wantLibThumb(kind, id) {
+        const key = kind + ':' + id;
+        if (this.libThumbs[key] !== undefined || this.libPending.has(key) || !this.connected) return false;
+        if (!this.send({ cmd: 'library_thumb', key, kind, id })) return false;
+        this.libPending.add(key);
+        return true;
+    }
+    /** the daemon's answer to a library_* cmd */
+    libReply(m) {
+        const err = m.error ? { error: m.error.code || 'failed', msg: m.error.msg || null } : {};
+        const put = (items) => Object.assign({ items: err.error ? [] : items, error: null, msg: null, loading: false, t: Date.now() }, err);
+        if (m.what === 'settings' || m.what === 'status') {   // the server's address set (or refused): kept for the screens
+            this.librarySettings = m.what === 'settings' && m.error ? { configured: false, server: null, error: m.error.code, msg: m.error.msg || null }
+                : { configured: !!m.configured, server: m.server || null, error: null, msg: null };
+            this._changed();
+            return;
+        }
+        if (m.what === 'series') this.series = put(libRows(m.data));
+        else if (m.what === 'movies') this.movies = put(libRows(m.data));
+        else if (m.what === 'series_episodes' && m.id !== undefined) this.episodes[m.id] = put(libRows(m.data));
+        this._changed();
+    }
+    ev_libthumb(m) {
+        if (typeof m.key !== 'string') return;
+        this.libPending.delete(m.key);
+        const w = m.w, h = m.h;
+        if (typeof m.rgba !== 'string' || !Number.isInteger(w) || !Number.isInteger(h)) { this.libThumbs[m.key] = null; return; }   // failed: not asked again
+        const buf = Buffer.from(m.rgba, 'base64');
+        if (buf.length !== w * h * 4) { this.libThumbs[m.key] = null; return; }
+        this.libThumbs[m.key] = { w, h, buf };
+        const keys = Object.keys(this.libThumbs);
+        if (keys.length > 300) keys.slice(0, 100).forEach((k) => { delete this.libThumbs[k]; });   // bounded: the oldest out
+        this._changed();
+    }
     ev_auto_download(m) { if (m.max >= 0) this.autoDl = m.max; }
     /** id's download: its library item, or null */
     saved(id) { return this.library.find((r) => r.id === id) || null; }
@@ -749,6 +814,11 @@ function fold(t) {
 function commentList(items, n) {
     return (Array.isArray(items) ? items : []).slice(0, n).filter((x) => x && typeof x.t === 'string')
         .map((x) => ({ a: String(x.a || ''), t: x.t, l: String(x.l || ''), r: String(x.r || ''), w: String(x.w || ''), i: String(x.i || ''), p: /^https:\/\//.test(String(x.p || '')) ? String(x.p) : '' }));
+}
+/** the server's rows: an object's array (a paged answer's items, or a plain array) with a whole id each */
+function libRows(d) {
+    const a = d && Array.isArray(d.items) ? d.items : Array.isArray(d) ? d : [];
+    return a.filter((x) => x && typeof x === 'object' && Number.isSafeInteger(x.id)).slice(0, 500);
 }
 function valid(items, n) {
     let v = 0, s = 0;

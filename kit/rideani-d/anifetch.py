@@ -35,6 +35,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from fractions import Fraction
@@ -867,13 +868,43 @@ def trak_info(moov):
                 samples=struct.unpack_from('>I', moov, zs + 8)[0], trex=trex)
 
 
-def parse_moof(b, next_dts, trex):
+def tracks_info(moov):
+    """every track of a moov (fMP4 or DASH): id, handler ('vide', 'soun', ...), timescale, stsd box bytes and where
+    they sit in moov, the stsz count (0 when fragmented), and the mvex defaults (duration, size, flags) of the track"""
+    trex = {}
+    try:
+        xs, xe = kid(moov, 8, len(moov), b'mvex')
+        for t, s, _ in boxes(moov, xs, xe):
+            if t == b'trex':
+                trex[struct.unpack_from('>I', moov, s + 4)[0]] = struct.unpack_from('>III', moov, s + 12)
+    except ValueError:
+        pass
+    out = []
+    for t, s, e in boxes(moov, 8, len(moov)):
+        if t != b'trak':
+            continue
+        th, _ = kid(moov, s, e, b'tkhd')
+        tid = struct.unpack_from('>I', moov, th + (20 if moov[th] else 12))[0]
+        ms, _ = kid(moov, s, e, b'mdia', b'mdhd')
+        ts = struct.unpack_from('>I', moov, ms + (20 if moov[ms] else 12))[0]
+        hs, _ = kid(moov, s, e, b'mdia', b'hdlr')
+        st, ste = kid(moov, s, e, b'mdia', b'minf', b'stbl')
+        ds, de = kid(moov, st, ste, b'stsd')
+        zs, _ = kid(moov, st, ste, b'stsz')
+        out.append(dict(id=tid, handler=moov[hs + 8:hs + 12], ts=ts, stsd=moov[ds - 8:de], stsd_at=(ds, de),
+                        samples=struct.unpack_from('>I', moov, zs + 8)[0], trex=trex.get(tid, (0, 0, 0))))
+    return out
+
+
+def parse_moof(b, next_dts, trex, track=None):
     """Samples of moof box bytes b: [(offset from moof start, size, dts, cto, flags)], next dts."""
     out = []
     for t, s, e in boxes(b, 8):
         if t != b'traf':
             continue
         hs, _ = kid(b, s, e, b'tfhd')
+        if track is not None and struct.unpack_from('>I', b, hs + 4)[0] != track:
+            continue
         fl = struct.unpack_from('>I', b, hs)[0] & 0xffffff
         p, base = hs + 8, None
         if fl & 1:
@@ -1220,18 +1251,47 @@ def read_box(f):
     return t, h + body
 
 
-def demux_video(f, d, duration_s, on_progress, trim=None, base=None):
+def write_flat_m4a(raw, dst, ts, stsd, durs, sizes, chunks, udta=b''):
+    """a plain MP4 (ftyp, moov, mdat) of the samples in raw, which holds them in order; chunks: (offset, count) runs,
+    as flatten_m4a writes it"""
+    ftyp = box(b'ftyp', b'M4A ', struct.pack('>I', 0x200), b'M4A isomiso2')
+    n = len(chunks)
+    head = len(ftyp) + len(flat_moov(ts, stsd, durs, sizes, chunks, [0] * n, udta)) + 8
+    offsets, o, i = [], head, 0
+    for _, k in chunks:
+        offsets.append(o)
+        o += sum(sizes[i:i + k])
+        i += k
+    moov = flat_moov(ts, stsd, durs, sizes, chunks, offsets, udta)
+    if o - head + 8 > 0xffffffff:
+        raise ValueError('audio: over 4 GB')
+    with open(dst, 'wb') as g, open(raw, 'rb') as f:
+        g.write(ftyp + moov + struct.pack('>I4s', o - head + 8, b'mdat'))
+        shutil.copyfileobj(f, g)
+
+
+def demux_video(f, d, duration_s, on_progress, trim=None, base=None, sound=False):
     """Stream fMP4 from f into d/video.h264.part + d/index.bin. Returns (frames, bytes, max_ms).
     trim (a Trimmer): told every keyframe, and called after each write to punch what has played.
-    base: the time base, when f starts mid-file (stream_layout's): the index then says the same ms as from 0."""
+    base: the time base, when f starts mid-file (stream_layout's): the index then says the same ms as from 0.
+    sound: the stream's sound track ('soun', in the same fMP4 as the picture) is written as d/audio.m4a too (a plain
+    MP4, moov first). Without it the sound track is skipped. Any other track is refused."""
     vfd = os.open(os.path.join(d, 'video.h264.part'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     ifd = os.open(os.path.join(d, 'index.bin'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    at, conv, tk, pos, count, max_ms, dts, moof, hdr = 0, None, None, 0, 0, 0, 0, None, False
+    apart = os.path.join(d, 'audio.raw.part')
+    afd = None
+    at, conv, tk, sk, pos, count, max_ms, dts, adts, moof, hdr = 0, None, None, None, 0, 0, 0, 0, 0, None, False
+    asizes, adurs, achunks, apos = [], [], [], 0
     try:
         while (bx := read_box(f)) is not None:
             t, b = bx
             if t == b'moov':
-                tk = trak_info(b)
+                trks = tracks_info(b)
+                vids = [x for x in trks if x['handler'] == b'vide']
+                snds = [x for x in trks if x['handler'] == b'soun']
+                if len(vids) != 1 or len(vids) + len(snds) != len(trks):
+                    raise ValueError('video: one video track (and its sound) only')
+                tk = vids[0]
                 if tk['samples']:
                     raise ValueError('video: not fragmented')
                 ds, _ = tk['stsd_at']
@@ -1242,58 +1302,87 @@ def demux_video(f, d, duration_s, on_progress, trim=None, base=None):
                 w, h = struct.unpack_from('>HH', b, es + 24)
                 cs, _ = kid(b, es + 78, ee, b'avcC')
                 conv = AnnexB(b[cs:])
+                if sound and snds:
+                    sk = snds[0]
+                    afd = os.open(apart, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
             elif t == b'moof':
                 if conv is None:
                     raise ValueError('video: moof before moov')
                 moof = (at, b)
             elif t == b'mdat' and moof:
                 m_at, mb = moof
-                samples, dts = parse_moof(mb, dts, tk['trex'])
-                if not samples:
-                    moof = None
+                moof = None
+                samples, dts = parse_moof(mb, dts, tk['trex'], track=tk['id'])
+                asamples, anext = [], adts
+                if sk is not None:
+                    asamples, anext = parse_moof(mb, adts, sk['trex'], track=sk['id'])
+                if not samples and not asamples:
                     at += len(b)
                     continue
                 data_at = at + (16 if struct.unpack_from('>I', b)[0] == 1 else 8)
                 payload = memoryview(b)[data_at - at:]
-                if base is None:
+                if base is None and samples:
                     base = min(s[2] + s[3] for s in samples)
-                if not hdr:
-                    hdr = True
-                    dur = (samples[1][2] - samples[0][2]) if len(samples) > 1 else (tk['trex'][0] or 1)
-                    fps = Fraction(tk['ts'], dur).limit_denominator(1001)
-                    os.write(ifd, HDR.pack(b'MGYI', 1, w, h, fps.numerator, fps.denominator, 0, bytes(4)))
-                vbuf, ibuf = [], []
-                for off, sz, sdts, cto, sf in samples:
-                    o = m_at + off - data_at
-                    if o < 0 or o + sz > len(payload):
-                        raise ValueError('video: sample outside mdat')
-                    au = conv.convert(payload[o:o + sz])
-                    key = is_key(sf)
-                    if count == 0 and not key:
-                        raise ValueError('video: first sample is not a keyframe')
-                    ms = max(0, round((sdts + cto - base) * 1000 / tk['ts']))
-                    max_ms = max(max_ms, ms)
-                    vbuf.append(au)
-                    ibuf.append(REC.pack(ms, pos, len(au), key))
-                    if trim is not None and key:
-                        trim.key(ms, pos)
-                    pos += len(au)
-                    count += 1
-                # order matters to the reader: bytes, then their records, then the count
-                os.write(vfd, b''.join(vbuf))
-                os.write(ifd, b''.join(ibuf))
-                os.pwrite(ifd, struct.pack('<I', count), 16)
-                moof = None
-                on_progress(max_ms, count, pos)
-                if trim is not None:
-                    trim.after_write(vfd)
+                if samples:
+                    if not hdr:
+                        hdr = True
+                        dur = (samples[1][2] - samples[0][2]) if len(samples) > 1 else (tk['trex'][0] or 1)
+                        fps = Fraction(tk['ts'], dur).limit_denominator(1001)
+                        os.write(ifd, HDR.pack(b'MGYI', 1, w, h, fps.numerator, fps.denominator, 0, bytes(4)))
+                    vbuf, ibuf = [], []
+                    for off, sz, sdts, cto, sf in samples:
+                        o = m_at + off - data_at
+                        if o < 0 or o + sz > len(payload):
+                            raise ValueError('video: sample outside mdat')
+                        au = conv.convert(payload[o:o + sz])
+                        key = is_key(sf)
+                        if count == 0 and not key:
+                            raise ValueError('video: first sample is not a keyframe')
+                        ms = max(0, round((sdts + cto - base) * 1000 / tk['ts']))
+                        max_ms = max(max_ms, ms)
+                        vbuf.append(au)
+                        ibuf.append(REC.pack(ms, pos, len(au), key))
+                        if trim is not None and key:
+                            trim.key(ms, pos)
+                        pos += len(au)
+                        count += 1
+                    # order matters to the reader: bytes, then their records, then the count
+                    os.write(vfd, b''.join(vbuf))
+                    os.write(ifd, b''.join(ibuf))
+                    os.pwrite(ifd, struct.pack('<I', count), 16)
+                    on_progress(max_ms, count, pos)
+                    if trim is not None:
+                        trim.after_write(vfd)
+                if asamples:
+                    abuf = []
+                    for i, (off, sz, sdts, _, _) in enumerate(asamples):
+                        o = m_at + off - data_at
+                        if o < 0 or o + sz > len(payload):
+                            raise ValueError('audio: sample outside mdat')
+                        abuf.append(bytes(payload[o:o + sz]))
+                        asizes.append(sz)
+                        adurs.append((asamples[i + 1][2] if i + 1 < len(asamples) else anext) - sdts)
+                    os.write(afd, b''.join(abuf))
+                    achunks.append([apos, len(asamples)])
+                    apos += sum(len(x) for x in abuf)
+                    adts = anext
             at += len(b)
     finally:
         os.close(vfd)
         os.close(ifd)
+        if afd is not None:
+            os.close(afd)
     if not count:
         raise ValueError('video: no frames')
     os.replace(os.path.join(d, 'video.h264.part'), os.path.join(d, 'video.h264'))
+    if sk is not None:
+        if asizes:
+            write_flat_m4a(apart, os.path.join(d, 'audio.m4a.part'), sk['ts'], sk['stsd'], adurs, asizes, achunks)
+            os.replace(os.path.join(d, 'audio.m4a.part'), os.path.join(d, 'audio.m4a'))
+        try:
+            os.remove(apart)
+        except OSError:
+            pass
     return count, pos, max_ms
 
 
@@ -2070,6 +2159,610 @@ def fetch(a):
     return 0
 
 
+# ---------------------------------------------------------------- m3u8 (VOD fMP4) -> video.h264 + index.bin (step 3)
+# hls <id> <dir> --m3u8 <playlist>: the playlist text the daemon saved for a library item (library/<id>/playlist.m3u8).
+# The init segment (EXT-X-MAP) and the media segments are read in order as one fMP4 stream, so demux_video does the
+# rest. The same rules as the daemon's m3u8.js: VOD only (EXT-X-ENDLIST), no encryption (EXT-X-KEY METHOD=NONE only),
+# absolute https URLs. One segment in memory at a time. A segment is tried a few times; a 4xx answer is not retried.
+
+HLS_MAX_BYTES = 1 << 20       # the playlist text
+HLS_MAX_SEGMENTS = 20000
+HLS_SEGMENT_MAX = 64 << 20    # one fetched segment, bytes
+HLS_TRIES = 3
+HLS_BACKOFF = (1, 3)          # s between the tries
+
+
+class HlsRefused(Exception):
+    """the playlist is not one we read: code is 'unsupported' or 'encrypted'"""
+
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def _attr(line, name):
+    """an attribute value, quoted or bare"""
+    m = re.search(name + r'=(?:"([^"]*)"|([^,\s]*))', line)
+    if not m:
+        return None
+    return m.group(1) if m.group(1) is not None else m.group(2)
+
+
+def _https(u, what):
+    p = urllib.parse.urlsplit(u)
+    if p.scheme != 'https' or not p.netloc:
+        raise HlsRefused('unsupported', f'{what}: an absolute https URL is required')
+    return u
+
+
+def parse_vod_m3u8(text):
+    """{'init': url or None, 'segments': [(url, seconds)], 'duration_ms': n} from the playlist text; HlsRefused when it
+    is not one this reads (live, encrypted, relative or plain-http URLs). No init (no EXT-X-MAP): MPEG-TS segments."""
+    if len(text.encode('utf-8')) > HLS_MAX_BYTES:
+        raise HlsRefused('unsupported', 'playlist: too big')
+    lines = [x.strip() for x in text.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
+    lines = [x for x in lines if x]
+    if not lines or lines[0] != '#EXTM3U':
+        raise HlsRefused('unsupported', 'not an m3u8 playlist')
+    init, pending, endlist, dur_ms, segs = None, None, False, 0, []
+    for line in lines:
+        if line.startswith('#EXT-X-KEY:'):
+            method = _attr(line, 'METHOD')
+            if method != 'NONE':
+                raise HlsRefused('encrypted', f'encrypted segments ({method or "no METHOD"}) are not supported')
+        elif line.startswith('#EXT-X-MAP:'):
+            uri = _attr(line, 'URI')
+            if not uri:
+                raise HlsRefused('unsupported', 'EXT-X-MAP without URI')
+            init = _https(uri, 'init segment')
+        elif line.startswith('#EXTINF:'):
+            try:
+                d = float(line[8:].split(',')[0])
+            except ValueError:
+                d = 0.0
+            if not d > 0:
+                raise HlsRefused('unsupported', 'bad EXTINF duration')
+            pending = d
+        elif line == '#EXT-X-ENDLIST':
+            endlist = True
+        elif not line.startswith('#'):
+            if pending is None:
+                raise HlsRefused('unsupported', 'segment without EXTINF')
+            segs.append((_https(line, 'segment'), pending))
+            dur_ms += round(pending * 1000)
+            pending = None
+            if len(segs) > HLS_MAX_SEGMENTS:
+                raise HlsRefused('unsupported', 'too many segments')
+    if not endlist:
+        raise HlsRefused('unsupported', 'live playlist (no EXT-X-ENDLIST): VOD only')
+    if not segs:
+        raise HlsRefused('unsupported', 'no segments')
+    return {'init': init, 'segments': segs, 'duration_ms': dur_ms}
+
+
+def hls_get(url, timeout=20):
+    """one segment's bytes. A 4xx is the answer (HTTPStatus, not retried); a network error or 5xx is tried again."""
+    last = None
+    for k in range(HLS_TRIES):
+        if k:
+            time.sleep(HLS_BACKOFF[min(k - 1, len(HLS_BACKOFF) - 1)])
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout, context=tls_ctx()) as r:
+                data = r.read(HLS_SEGMENT_MAX + 1)
+            if len(data) > HLS_SEGMENT_MAX:
+                raise OSError('segment too big')
+            if not data:
+                raise OSError('empty segment')
+            return data
+        except urllib.error.HTTPError as e:
+            if 400 <= e.code < 500:
+                raise HTTPStatus(e.code)
+            last = e
+        except (OSError, ValueError) as e:
+            last = e
+    raise OSError(f'segment: {last}')
+
+
+class SegmentStream:
+    """The init segment, then each media segment in order, as one stream for demux_video. A segment is fetched when
+    the reader reaches it; the buffer holds the segment being read and nothing more."""
+
+    def __init__(self, init, urls, get):
+        self.buf, self.pos = init, 0
+        self.urls, self.i, self.get = urls, 0, get
+
+    def _more(self):
+        if self.i >= len(self.urls):
+            return False
+        chunk = self.get(self.urls[self.i])
+        self.i += 1
+        self.buf = self.buf[self.pos:] + chunk
+        self.pos = 0
+        return True
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            while self._more():
+                pass
+            out, self.buf, self.pos = self.buf[self.pos:], b'', 0
+            return out
+        while len(self.buf) - self.pos < n and self._more():
+            pass
+        out = self.buf[self.pos:self.pos + n]
+        self.pos += len(out)
+        return out
+
+
+def _init_tracks(init):
+    """the tracks of an init segment's moov (tracks_info); ValueError when it has no moov"""
+    for t, s, e in boxes(init):
+        if t == b'moov':
+            return tracks_info(init[s - 8:e])
+    raise ValueError('video: no moov in the init segment')
+
+
+def hls_video(plist, d, get, on_progress):
+    """the picture and the sound of a parsed playlist into d/video.h264, d/index.bin and d/audio.m4a (demux_video);
+    returns (frames, bytes, max_ms). Raises HlsRefused (a stream we do not read), HTTPStatus / OSError (the network),
+    ValueError (the stream)."""
+    if plist['init'] is None:
+        return hls_ts_video(plist, d, get, on_progress)
+    init = get(plist['init'])
+    trks = _init_tracks(init)
+    if sum(1 for x in trks if x['handler'] == b'vide') != 1 or any(x['handler'] not in (b'vide', b'soun') for x in trks):
+        raise HlsRefused('unsupported', 'one video track and its sound (soun) only')
+    if not any(x['handler'] == b'soun' for x in trks):
+        raise HlsRefused('unsupported', 'no sound track: the car plays the picture with audio.m4a')
+    urls = [u for u, _ in plist['segments']]
+    return demux_video(SegmentStream(init, urls, get), d, plist['duration_ms'] / 1000.0, on_progress, sound=True)
+
+
+def hls(a):
+    """`hls <id> <dir> --m3u8 <playlist> [--title T]`: the playlist's video into <dir> (video.h264, index.bin) and
+    meta.json. Events as fetch: meta, video, done; an error ends it (fail)."""
+    if not a.m3u8:
+        fail('usage: hls <id> <dir> --m3u8 <playlist>')
+    os.umask(0o022)
+    install_dns(a.lease)
+    try:
+        with open(a.m3u8, 'rb') as f:
+            text = f.read(HLS_MAX_BYTES + 1).decode('utf-8')
+    except (OSError, UnicodeDecodeError) as e:
+        fail(f'playlist: {e}')
+    try:
+        plist = parse_vod_m3u8(text)
+    except HlsRefused as e:
+        fail(f'{e.code}: {e}')
+    dur_s = plist['duration_ms'] / 1000.0
+    meta = {'id': a.id, 'title': a.title or '', 'channel': None, 'duration_s': dur_s, 'chapters': []}
+    with open(os.path.join(a.dir, 'meta.json.tmp'), 'w') as f:
+        json.dump(meta, f)
+    os.replace(os.path.join(a.dir, 'meta.json.tmp'), os.path.join(a.dir, 'meta.json'))
+    emit(ev='meta', title=meta['title'], duration_s=dur_s, chapters=[])
+    tick = Throttle()
+
+    def progress(ms, frames, nbytes):
+        if tick():
+            free = shutil.disk_usage(a.dir).free
+            if free < MIN_FREE:
+                fail(f'head unit storage almost full ({free >> 20} MiB free): video stopped')
+            emit(ev='video', ms=ms, frames=frames, bytes=nbytes,
+                 pct=min(100, round(ms * 100 / (dur_s * 1000))) if dur_s else 0)
+
+    try:
+        frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress)
+    except HlsRefused as e:
+        fail(f'{e.code}: {e}')
+    except HTTPStatus as e:
+        fail(f'video: segment HTTP {e.code}')
+    except (OSError, ValueError) as e:
+        fail(f'video: {e}')
+    emit(ev='video', ms=ms, frames=frames, bytes=nbytes, pct=100)
+    try:
+        n = os.path.getsize(os.path.join(a.dir, 'audio.m4a'))
+    except OSError:
+        fail('audio: no sound written')
+    emit(ev='audio_ready', bytes=n)
+    emit(ev='done')
+    return 0
+
+
+# ---------------------------------------------------------------- m3u8 of MPEG-TS segments -> video.h264 + index.bin + audio.m4a
+# A playlist without EXT-X-MAP is MPEG-TS: each segment is a transport stream (PAT and PMT, then PES packets). The video
+# PES is H.264 in Annex B already and is kept as it is (SPS and PPS go before an IDR that has none). The audio PES is AAC
+# in ADTS: its raw frames are written as a plain MP4 (audio.m4a). Times are the PES PTS (90 kHz, unwrapped). The base is
+# the first PES of either kind, so the video and the sound start at the same ms.
+
+TS_SIZE = 188
+TS_WAIT_MAX = 32 << 20   # video held while no sound has come (bytes): past it the stream has no sound we read
+TS_CLOCK = 90000
+TS_VIDEO, TS_AAC = 0x1B, 0x0F
+TS_NO_HEADER = (0xBC, 0xBE, 0xBF, 0xF0, 0xF1, 0xFF, 0xF2, 0xF8)  # PES stream ids without the optional header
+AAC_RATES = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+AAC_FRAME = 1024
+H264_HIGH_PROFILES = (100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)
+
+
+def _pts(b):
+    """a 33-bit PTS from its 5 PES bytes"""
+    return ((b[0] >> 1) & 7) << 30 | b[1] << 22 | ((b[2] >> 1) & 0x7F) << 15 | b[3] << 7 | ((b[4] >> 1) & 0x7F)
+
+
+class TsSplitter:
+    """The PES packets of an MPEG-TS stream, fed a segment at a time. A PES is complete when the next one starts on its
+    PID, or at flush: (kind, pts, payload) with kind TS_VIDEO or TS_AAC. The PAT and PMT name the first video and AAC
+    PIDs; every other PID is skipped."""
+
+    def __init__(self):
+        self.pmt_pids = set()
+        self.kinds = {}      # pid -> TS_VIDEO or TS_AAC
+        self.open = {}       # pid -> [pts or None, bytearray] while a PES is being read
+        self.last = {}       # pid -> the last raw 33-bit PTS
+        self.wrap = {}       # pid -> ticks added for each wrap of the 33-bit clock
+        self.out = []
+
+    def feed(self, data):
+        mv = memoryview(data)
+        for i in range(0, len(mv) - TS_SIZE + 1, TS_SIZE):
+            p = mv[i:i + TS_SIZE]
+            if p[0] != 0x47:
+                raise ValueError('ts: no sync byte')
+            pid = ((p[1] & 0x1F) << 8) | p[2]
+            pusi = p[1] & 0x40
+            afc = (p[3] >> 4) & 3
+            if not (afc & 1):
+                continue
+            s = 5 + p[4] if afc & 2 else 4
+            if s >= TS_SIZE:
+                continue
+            body = bytes(p[s:])
+            if pid == 0:
+                if pusi:
+                    self._pat(body)
+            elif pid in self.pmt_pids:
+                if pusi:
+                    self._pmt(body)
+            elif pid in self.kinds:
+                if pusi:
+                    self._close(pid)
+                    self._open(pid, body)
+                elif self.open.get(pid) is not None:
+                    self.open[pid][1] += body
+
+    def flush(self):
+        for pid in list(self.open):
+            self._close(pid)
+
+    def take(self):
+        out, self.out = self.out, []
+        return out
+
+    def _section(self, body, table_id):
+        if not body or 1 + body[0] >= len(body):
+            return None
+        sec = body[1 + body[0]:]
+        if len(sec) < 3 or sec[0] != table_id:
+            return None
+        return sec[:3 + (((sec[1] & 0x0F) << 8) | sec[2])]
+
+    def _pat(self, body):
+        sec = self._section(body, 0)
+        if sec is None:
+            return
+        for i in range(8, len(sec) - 4, 4):
+            if (sec[i] << 8) | sec[i + 1]:
+                self.pmt_pids.add(((sec[i + 2] & 0x1F) << 8) | sec[i + 3])
+
+    def _pmt(self, body):
+        sec = self._section(body, 2)
+        if sec is None or len(sec) < 12:
+            return
+        i, end = 12 + (((sec[10] & 0x0F) << 8) | sec[11]), len(sec) - 4
+        while i + 5 <= end:
+            st = sec[i]
+            epid = ((sec[i + 1] & 0x1F) << 8) | sec[i + 2]
+            if st in (TS_VIDEO, TS_AAC) and st not in self.kinds.values():
+                self.kinds[epid] = st
+            i += 5 + (((sec[i + 3] & 0x0F) << 8) | sec[i + 4])
+
+    def _open(self, pid, body):
+        self.open[pid] = None
+        if len(body) < 9 or body[:3] != b'\0\0\1':
+            return
+        pts = None
+        if body[3] in TS_NO_HEADER:
+            at = 6
+        else:
+            at = 9 + body[8]
+            if body[7] & 0x80:
+                if len(body) < 14:
+                    return
+                pts = _pts(body[9:14])
+        if at <= len(body) and pts is not None:
+            self.open[pid] = [pts, bytearray(body[at:])]
+
+    def _close(self, pid):
+        pes = self.open.pop(pid, None)
+        if not pes or pes[0] is None:
+            return
+        raw = pes[0]
+        last = self.last.get(pid)
+        if last is not None and raw + (1 << 32) < last:
+            self.wrap[pid] = self.wrap.get(pid, 0) + (1 << 33)
+        self.last[pid] = raw
+        self.out.append((self.kinds[pid], raw + self.wrap.get(pid, 0), bytes(pes[1])))
+
+
+def annexb_nals(data):
+    """(start, end) of each NAL unit's bytes (header byte first) in an Annex B buffer"""
+    starts, i = [], data.find(b'\0\0\1')
+    while i != -1:
+        starts.append(i + 3)
+        i = data.find(b'\0\0\1', i + 3)
+    for k, s in enumerate(starts):
+        e = starts[k + 1] - 3 if k + 1 < len(starts) else len(data)
+        while e > s and data[e - 1] == 0:
+            e -= 1
+        yield s, e
+
+
+class _Bits:
+    """the bits of an RBSP, read MSB first (Exp-Golomb codes)"""
+
+    def __init__(self, b):
+        self.b, self.i = b, 0
+
+    def u(self, n):
+        v = 0
+        for _ in range(n):
+            byte = self.i >> 3
+            if byte >= len(self.b):
+                raise ValueError('sps: too short')
+            v = (v << 1) | ((self.b[byte] >> (7 - (self.i & 7))) & 1)
+            self.i += 1
+        return v
+
+    def ue(self):
+        z = 0
+        while self.u(1) == 0:
+            z += 1
+            if z > 31:
+                raise ValueError('sps: bad code')
+        return (1 << z) - 1 + self.u(z)
+
+    def se(self):
+        k = self.ue()
+        return (k + 1) // 2 if k & 1 else -(k // 2)
+
+
+def _skip_scaling(r, size):
+    last = nxt = 8
+    for _ in range(size):
+        if nxt:
+            nxt = (last + r.se() + 256) % 256
+        if nxt:
+            last = nxt
+
+
+def sps_size(nal):
+    """(width, height) of an H.264 SPS NAL unit (its header byte first), cropping applied"""
+    r = _Bits(bytes(nal[1:]).replace(b'\0\0\3', b'\0\0'))
+    profile = r.u(8)
+    r.u(16)
+    r.ue()
+    chroma = 1
+    if profile in H264_HIGH_PROFILES:
+        chroma = r.ue()
+        if chroma == 3:
+            r.u(1)
+        r.ue()
+        r.ue()
+        r.u(1)
+        if r.u(1):
+            for k in range(8 if chroma != 3 else 12):
+                if r.u(1):
+                    _skip_scaling(r, 16 if k < 6 else 64)
+    r.ue()
+    poc = r.ue()
+    if poc == 0:
+        r.ue()
+    elif poc == 1:
+        r.u(1)
+        r.se()
+        r.se()
+        for _ in range(r.ue()):
+            r.se()
+    r.ue()
+    r.u(1)
+    w = (r.ue() + 1) * 16
+    h_map = r.ue() + 1
+    fmo = r.u(1)
+    if not fmo:
+        r.u(1)
+    r.u(1)
+    cl = cr = ct = cb = 0
+    if r.u(1):
+        cl, cr, ct, cb = r.ue(), r.ue(), r.ue(), r.ue()
+    sub_w = 2 if chroma in (1, 2) else 1
+    sub_h = 2 if chroma == 1 else 1
+    return w - (cl + cr) * sub_w, h_map * 16 * (2 - fmo) - (ct + cb) * sub_h * (2 - fmo)
+
+
+class TsVideo:
+    """The H.264 access units of the video PES, in stream order, into video.h264 and index.bin (records as
+    demux_video writes them). Frames before the first IDR are dropped: they cannot be decoded."""
+
+    def __init__(self, vfd, ifd):
+        self.vfd, self.ifd = vfd, ifd
+        self.base = None
+        self.sps = self.pps = None
+        self.w = self.h = 0
+        self.count = self.pos = self.max_ms = 0
+        self.ticks = []
+        os.write(ifd, HDR.pack(b'MGYI', 1, 0, 0, 0, 0, 0, bytes(4)))
+
+    def au(self, pts, data):
+        nals = [(s, e) for s, e in annexb_nals(data) if e > s]
+        types = [data[s] & 31 for s, _ in nals]
+        key = 5 in types
+        if 7 in types:
+            s, e = nals[types.index(7)]
+            self.sps = b'\0\0\0\1' + bytes(data[s:e])
+            if not self.w:
+                self.w, self.h = sps_size(data[s:e])
+        if 8 in types:
+            s, e = nals[types.index(8)]
+            self.pps = b'\0\0\0\1' + bytes(data[s:e])
+        if self.count == 0 and not key:
+            return
+        out = bytes(data)
+        if key and 7 not in types and 8 not in types and self.sps and self.pps:
+            out = self.sps + self.pps + out
+        ms = max(0, round((pts - self.base) * 1000 / TS_CLOCK))
+        self.max_ms = max(self.max_ms, ms)
+        os.write(self.vfd, out)
+        os.write(self.ifd, REC.pack(ms, self.pos, len(out), key))
+        if len(self.ticks) < 60:
+            self.ticks.append(pts)
+        self.pos += len(out)
+        self.count += 1
+
+    def fps(self):
+        t = sorted(set(self.ticks))
+        d = min((b - a for a, b in zip(t, t[1:])), default=0)
+        return Fraction(TS_CLOCK, d).limit_denominator(1001) if d > 0 else Fraction(25, 1)
+
+    def header(self):
+        if self.count:
+            fps = self.fps()
+            os.pwrite(self.ifd, HDR.pack(b'MGYI', 1, self.w, self.h, fps.numerator, fps.denominator, self.count,
+                                         bytes(4)), 0)
+
+
+def aac_stsd(rate, ch, aot, sfi):
+    """the stsd box of an mp4a track: AAC-LC (or the profile in ADTS) at rate, with its AudioSpecificConfig"""
+    asc = ((aot << 11) | (sfi << 7) | (ch << 3)).to_bytes(2, 'big')
+    dsi = b'\x05' + bytes([len(asc)]) + asc
+    dcd = b'\x04' + bytes([13 + len(dsi)]) + b'\x40\x15' + bytes(11) + dsi
+    sl = b'\x06\x01\x02'
+    es = b'\x03' + bytes([3 + len(dcd) + len(sl)]) + bytes(3) + dcd + sl
+    mp4a = box(b'mp4a', bytes(6), struct.pack('>H', 1), bytes(8), struct.pack('>HHHH', ch, 16, 0, 0),
+               struct.pack('>I', min(rate, 0xFFFF) << 16), full(b'esds', 0, es))
+    return full(b'stsd', 0, struct.pack('>I', 1), mp4a)
+
+
+class TsAudio:
+    """The AAC frames of the audio PES, ADTS headers stripped, into a raw file with their sizes and runs (the input of
+    write_flat_m4a). Frames before the base are dropped."""
+
+    def __init__(self, path):
+        self.f = open(path, 'wb')
+        self.base = None
+        self.rate = self.ch = self.aot = self.sfi = None
+        self.sizes, self.durs, self.chunks, self.pos = [], [], [], 0
+
+    def pes(self, pts, data):
+        n, i, frames = len(data), 0, []
+        while i + 7 <= n:
+            if data[i] != 0xFF or (data[i + 1] & 0xF0) != 0xF0:
+                i += 1
+                continue
+            hdr = 7 if data[i + 1] & 1 else 9
+            ln = ((data[i + 3] & 3) << 11) | (data[i + 4] << 3) | (data[i + 5] >> 5)
+            if ln < hdr or i + ln > n:
+                break
+            sfi = (data[i + 2] >> 2) & 0xF
+            if sfi >= len(AAC_RATES):
+                raise ValueError('audio: bad ADTS sampling index')
+            if self.rate is None:
+                self.rate = AAC_RATES[sfi]
+                self.aot = ((data[i + 2] >> 6) & 3) + 1
+                self.sfi = sfi
+                self.ch = max(1, ((data[i + 2] & 1) << 2) | (data[i + 3] >> 6))
+            frames.append((i + hdr, i + ln))
+            i += ln
+        start, cnt = self.pos, 0
+        for k, (a, b) in enumerate(frames):
+            fpts = pts + k * AAC_FRAME * TS_CLOCK // self.rate
+            if self.base is None or fpts < self.base:
+                continue
+            self.f.write(bytes(data[a:b]))
+            self.sizes.append(b - a)
+            self.durs.append(AAC_FRAME)
+            self.pos += b - a
+            cnt += 1
+        if cnt:
+            self.chunks.append((start, cnt))
+
+    def close(self):
+        if not self.f.closed:
+            self.f.close()
+
+
+def hls_ts_video(plist, d, get, on_progress):
+    """the video and the sound of a playlist of MPEG-TS segments into d/video.h264, d/index.bin and d/audio.m4a;
+    returns (frames, bytes, max_ms). Raises HlsRefused (no sound track), HTTPStatus / OSError (the network), ValueError
+    (the stream)."""
+    vpart = os.path.join(d, 'video.h264.part')
+    apart = os.path.join(d, 'audio.raw.part')
+    vfd = os.open(vpart, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    ifd = os.open(os.path.join(d, 'index.bin'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    vid, aud = TsVideo(vfd, ifd), TsAudio(apart)
+    split = TsSplitter()
+    waiting, waiting_bytes, base = [], 0, None
+
+    def route(kind, pts, payload):
+        if kind == TS_VIDEO:
+            vid.au(pts, payload)
+        else:
+            aud.pes(pts, payload)
+
+    try:
+        urls = [u for u, _ in plist['segments']]
+        for k, url in enumerate(urls):
+            last = k == len(urls) - 1
+            split.feed(get(url))
+            if last:
+                split.flush()
+            done = split.take()
+            if base is None:
+                waiting += done
+                waiting_bytes += sum(len(x[2]) for x in done)
+                kinds = {x[0] for x in waiting}
+                if TS_AAC not in kinds and waiting_bytes > TS_WAIT_MAX:
+                    raise HlsRefused('unsupported', 'no sound track: the car plays the picture with audio.m4a')
+                if last or (TS_VIDEO in kinds and TS_AAC in kinds):
+                    if not waiting:
+                        raise ValueError('ts: no PES')
+                    base = min(x[1] for x in waiting)
+                    vid.base = aud.base = base
+                    for kind, pts, payload in waiting:
+                        route(kind, pts, payload)
+                    waiting = []
+            else:
+                for kind, pts, payload in done:
+                    route(kind, pts, payload)
+            vid.header()
+            on_progress(vid.max_ms, vid.count, vid.pos)
+        if base is None:
+            raise ValueError('ts: no PES')
+        vid.header()
+    finally:
+        os.close(vfd)
+        os.close(ifd)
+        aud.close()
+    if vid.count == 0:
+        raise ValueError('video: no frames')
+    if aud.rate is None or not aud.sizes:
+        raise HlsRefused('unsupported', 'no sound track: the car plays the picture with audio.m4a')
+    os.replace(vpart, os.path.join(d, 'video.h264'))
+    stsd = aac_stsd(aud.rate, aud.ch, aud.aot, aud.sfi)
+    write_flat_m4a(apart, os.path.join(d, 'audio.m4a.part'), aud.rate, stsd, aud.durs, aud.sizes, aud.chunks)
+    os.replace(os.path.join(d, 'audio.m4a.part'), os.path.join(d, 'audio.m4a'))
+    os.remove(apart)
+    return vid.count, vid.pos, vid.max_ms
+
+
 # ---------------------------------------------------------------- check (as root on the car)
 
 def check(a):
@@ -2480,7 +3173,7 @@ def validate(index_path, h264_path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('cmd', choices=('fetch', 'extract', 'serve', 'check', 'request', 'update'))
+    ap.add_argument('cmd', choices=('fetch', 'extract', 'serve', 'check', 'request', 'update', 'hls'))
     ap.add_argument('id', nargs='?')
     ap.add_argument('dir', nargs='?')
     ap.add_argument('--cache-dir', required=True)
@@ -2500,6 +3193,8 @@ def main(argv=None):
     ap.add_argument('--budget', type=int, default=0, help='bytes of RAM the stream may plan for (0: the tmpfs free)')
     ap.add_argument('--start-ms', type=int, default=0, help='--stream: from the fragment holding this point')
     ap.add_argument('--video-only', action='store_true', help='--stream: the audio is there already (a restart)')
+    ap.add_argument('--m3u8', help='hls: the saved playlist (VOD fMP4)')
+    ap.add_argument('--title', help='hls: the title for meta.json')
     a = ap.parse_args(argv)
     if (a.start_ms or a.video_only or a.video_dir) and not a.stream:
         fail('--start-ms, --video-only and --video-dir go with --stream')
@@ -2511,7 +3206,7 @@ def main(argv=None):
         install_proxy(proxy_env())
         os.environ.pop('RT_PROXY', None)  # yt-dlp starts node with this env: the password stays here
         os.environ.pop('RT_PROXY_ERROR', None)
-    if PROXY and 'error' in PROXY and a.cmd in ('fetch', 'extract', 'serve', 'update'):
+    if PROXY and 'error' in PROXY and a.cmd in ('fetch', 'extract', 'serve', 'update', 'hls'):
         fail(PROXY['error'])  # yt-dlp gets no proxy then, and an IP-literal URL would pass the name guard
     if a.cmd == 'request':
         install_dns(a.lease)
@@ -2520,6 +3215,8 @@ def main(argv=None):
         return check(a)
     if a.cmd == 'update':
         return update(a)
+    if a.cmd == 'hls':
+        return hls(a)
     if a.cmd == 'serve':
         install_dns(a.lease)
         load_anidlp(a.pyz, a.cache_dir).YoutubeDL(ydl_params(a, None))  # the first YoutubeDL() costs ~0.35 s more on the car
@@ -2528,7 +3225,7 @@ def main(argv=None):
             job = json.loads(sys.stdin.readline())
         except ValueError:
             return 0  # the daemon closed us unused
-        if not isinstance(job, list) or not job or job[0] not in ('fetch', 'extract'):
+        if not isinstance(job, list) or not job or job[0] not in ('fetch', 'extract', 'hls'):
             fail('bad job')
         return main([str(x) for x in job])
     if not a.id or not a.dir:

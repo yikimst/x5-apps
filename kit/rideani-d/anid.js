@@ -16,9 +16,14 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const readline = require('readline');
 const proxy = require('./proxy.js');
+const { Library } = require('./library.js');
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const isVid = (id) => typeof id === 'string' && ID_RE.test(id);   // (String(['x...']) would pass ID_RE, then break path.join)
+// a library item (RideAni library.js, the AniDownloader server's): cache/lib-<n>, its playlist in stateDir/library/<n>/
+const LIB_ID_RE = /^lib-\d{1,10}$/;
+const isLib = (id) => typeof id === 'string' && LIB_ID_RE.test(id);
+const libNo = (id) => Number(id.slice(4));
 const SOURCE_ID = 1046, SINK_ID = 1024;
 const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
@@ -26,13 +31,13 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.5.12';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.2';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-11-29';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
-const CAPS = ['related', 'hist', 'health', 'remote', 'anidlp', 'download', 'proxy', 'loop', 'comments', 'summary', 'ask'];
+const CAPS = ['related', 'hist', 'health', 'remote', 'anidlp', 'download', 'proxy', 'loop', 'comments', 'summary', 'ask', 'library'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_ANI_REPORT_URL or opts.reportUrl override it
 const REPORT_URL = '';   // RideAni: no log relay (the upstream one is not used); set MGU_ANI_REPORT_URL to a relay of your own to turn send_logs on
@@ -142,7 +147,7 @@ const isMembers = (t) => /BADGE_STYLE_TYPE_MEMBERS|"Members (only|first)"/i.test
 const LIVE_VALUES = ['LIVE', 'UPCOMING', 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE', 'BADGE_STYLE_TYPE_LIVE_NOW'];
 const isLive = (marks, duration) => duration === null && marks.some((x) => LIVE_VALUES.indexOf(x) >= 0);
 // \bage\b: "confirm your age", "age-restricted"; never yt-dlp's "Unable to download API page / webpage" (the network)
-const PERMANENT_RE = /unavailable|private|removed|terminated|copyright|members|\bage\b|not available in your country|can't be played|can't play|head unit clock|blocking this connection/i;   // the last: anifetch.py BOT_MSG, no retry nor yt-dlp update
+const PERMANENT_RE = /^(unsupported|encrypted|audio: no sound|library): |unavailable|private|removed|terminated|copyright|members|\bage\b|not available in your country|can't be played|can't play|head unit clock|blocking this connection/i;   // the last: anifetch.py BOT_MSG, no retry nor yt-dlp update
 // a fetch that failed for the network (the car offline), not for the video
 const NET_RE = /internet uid|name resolution|resolve|getaddrinfo|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timed out|unreachable|No route to host|Connection refused|urlopen error|offline/i;
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -430,7 +435,7 @@ const PAGES_MAX = 70;      // next pages read for one playlist (70 x 15 > PLAYLI
 
 // method, url, headers, body (JSON or null) -> {status, body (utf8)}; no redirects (none seen on these URLs).
 // via (proxy.js fromEnv's): the TLS goes through its tunnel, the name looked up there; { error } fails every request
-function ytRequest(method, url, headers, body, timeoutMs, lookup, via) {
+function ytRequest(method, url, headers, body, timeoutMs, lookup, via, binary) {
     return new Promise(function (resolve, reject) {
         const u = require('url').parse(url);
         const data = body ? Buffer.from(JSON.stringify(body)) : null;
@@ -457,7 +462,8 @@ function ytRequest(method, url, headers, body, timeoutMs, lookup, via) {
                     if (done) return;
                     done = true;
                     clearTimeout(timer);
-                    resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') });
+                    const all = Buffer.concat(chunks);
+                    resolve({ status: res.statusCode, body: binary ? all : all.toString('utf8') });
                 });
                 res.on('error', fail);
             });
@@ -1564,11 +1570,15 @@ Daemon.prototype.ping = async function (c, watch, final) {
 
 // ---- where each video was left (positions.json, kept after its files go): resume, Continue watching, progress bars
 Daemon.prototype.positions = function () {
-    if (!this.pos) this.pos = readJson(path.join(this.opts.cacheDir, 'positions.json')) || {};
+    if (!this.pos) {
+        this.pos = readJson(path.join(this.opts.cacheDir, 'positions.json')) || {};
+        Object.keys(this.pos).forEach((k) => { if (isLib(k)) delete this.pos[k]; });   // the library keeps no position (an older build's entries)
+    }
     return this.pos;
 };
 Daemon.prototype.savePos = function (force) {
     const c = this.cur;
+    if (c && isLib(c.id)) return;   // the library's items keep no watch position (Continue watching, the history cap)
     if (!c || !this.total || (this.head || this.headFile) && !c.durationMs) return;   // (the head's own ~60 s total is no length)
     if (!force && Date.now() - (this.posAt || 0) < 15000) return;
     this.posAt = Date.now();
@@ -2016,13 +2026,14 @@ Daemon.prototype.onClient = function (c) {
     let buf = '';
     c.on('data', (d) => {
         buf += d;
-        if (buf.length > 65536) { this.log('client line too long'); c.destroy(); return; }
         let i;
         while ((i = buf.indexOf('\n')) >= 0) {
             const line = buf.slice(0, i).trim();
             buf = buf.slice(i + 1);
             if (line) this.guard(() => this.onLine(line));
         }
+        // the limit is for one unfinished line: several whole commands in one chunk are not one long line
+        if (buf.length > 65536) { this.log('client line too long'); c.destroy(); }
     });
     c.on('error', (e) => this.log('client: ' + e.message));
     c.on('close', () => {
@@ -2033,6 +2044,76 @@ Daemon.prototype.onClient = function (c) {
         this.stop('idle').catch((e) => this.log('stop: ' + e));
     });
 };
+// ---- RideAni library: the server's address and token (kept by library.js in stateDir); requests go out as ytRequest does
+Daemon.prototype.lib = function () {
+    if (!this._lib) {
+        const self = this;
+        this._lib = new Library({
+            stateDir: this.opts.stateDir,
+            request: function (method, url, headers, body, opts) {
+                return ytRequest(method, url, headers, body, 10000, uplinkLookup(), proxy.fromEnv(self.proxyEnv()),
+                    !!(opts && opts.binary));
+            }
+        });
+    }
+    return this._lib;
+};
+// `library_thumb` {key, kind, id} -> libthumb{key, w, h, rgba} (base64) or libthumb{key, error}: a library episode's
+// still (kind 'ep', 320x180) or a series' poster (kind 'sr', 160x240). key is the app's own name, echoed back.
+// One at a time: the server is asked for one picture at once.
+// At most LIB_THUMB_PARALLEL are worked on at once; the rest wait in order. A key asked and not yet answered is not
+// queued twice. library.js keeps the pictures it fetched (a cached one is not asked of the server again).
+const LIB_THUMB_PARALLEL = 3;
+Daemon.prototype.libraryThumb = function (m) {
+    const key = typeof m.key === 'string' && m.key.length > 0 && m.key.length <= 64 ? m.key : null;
+    if (!key) return this.emit({ ev: 'libthumb', key: null, error: { code: 'bad_request', msg: 'key: 1 to 64 characters' } });
+    this.libThumbWait = this.libThumbWait || [];
+    this.libThumbKeys = this.libThumbKeys || new Set();
+    this.libThumbBusy = this.libThumbBusy || 0;
+    if (this.libThumbKeys.has(key)) return undefined;
+    this.libThumbKeys.add(key);
+    this.libThumbWait.push({ key: key, kind: m.kind, id: m.id });
+    return this.pumpLibThumbs();
+};
+Daemon.prototype.pumpLibThumbs = function () {
+    const self = this;
+    while (this.libThumbBusy < LIB_THUMB_PARALLEL && this.libThumbWait.length) {
+        const job = this.libThumbWait.shift();
+        this.libThumbBusy++;
+        Promise.resolve().then(function () { return self.lib().thumb(job.kind, job.id); }).then(
+            function (t) { self.emit({ ev: 'libthumb', key: job.key, w: t.w, h: t.h, rgba: t.rgba.toString('base64') }); },
+            function (e) {
+                self.emit({ ev: 'libthumb', key: job.key,
+                    error: { code: e.code || 'failed', msg: String(e.message || e), status: e.status || null } });
+            }
+        ).then(function () {
+            self.libThumbBusy--;
+            self.libThumbKeys.delete(job.key);
+            self.pumpLibThumbs();
+        });
+    }
+    return undefined;
+};
+
+// the answer goes back as library{what, data} or library{what, error:{code, msg, status}}; extra echoes the request
+Daemon.prototype.libraryCall = function (what, call, extra) {
+    const self = this;
+    return call().then(
+        function (data) { self.emit(Object.assign({ ev: 'library', what: what, data: data }, extra || {})); },
+        function (e) {
+            self.emit(Object.assign({ ev: 'library', what: what,
+                error: { code: e.code || 'failed', msg: String(e.message || e), status: e.status || null } }, extra || {}));
+        });
+};
+Daemon.prototype.librarySettings = function (m) {
+    try {
+        this.lib().configure(m.server, m.token);
+    } catch (e) {
+        return this.emit({ ev: 'library', what: 'settings', error: { code: e.code || 'bad_settings', msg: e.message } });
+    }
+    return this.emit(Object.assign({ ev: 'library', what: 'settings' }, this.lib().status()));
+};
+
 Daemon.prototype.emit = function (o) {
     if (!this.client) return;
     try { this.client.write(JSON.stringify(o) + '\n'); } catch (e) { this.log('emit: ' + e.message); }
@@ -2085,6 +2166,17 @@ Daemon.prototype.onLine = function (line) {
     case 'download': return this.download(m.id, m.meta, m.quality);
     case 'remove': return this.remove(m.id);
     case 'auto_download': return this.setAutoMax(m.max);
+    // RideAni library (library.js): the AniDownloader server's API
+    case 'library_settings': return this.librarySettings(m);
+    case 'library_status': return this.emit(Object.assign({ ev: 'library', what: 'status' }, this.lib().status()));
+    case 'library_series': return this.libraryCall('series', () => this.lib().series(m.offset, m.limit), { offset: m.offset });
+    case 'library_series_detail': return this.libraryCall('series_detail', () => this.lib().seriesDetail(m.id), { id: m.id });
+    case 'library_series_episodes': return this.libraryCall('series_episodes', () => this.lib().seriesEpisodes(m.id), { id: m.id });
+    case 'library_movies': return this.libraryCall('movies', () => this.lib().movies(m.offset, m.limit), { offset: m.offset });
+    case 'library_item': return this.libraryCall('item', () => this.lib().item(m.id), { id: m.id });
+    case 'library_search': return this.libraryCall('search', () => this.lib().search(m.q, m.limit), { q: m.q });
+    case 'library_thumb': return this.libraryThumb(m);
+    case 'library_prepare': return this.libraryCall('prepare', () => this.lib().prepare(m.id), { id: m.id });
     default: return this.emit({ ev: 'error', msg: 'unknown cmd ' + m.cmd });
     }
 };
@@ -3033,12 +3125,12 @@ Daemon.prototype.pruneThumbs = function (tdir) {
 // Every play keeps its start in this.restart until its first tick puts it there; a pause, resume, seek (or fill) sent
 // meanwhile changes it (the last word counts), a stop or another play replaces it.
 Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, restore, noUpscale, next) {
-    if (!isVid(id)) return this.emit({ ev: 'error', msg: 'bad id' });
+    if (!isVid(id) && !isLib(id)) return this.emit({ ev: 'error', msg: 'bad id' });
     if (!/^\d{2,4}x\d{2,4}$/.test(String(rect))) rect = '1280x720';
     const own = restore || { ms: 0, paused: false, height: qualityHeight(quality, readJson(this.opts.leaseFile)) };
     this.restart = own;
     // no YouTube position on the tile (Continue watching): ask the account's History, 2.5 s at most, meanwhile the stop
-    const ask = !restore && this.opts.resume && !(Number(at) > 10000) && this.account.load()
+    const ask = !restore && !isLib(id) && this.opts.resume && !(Number(at) > 10000) && this.account.load()
         ? withTimeout(this.account.resumeAt(id), 2500, 'history').catch((e) => { this.log('resume: ' + e.message); return 0; }) : null;
     await Promise.all([this.stop(null), this.stopDownload()]);   // playing always wins: a download starts again later
     if (this.restart !== own) return undefined;   // stopped, or replaced, while the one before stopped
@@ -3057,7 +3149,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
         skip: Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : null, chapters: chapters, next: hudNext(next) };
     const was = this.positions()[id];
     // the furthest of where it was left here and YouTube's own position (at: another device's): seek there on the first tick
-    if (!restore && !own.sought) own.ms = !this.opts.resume ? 0 : Math.max(was && !was.done && was.ms > 10000 ? was.ms : 0, Number(at) > 10000 ? Math.floor(Number(at)) : 0);
+    if (!restore && !own.sought) own.ms = isLib(id) || !this.opts.resume ? 0 : Math.max(was && !was.done && was.ms > 10000 ? was.ms : 0, Number(at) > 10000 ? Math.floor(Number(at)) : 0);
     this.posAt = Date.now();
     this.pct = 0;
     this.fetchedMs = Infinity;
@@ -3071,6 +3163,13 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     this.settle = null;
     this.fullReady = true;
     let headMs = null;
+    if (isLib(id)) {   // the item's m3u8 kept (library.js prepare, from the server) before its video is made
+        try { await this.libraryReady(id); } catch (e) {
+            if (gen !== this.gen) return undefined;
+            return this.failPlayback('library: ' + e.message);
+        }
+        if (gen !== this.gen) return undefined;
+    }
     if (!isPlayable(dir)) {
         this.fullReady = false;
         this.setState('preparing');
@@ -3104,8 +3203,10 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     }
     try { const now = new Date(); fs.utimesSync(dir, now, now); } catch (e) { /* LRU recency only */ }
     this.sendExtras();
-    this.loadSegments(this.cur).catch((e) => this.log('sponsorblock: ' + e));
-    this.trackStart(this.cur).catch((e) => this.log('history: ' + e));
+    if (!isLib(id)) {   // YouTube only: SponsorBlock and the account's history
+        this.loadSegments(this.cur).catch((e) => this.log('sponsorblock: ' + e));
+        this.trackStart(this.cur).catch((e) => this.log('history: ' + e));
+    }
     this.prune();
     this.deaths = 0;
     this.paused = false;
@@ -3243,10 +3344,24 @@ Daemon.prototype.waitFull = function (ms) {
 // <dir>/win (its 'stream' event says which), the audio in dir as before; a video that cannot stream so goes whole into
 // dir (its 'spill' event), and so does a download's video (saved/<id>: the play's fetch makes the download). at:
 // {ms, videoOnly} for a restream (the video again from ms). 'again' keeps the play's way (streaming or whole).
+// library items: the folder of a library item's saved files (library.js prepare)
+Daemon.prototype.libFile = function (n, name) { return path.join(this.opts.stateDir, 'library', String(n), name); };
+// the playlist is kept from the server on first play; later plays use the kept copy
+Daemon.prototype.libraryReady = async function (id) {
+    const n = libNo(id);
+    if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && readJson(this.libFile(n, 'meta.json'))) return undefined;
+    await this.lib().prepare(n);
+    return undefined;
+};
+// the job for a library item: hls (anifetch.py) reads the kept playlist into the cache folder
+Daemon.prototype.hlsJob = function (id, dir) {
+    const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
+    return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || '')];
+};
 Daemon.prototype.fetchVideo = function (id, dir, how, at) {
     return new Promise((resolve, reject) => {
         const again = how === 'again', c = this.cur;
-        const stream = at ? true : again ? !!c.stream : !this.isSaved(id);
+        const stream = isLib(id) ? false : at ? true : again ? !!c.stream : !this.isSaved(id);
         const vram = stream && this.ram ? path.join(this.ram, id) : null, win = path.join(dir, 'win');
         const startMs = at ? at.ms : (!again && this.restart ? Math.floor(this.restart.ms) || 0 : (again ? this.elapsed : 0));
         if (!again) {
@@ -3267,7 +3382,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         const sargs = !stream ? [] : ['--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs]
             .concat(vram ? ['--video-dir', vram, '--budget', String(this.opts.ramBudget)] : [], startMs > 0 ? ['--start-ms', String(startMs)] : [],
                 at && at.videoOnly ? ['--video-only'] : []);
-        const child = this.spawnJob(['fetch', '--cache-dir', this.ytc(), '--height', String(this.cur.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], info, sargs, this.pyzArgs(), ['--', id, dir]));
+        const child = this.spawnJob(isLib(id) ? this.hlsJob(id, dir) : ['fetch', '--cache-dir', this.ytc(), '--height', String(this.cur.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], info, sargs, this.pyzArgs(), ['--', id, dir]));
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
         this.preparing = id;
@@ -4026,7 +4141,7 @@ Daemon.prototype.close = async function () {
     if (this.server) this.server.close();
 };
 
-module.exports = { BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, Account: Account, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, ytRequest: ytRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
+module.exports = { isLib: isLib, BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, Account: Account, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, ytRequest: ytRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
 
 // the head unit's date (YYYY-MM-DD) when its clock is provably wrong (before BUILT), else null. A clock ahead of real
 // time cannot be proven wrong: it gets nothing
