@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.37';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.39';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -40,7 +40,7 @@ const BUILT = '2026-12-11';
 const CAPS = ['related', 'hist', 'health', 'remote', 'anidlp', 'download', 'proxy', 'loop', 'comments', 'summary', 'ask', 'library', 'clear_cache'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_ANI_REPORT_URL or opts.reportUrl override it
-const REPORT_URL = '';   // RideAni: no log relay (the upstream one is not used); set MGU_ANI_REPORT_URL to a relay of your own to turn send_logs on
+const REPORT_URL = '';   // 0.1.39: none here: the reports go to the library's server and token (library.js cfg), MGU_ANI_REPORT_URL/TOKEN override
 const RING_MAX = 1500, REPORT_MAX = 200 * 1024, OS_MAX = 2048; // log lines kept for a report; its log and os caps (bytes)
 
 function defaults() {
@@ -3083,15 +3083,19 @@ Daemon.prototype.report = function (app, health) {
         log: lastBytes(red(log), REPORT_MAX).join('\n') };
 };
 Daemon.prototype.sendLogs = async function (app) {
-    if (!this.opts.reportUrl) { this.log('logs: off (no relay set)'); return this.emit({ ev: 'logs_error', msg: 'failed' }); }
+    // 0.1.39: the same server and token as the library (AniDownloader's POST /v1/report); the env vars override them
+    const cfg = (this._lib && this._lib.cfg) || {};
+    const reportBase = process.env.MGU_ANI_REPORT_URL || this.opts.reportUrl || cfg.server || '';
+    const reportToken = process.env.MGU_ANI_REPORT_TOKEN || cfg.token || '';
+    if (!reportBase) { this.log('logs: off (no server set)'); return this.emit({ ev: 'logs_error', msg: 'failed' }); }
     if (this.reporting) return undefined;
     this.reporting = true;
     try {
         // the health page's lines ride in the report (no clipboard in the car): up to healthMs (8 s) before the POST
         const body = this.report(app, await require('./health.js').run(this, VERSION));
         this.log('logs: sending ' + body.log.length + ' characters');
-        const r = await this.opts.ytRequest('POST', String(this.opts.reportUrl).replace(/\/+$/, '') + '/v1/report',
-            { 'User-Agent': 'rideani-d/' + VERSION }, body, this.opts.reportTimeoutMs);
+        const r = await this.opts.ytRequest('POST', String(reportBase).replace(/\/+$/, '') + '/v1/report',
+            Object.assign({ 'User-Agent': 'rideani-d/' + VERSION }, reportToken ? { 'X-Api-Token': reportToken } : {}), body, this.opts.reportTimeoutMs);
         let id = null;
         try { id = JSON.parse(r.body).id; } catch (e) { /* not JSON */ }
         if (r.status === 200 && /^[A-Za-z0-9]{4,16}$/.test(String(id))) {

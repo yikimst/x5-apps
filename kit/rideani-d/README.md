@@ -934,3 +934,15 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - component.json과 anid.js VERSION을 0.1.37로 맞췄습니다(0.1.36 로딩 수정과 함께 묶음).
 - anidec 빌드 해시는 `f608259-dirty`로 나옵니다. 작업 트리에 커밋되지 않은 변경이 있던 상태에서 빌드되었기 때문입니다.
 
+## 0.1.38
+
+- 보고서 주소를 ani-downloader 서버(`http://localhost:5132`)로 설정했습니다. `MGU_ANI_REPORT_URL`로 바꿀 수 있습니다.
+- 보고서 요청에 `X-Api-Token` 헤더를 `MGU_ANI_REPORT_TOKEN` 환경변수 값으로 보냅니다(없으면 보내지 않음).
+- 차에서 `localhost`는 차 자체를 가리키므로, 차에서 닿는 서버 주소를 `MGU_ANI_REPORT_URL`로 넣어야 합니다.
+
+## 0.1.39
+
+- 보고서 주소와 토큰을 라이브러리 서버 설정(library.js: 내장 서버 주소와 토큰, 또는 library.json)과 같은 것으로 바꿨습니다. 보고서는 `<서버>/v1/report`로 `X-Api-Token` 헤더와 함께 갑니다.
+- 환경변수 `MGU_ANI_REPORT_URL`, `MGU_ANI_REPORT_TOKEN`이 있으면 그 값을 씁니다.
+- 0.1.38의 `localhost` 기본값은 없앴습니다.
+
