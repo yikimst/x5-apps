@@ -898,3 +898,11 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 조각 번호로 된 `rec_end`는 완료된 앞 조각들이 다 있을 때만 셉니다. 현재 재생 경로(`chunk_done`)는 이 값을 쓰지 않고, 레거시 경로에서만 씁니다.
 - 실제 차에서 앞으로 가기 시 받는 시간과 음성 전환 싱크는 확인되지 않았습니다. 차 로그에서 `fetch` 관련 줄과 `chunk` 줄의 `n` 순서를 보면 확인할 수 있습니다.
 
+## 0.1.33: 영상 seek이 조각을 기다리는 동안 로딩 표시
+
+- 증상: 앞으로 가기로 아직 받지 않은 조각이 필요할 때, 음성 쪽 대기(`headWait`)만 로딩으로 보였습니다. 영상 seek이 `videoSeekPending`으로 기다리는 경우는 로딩이 나오지 않았습니다.
+- 고침 (`anid.js` `isBuffering`): `videoSeekPending`이 있으면(재생 중) 로딩으로 봅니다. UI는 기존 `buffering` 표시(`Loading...`, 로딩 원)를 그대로 씁니다.
+- 버전 0.1.33 (`anid.js`, `component.json`).
+- 테스트: `test/test_plan.js`에 항목 8 추가 (seek 대기 없음 → 로딩 아님, 대기 있음 → 로딩).
+- 확인 안 됨: 차 화면에서 실제 표시. 로그에서 `buffering`이 true로 바뀌는 시점으로 확인할 수 있습니다.
+

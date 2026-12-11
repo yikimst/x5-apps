@@ -97,6 +97,13 @@ async function main() {
     P.fetchSeek.call(f, 30000);
     assert.deepStrictEqual(sent, [], 'no fetch: no line');
 
+    // 8. loading while the video's seek waits for its chunk (0.1.33)
+    const g = fake();
+    g.state = 'playing'; g.fetcher = null; g.fetchedMs = 999999;
+    assert.strictEqual(P.isBuffering.call(g), false, 'no wait: not loading');
+    g.videoSeekPending = 25000;
+    assert.strictEqual(P.isBuffering.call(g), true, 'seek waits for its chunk: loading');
+
     console.log('test_plan: ALL PASS');
 }
 

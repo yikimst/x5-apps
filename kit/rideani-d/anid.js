@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.32';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.33';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -2712,7 +2712,9 @@ Daemon.prototype.sendState = function (pct) {
 // playing ahead of the video fetched so far, while the fetcher still writes it
 Daemon.prototype.isBuffering = function () {
     const short = !!this.fetcher || !!(this.cur && this.cur.stream);   // (WP8: fetched again soon: not playing on)
-    return this.state === 'playing' && (this.headWait || (short && this.elapsed + 1000 > this.fetchedMs));
+    // 0.1.33: the video's seek waits for its chunk (videoSeekPending): loading too, as the sound's wait is
+    const seekWait = this.videoSeekPending !== null && this.videoSeekPending !== undefined;
+    return this.state === 'playing' && (this.headWait || seekWait || (short && this.elapsed + 1000 > this.fetchedMs));
 };
 Daemon.prototype.checkBuffering = function () {
     if (this.isBuffering() !== this.buffering) this.sendState();
