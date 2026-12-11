@@ -1,9 +1,12 @@
 'use strict';
 // Local display translation only. Never use this on signal names, IDs or stored settings.
+const fs = require('fs');
+const path = require('path');
 const locale = require('./locale.json');
-const dict = locale.strings || {};
-const language = locale.language || 'en';
-const localizedValues = new Set(Object.values(dict));
+const dict = Object.assign({}, locale.strings || {});   // changed in place by setLanguage (callers keep this object)
+const BAKED = locale.language || 'en';
+let language = BAKED;
+let localizedValues, folded, phrases, pattern;
 const cache = new Map();
 function getLanguage() { return language; }
 // Plural forms live in the locale catalogs: "fault|faults<TAB>ошибка|ошибки|ошибок".
@@ -19,10 +22,14 @@ const PLURAL_RULES = {
         if (mod10 === 1) return 0;
         return mod10 >= 2 && mod10 <= 4 ? 1 : 2;
     },
+    pl: (n) => { // one | few | many
+        const mod100 = Math.abs(n) % 100, mod10 = mod100 % 10;
+        if (n === 1) return 0;
+        return mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) ? 1 : 2;
+    },
     'zh-CN': () => 0,
-    'zh-TW': () => 0,
-    ko: () => 0,
-    es: (n) => (n === 1 ? 0 : 1),
+    ko: () => 0,   // Korean: one form for every count, as Chinese
+    fr: (n) => (n === 0 || n === 1 ? 0 : 1),   // French: 0 and 1 take the singular (de, nl, es, it, pt: English's rule)
 };
 function plural(n, one, other, lang) {
     const key = one + '|' + other, lng = lang || language;
@@ -31,22 +38,38 @@ function plural(n, one, other, lang) {
     const forms = dict[key].split('|'), rule = PLURAL_RULES[lng] || PLURAL_RULES.en;
     return forms[Math.min(rule(n), forms.length - 1)];
 }
-const folded = Object.create(null);
-Object.keys(dict).forEach((key) => { folded[key.toLowerCase()] = dict[key]; });
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const phrases = Object.keys(dict).filter((s) => s.length >= 4 && s.indexOf('|') < 0).sort((a, b) => b.length - a.length);
-// Spanish: a text found only through a key of another case takes the case the English draws it in:
-// "HARDEST STOP" by "Hardest stop" stays uppercase, "Dial" by "dial" starts with a capital, "shifts" in
-// a sentence by "Shifts" starts small (unless the translation starts with an acronym such as HUD).
-// Other catalogs keep their own case.
-function caseLike(word, text) {
-    if (language !== 'es' || !text) return text;
-    if (/[A-Z]/.test(word) && word === word.toUpperCase()) return text.toUpperCase();
-    if (/^[A-Z]/.test(word)) return text.charAt(0).toUpperCase() + text.slice(1);
-    if (/^[a-z]/.test(word) && /^.\p{Ll}/u.test(text)) return text.charAt(0).toLowerCase() + text.slice(1);
-    return text;
+function index() {
+    localizedValues = new Set(Object.values(dict));
+    folded = Object.create(null);
+    Object.keys(dict).forEach((key) => { folded[key.toLowerCase()] = dict[key]; });
+    phrases = Object.keys(dict).filter((s) => s.length >= 4 && s.indexOf('|') < 0).sort((a, b) => b.length - a.length);
+    pattern = new RegExp('(^|[^A-Za-z0-9_./])(' + phrases.map(escape).join('|') + ')(?=$|[^A-Za-z0-9_./])', 'gi');
+    cache.clear();
 }
-const pattern = new RegExp('(^|[^A-Za-z0-9_./])(' + phrases.map(escape).join('|') + ')(?=$|[^A-Za-z0-9_./])', 'gi');
+index();
+/** The catalogs a package carries (locales/<tag>.json), English always. */
+function languages() {
+    let tags = [];
+    try { tags = fs.readdirSync(path.join(__dirname, 'locales')).filter((f) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(f)).map((f) => f.slice(0, -5)); } catch (e) { /* none */ }
+    return ['en'].concat(tags.filter((x) => x !== 'en'), tags.indexOf(BAKED) < 0 && BAKED !== 'en' ? [BAKED] : []);
+}
+/** Switch the display language at run time (a Language setting): the baked locale.json, locales/<lang>.json, or
+ *  English. Unknown or unreadable: nothing changes, false. */
+function setLanguage(lang) {
+    if (lang === language) return true;
+    let strings = null;
+    if (lang === 'en') strings = {};
+    else if (lang === BAKED) strings = locale.strings || {};
+    else if (languages().indexOf(lang) >= 0) {
+        try { strings = JSON.parse(fs.readFileSync(path.join(__dirname, 'locales', lang + '.json'), 'utf8')); } catch (e) { return false; }
+    } else return false;
+    Object.keys(dict).forEach((k) => { delete dict[k]; });
+    Object.assign(dict, strings);
+    language = lang;
+    index();
+    return true;
+}
 function t(value) {
     const s = String(value == null ? '' : value);
     if (language === 'en') return s;
@@ -59,24 +82,17 @@ function t(value) {
     if (Object.prototype.hasOwnProperty.call(dict, key)) {
         out = s.slice(0, s.indexOf(key)) + dict[key] + s.slice(s.indexOf(key) + key.length);
     } else if (Object.prototype.hasOwnProperty.call(folded, key.toLowerCase())) {
-        out = s.slice(0, s.indexOf(key)) + caseLike(key, folded[key.toLowerCase()]) + s.slice(s.indexOf(key) + key.length);
+        out = s.slice(0, s.indexOf(key)) + folded[key.toLowerCase()] + s.slice(s.indexOf(key) + key.length);
     } else {
         // Short words need context: "min 70" is a minimum, "12 min" is minutes.
-        // Keep numeric battery capacity values/units while removing the English "of".
-        out = language === 'ko' ? s.replace(/(\d+(?:\.\d+)?)\s+of\s+(\d+(?:\.\d+)?)\s+Ah\b/gi, '$1 / $2 Ah') :
-            (language === 'zh-CN' || language === 'zh-TW') ? s.replace(/\bmin(?=\s+-?\d)/g, '最小').replace(/\bmax(?=\s+-?\d)/g, '最大')
+        out = language === 'zh-CN' ? s.replace(/\bmin(?=\s+-?\d)/g, '最小').replace(/\bmax(?=\s+-?\d)/g, '最大')
             .replace(/\bAVG(?=\s+[+-]?\d)/g, '平均').replace(/\bACC\b/g, '加速') :
             language === 'ru' ? s.replace(/\bmin(?=\s+-?\d)/g, 'мин.').replace(/\bmax(?=\s+-?\d)/g, 'макс.')
-                .replace(/\bAVG(?=\s+[+-]?\d)/g, 'СРЕД.').replace(/\bACC\b/g, 'РАЗГОН') :
-            language === 'es' ? s.replace(/\bmin(?=\s+-?\d)/g, 'mín.').replace(/\bmax(?=\s+-?\d)/g, 'máx.')
-                .replace(/\bAVG(?=\s+[+-]?\d)/g, 'MED.').replace(/\bACC\b/g, 'ACEL.')
-                // "2 of 3" -> "2 de 3"; "5 min ago" (or a number before a translated "min atrás") -> "hace 5 min"
-                .replace(/(\d) of (?=[~\d])/g, '$1 de ')
-                .replace(/(\d+) ?(s|m|min|h|days|días) (?:ago|atrás)\b/g, (_, n, u) => 'hace ' + n + ' ' + ({ m: 'min', days: 'días' }[u] || u)) : s;
-        out = out.replace(pattern, (_, before, word) => before + (dict[word] || caseLike(word, folded[word.toLowerCase()])));
+                .replace(/\bAVG(?=\s+[+-]?\d)/g, 'СРЕД.').replace(/\bACC\b/g, 'РАЗГОН') : s;
+        out = out.replace(pattern, (_, before, word) => before + (dict[word] || folded[word.toLowerCase()]));
     }
     if (cache.size >= 2048) cache.clear();
     cache.set(s, out);
     return out;
 }
-module.exports = { t, plural, PLURAL_RULES, dict, getLanguage };
+module.exports = { t, plural, PLURAL_RULES, dict, getLanguage, setLanguage, languages, BAKED };

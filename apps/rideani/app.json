@@ -196,62 +196,6 @@
   ],
   "settings": [
     {
-      "key": "language",
-      "label": "Language",
-      "type": "choice",
-      "default": "auto",
-      "options": [
-        [
-          "auto",
-          "Auto"
-        ],
-        [
-          "en",
-          "English"
-        ],
-        [
-          "fr",
-          "Français"
-        ],
-        [
-          "nl",
-          "Nederlands"
-        ],
-        [
-          "de",
-          "Deutsch"
-        ],
-        [
-          "es",
-          "Español"
-        ],
-        [
-          "it",
-          "Italiano"
-        ],
-        [
-          "pt",
-          "Português"
-        ],
-        [
-          "pl",
-          "Polski"
-        ],
-        [
-          "ru",
-          "Русский"
-        ],
-        [
-          "zh-CN",
-          "中文"
-        ],
-        [
-          "ko",
-          "한국어"
-        ]
-      ]
-    },
-    {
       "key": "fill",
       "label": "Fill the screen (crops the video; off: black side bars)",
       "type": "bool",

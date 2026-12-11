@@ -53,7 +53,7 @@ const path = require('path');
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const QR = require('./kit/qr');
-const { t: translate, plural, dict, getLanguage, setLanguage, languages, BAKED } = require('./kit/i18n');
+const { t: translate, plural, dict, getLanguage } = require('./kit/i18n');   // one language: the build's (Korean)
 
 function message(key, values) {
     return translate(key).replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
@@ -122,17 +122,8 @@ mgu.run({
         const news = require('./news'), newsAt = news.due(settings.get('seen_series'), fs.existsSync(settings.file), APP_VERSION);
         let newsDue = newsAt.show, newsFrom = 'home';
         if (settings.get('seen_series') !== newsAt.seen) settings.set('seen_series', newsAt.seen);
-        // the Language setting: a catalog the package has, else Auto: the car's HMI language when there is a catalog
-        // for it (ru_RU, zh_CN, fr_FR, nl_NL...), else the package's own (English; a zh-CN build's Chinese)
-        const pickLanguage = () => {
-            const want = settings.get('language') || 'auto', have = languages();
-            if (want !== 'auto') return have.indexOf(want) >= 0 ? want : BAKED;
-            const hmi = String((ctx.hmiLanguage && ctx.hmiLanguage()) || ''), tag = /^zh_CN/.test(hmi) ? 'zh-CN' : /^[a-z]{2}(?=[_-]|$)/.test(hmi) ? hmi.slice(0, 2) : null;
-            return tag && have.indexOf(tag) >= 0 ? tag : BAKED;
-        };
-        setLanguage(pickLanguage());
-        const hello = () => Object.assign({ app: APP_VERSION }, helloLang(getLanguage(), ctx.hmiLanguage && ctx.hmiLanguage(),
-            (settings.get('language') || 'auto') === 'auto'));
+        // the language is the build's (Korean): the texts are baked in, no Language setting; the country follows the car
+        const hello = () => Object.assign({ app: APP_VERSION }, helloLang(getLanguage(), ctx.hmiLanguage && ctx.hmiLanguage(), false));
         let helloSent = JSON.stringify(hello());
         const parked = Parked.watch(ctx, log, { strict: true });
         const lock = driveLock(settings);   // Video while driving counts only once switched on while parked (ani.js)
@@ -2160,15 +2151,13 @@ mgu.run({
             return ui.image('VIEW_GFX', last);
         }
         viewLoop = ctx.loop('VIEW', 10, render);
-        // the Language setting changed (or, on Auto, the car's language): the new catalog, hello again with its lang and
-        // region (feeds, search and related come in it), the page shown asks again, every text drawn or sent again
+        // the car's country changed: hello again with its region (feeds, search and related come in it), the page shown
+        // asks again, every text drawn or sent again
         function relang() {
-            const lang = pickLanguage();
-            if (!setLanguage(lang)) return;
             const hi = hello();
-            if (JSON.stringify(hi) === helloSent) return;   // same text and same YouTube language and country
+            if (JSON.stringify(hi) === helloSent) return;   // same language and country
             helloSent = JSON.stringify(hi);
-            log.info('language ' + lang + ', YouTube ' + hi.lang + (hi.region ? '-' + hi.region : ''));
+            log.info('YouTube ' + hi.lang + (hi.region ? '-' + hi.region : ''));
             model.relang(hi);
             OFF = translate('The RideAni service (rideani-d) is not running');
             OFF2 = translate('Install the RideAni service (rideani-d) from the MGU Store');
@@ -2180,7 +2169,6 @@ mgu.run({
             dirty = true;
         }
         if (settings.onChange) settings.onChange((key) => {
-            if (key === 'language') relang();
             if (key !== 'video_driving') return;
             if (settings.get('video_driving') !== true) { riskAgreed = false; if (mode === 'risk' && riskAsk) { riskAsk = false; goBack(riskFrom); } }
             else if (!riskAgreed && mode !== 'risk') { riskFrom = mode; show('risk'); }

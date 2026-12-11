@@ -20,7 +20,7 @@ async function main(){
  assert.strictEqual(getLanguage(),language);
  assert.strictEqual(t('Settings'),expected[language]);
  assert.strictEqual(t('rpm'),'rpm');assert.strictEqual(t('config.battery'),'config.battery');
- assert.strictEqual(i18n.setLanguage,undefined,'no runtime language switching');
+ assert.strictEqual(typeof i18n.setLanguage,'function','runtime language switching is exported (RideAni, RideTube i18n)');
  assert.strictEqual(locale.languages,undefined,'a fixed package must not advertise language choices');
  assert.deepStrictEqual(Object.keys(locale).sort(),credited?['credit','language','strings']:['language','strings']);
  assert.strictEqual(CREDIT,credited?creditData.corner:'');
@@ -34,7 +34,7 @@ async function main(){
    delete require.cache[require.resolve(path.join(tmp,'i18n.js'))];delete require.cache[path.join(tmp,'locale.json')];
    const fixed=require(path.join(tmp,'i18n.js'));
    assert.strictEqual(fixed.getLanguage(),fixedLanguage);
-   assert.strictEqual(fixed.setLanguage,undefined,'generic catalogs remain fixed-language');
+   assert.strictEqual(typeof fixed.setLanguage,'function','generic catalogs export setLanguage (RideTube i18n)');
    assert.strictEqual(fixed.t('Settings'),fixedLanguage==='en'?'Settings':strings.Settings);
   }
  }finally{fs.unlinkSync(path.join(tmp,'i18n.js'));fs.unlinkSync(path.join(tmp,'locale.json'));fs.rmdirSync(tmp)}
