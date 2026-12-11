@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.6';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.7';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-11-29';
@@ -3352,7 +3352,11 @@ Daemon.prototype.libFile = function (n, name) { return path.join(this.opts.state
 // the playlist is kept from the server on first play; later plays use the kept copy
 Daemon.prototype.libraryReady = async function (id) {
     const n = libNo(id);
-    if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && readJson(this.libFile(n, 'meta.json'))) return undefined;
+    if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && readJson(this.libFile(n, 'meta.json'))) {
+        // 0.1.7: a playlist kept by 0.1.5 is 0600 (root only): the player's uid could not read it. Made readable here.
+        try { fs.chmodSync(this.libFile(n, 'playlist.m3u8'), 0o644); fs.chmodSync(this.libFile(n, 'meta.json'), 0o644); } catch (e) { /* gone: prepared again below */ }
+        if (fs.existsSync(this.libFile(n, 'playlist.m3u8'))) return undefined;
+    }
     await this.lib().prepare(n);
     return undefined;
 };

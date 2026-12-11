@@ -560,3 +560,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경: `playlist.m3u8`을 0644로 씁니다. `state` 폴더에 탐색 권한 0711을 줍니다. `library.json`(토큰)은 그대로 0600입니다.
 - 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.6으로 올렸습니다.
 - 확인 안 됨: 차에서 재생 목록이 열리는지, 영상이 재생되는지.
+
+## 0.1.7: 이미 저장된 재생 목록의 권한을 고침
+
+- 원인: 0.1.6의 0644 저장은 새로 받는 재생 목록에만 적용됩니다. 0.1.5 때 받아 둔 `playlist.m3u8`(0600)이 그대로 남아, `Errno 13`이 계속 났습니다.
+- 변경: 재생 전에 저장된 `playlist.m3u8`과 `meta.json`을 0644로 바꿉니다.
+- 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.7로 올렸습니다.
+- 확인 안 됨: 차에서 재생이 시작되는지, "No connection" 재시도가 그치는지.
