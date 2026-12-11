@@ -232,7 +232,7 @@ mgu.run({
                 .catch((e) => flash(translate('Not saved: ') + (e.message || e)));
         }
         let toResults = false;                       // a search just run: its results brought into view when they come
-        const page = require('./search')({ settings, legacy: path.join(ctx.dataDir, 'recent.json'), model, t: translate, whole, message,
+        const page = require('./search')({ settings, server: () => serverSetup(), prefs: () => openSettings(), legacy: path.join(ctx.dataDir, 'recent.json'), model, t: translate, whole, message,
             moving: () => noVideo(), type: () => typeSearch(true), run: (q) => search(q), menu: () => ui.open('MAIN'), flash,
             changed: () => { showSlots(); dirty = true; }, glyphs: () => ({ KEYS, ALL, X: (cv, x, y, c) => xGlyph(cv, x, y, 22, c) }) });
         let suggestions = SUGGEST.map(translate);
@@ -968,7 +968,7 @@ mgu.run({
                 glyph(cv, cx, cy - 8, c, bg);
                 cv.text(fit(cv, translate(name), 18, 90, { literal: true, font: on ? 'bold' : 'label' }), cx, cy + 34, 18, c, { literal: true, align: 'center', font: on ? 'bold' : 'label' });
                 const th = Math.min(84, Math.floor(pitch));     // (the targets as tall as the pitch, never overlapping)
-                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => (m === 'settings' ? openSettings() : show(m)), 'rail:' + m, 16);
+                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => (m === 'settings' ? show('results') : show(m)), 'rail:' + m, 16);
             });
         }
 

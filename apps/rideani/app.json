@@ -2,7 +2,7 @@
   "id": "rideani",
   "title": "RideAni",
   "description": "Anime in the car: your TV series and movies from your AniDownloader server, with posters and episode stills. The sound through the car's media player, the picture only while parked. Needs the rideani-d tool and the server address and token set in the app's settings.",
-  "version": "0.1.10",
+  "version": "0.1.12",
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",
