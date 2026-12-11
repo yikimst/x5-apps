@@ -837,8 +837,6 @@ def gz_header_free(path):
     return gzip.GzipFile(path, 'wb', mtime=0)
 
 
-APP_LANGUAGE = {'rideani': 'ko'}   # an app's own default when --language is not given (en)
-
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -849,9 +847,7 @@ def main():
     args = parser.parse_args()
     ids = args.apps or sorted(d for d in os.listdir(APPS) if os.path.exists(os.path.join(APPS, d, 'app.json')))
     for i in ids:
-        # 0.1.19: RideAni is Korean-only; without ko its package has no Korean atlas (korean.json), so Hangul is blank
-        lang = args.language if args.language != 'en' else APP_LANGUAGE.get(i, 'en')
-        build(i, lang, preview_only=args.preview_only)
+        build(i, args.language, preview_only=args.preview_only)
 
 
 if __name__ == '__main__':
