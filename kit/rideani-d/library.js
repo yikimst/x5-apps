@@ -58,14 +58,16 @@ function mkdirp(d) {
     if (!fs.existsSync(d)) { mkdirp(path.dirname(d)); fs.mkdirSync(d); }
 }
 
-// written whole, then renamed in place; mode 0600
-function writeAtomic(file, text) {
+// written whole, then renamed in place; mode 0600 (the token's file), or 0644 for what the player reads (0.1.6)
+function writeAtomic(file, text, mode) {
     const tmp = file + '.tmp';
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.writeFileSync(tmp, text, { mode: mode || 0o600 });
     fs.renameSync(tmp, file);
 }
 
 function Library(opts) {
+    // 0.1.6: the player's uid walks through the state dir (not its files: library.json stays 0600), as RideTube's video dir
+    try { fs.chmodSync(opts.stateDir, 0o711); } catch (e) { /* not there yet: the first write makes it */ }
     this.stateDir = opts.stateDir;
     this.request = opts.request;
     this.file = path.join(opts.stateDir, FILE);
@@ -300,7 +302,7 @@ Library.prototype.prepare = function (id) {
         const plist = m3u8.parse(text);   // throws unsupported / encrypted
         const dir = path.join(self.stateDir, 'library', String(n));
         mkdirp(dir);
-        writeAtomic(path.join(dir, 'playlist.m3u8'), text);
+        writeAtomic(path.join(dir, 'playlist.m3u8'), text, 0o644);   // the player reads it (0.1.6)
         const meta = {
             id: n, type: info.type || null, title: String(info.title || ''),
             durationMs: plist.durationMs, segments: plist.segments.length, savedAt: new Date().toISOString()

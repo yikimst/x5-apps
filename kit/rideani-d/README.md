@@ -553,3 +553,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 주의: 토큰이 이 레포와 앱 패키지에 평문으로 들어갑니다. 레포가 공개라면 토큰을 바꿔야 합니다.
 - 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.5로 올렸습니다.
 - 확인 안 됨: 차에서 서버 연결, 썸네일.
+
+## 0.1.6: 재생 목록 파일을 플레이어가 읽을 수 있게
+
+- 원인: `Error: playlist: [Errno 13] Permission denied: '/var/opt/rideani-d/state/library/1/playlist.m3u8'`. 재생 목록이 0600(root만 읽기)으로 써졌고, `state` 폴더는 0700이라 플레이어 uid가 경로를 따라갈 수 없었습니다.
+- 변경: `playlist.m3u8`을 0644로 씁니다. `state` 폴더에 탐색 권한 0711을 줍니다. `library.json`(토큰)은 그대로 0600입니다.
+- 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.6으로 올렸습니다.
+- 확인 안 됨: 차에서 재생 목록이 열리는지, 영상이 재생되는지.
