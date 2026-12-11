@@ -750,6 +750,15 @@ class Model {
         this.episodes[id] = Object.assign({}, prev, { items: (prev && prev.items) || [], error: null, msg: null, loading: true, t: Date.now() });
         return this.send({ cmd: 'library_series_episodes', id });
     }
+    /** the AniDownloader server's address and token, kept by the daemon (the token never comes back to the app) */
+    setLibrary(server, token) {
+        if (!this.connected) return false;
+        return this.send({ cmd: 'library_settings', server, token });
+    }
+    /** the server's address as the daemon kept it (library_status: never the token) */
+    reqLibraryStatus() {
+        return this.connected ? this.send({ cmd: 'library_status' }) : false;
+    }
     /** the picture of a library episode ('ep', 320x180) or series ('sr', 160x240 poster): asked once until it comes; true when asked now */
     wantLibThumb(kind, id) {
         const key = kind + ':' + id;
