@@ -719,6 +719,11 @@ def build(app_id, language='en', preview_only=False):
         for name in ('korean.json', 'OFL-NotoSansKR.txt'):
             shutil.copy(os.path.join(KIT, 'localization', 'fonts', name),
                         os.path.join(src, 'javascript', 'kit', 'fonts', name))
+    if app_id == 'rideani':
+        # 0.1.22: RideAni ships the Korean atlas in every language (as RideTube does), so Hangul titles draw
+        for name in ('korean.json', 'OFL-NotoSansKR.txt'):
+            shutil.copy(os.path.join(KIT, 'localization', 'fonts', name),
+                        os.path.join(src, 'javascript', 'kit', 'fonts', name))
     if language == 'zh-TW':
         fonts = os.path.join(src, 'javascript', 'kit', 'fonts')
         # Keep the cjk family so the runtime splits this tall atlas into GPU pieces.
