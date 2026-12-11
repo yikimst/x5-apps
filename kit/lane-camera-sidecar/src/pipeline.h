@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The sidecar's per-picture pipeline: keeps the last window of pictures (access units) and either
+// The sidecar's per-picture pipeline: keeps the newest picture of each pair (access units; no rolling window, 0.1.96) and either
 //   - motion (0.1.22, the unit's mode): samples the recorder pictures at 5 fps per pair while a turn signal is on
 //     (backfilling the last 2 s when the signal comes on) and runs the motion check of motion_flow.h, or
 //   - the detector mode (before 0.1.22): asks LaneLogic for picks, decodes them and runs the Inferencer.
@@ -57,7 +57,6 @@ private:
     LaneLogic logic_;
     FrameDecoder &decoder_;
     Inferencer &engine_;
-    double window_s_;
     Blinker side_ = Blinker::None;
     bool receive_ = false;
     bool motion_;
@@ -65,7 +64,7 @@ private:
     bool activated_ = false;        // the signal came on (or changed side): backfill on the next picture
     size_t pair_count_[2] = {0, 0}; // pictures per pair (rear 9, side 10) since the last backfill
     MotionEngine motion_engine_;
-    std::deque<Stored> store_;
+    std::deque<Stored> store_;   // detector mode: the newest picture of each pair only (no rolling window, 0.1.96)
     // 0.1.30: sampled pictures waiting for the motion check, by stream index, oldest first (backfill, then arrivals)
     std::deque<size_t> pending_;
 };

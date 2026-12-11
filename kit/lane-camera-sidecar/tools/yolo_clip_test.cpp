@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // yolo_clip_test: the detector mode of the pipeline (LaneLogic picks, the YOLO detector, DetectInferencer's warning
 // rule) on a recorder clip. Host only; needs the FFmpeg build and the ncnn build.
-//   yolo_clip_test CLIP.ts MODEL_DIR size[xH] left|right [r0-r1] [stride] [pick_every] [phase]
+//   yolo_clip_test CLIP.ts MODEL_DIR size[xH] left|right [r0-r1] [stride] [phase]
 // phase P: the kept pairs start at pair P (0 by default); used to check how much the start offset matters.
-// pick_every: LaneLogic pick spacing in pictures (default 3 at 15 fps); set it to scale the picks with the stride.
 // stride N: keep one picture pair in N (15 fps -> 15/N fps input); both pictures of a kept pair are fed.
 // size: the square input (320), or WxH (320x128) for a rectangular ROI input; r0-r1: the rows of the half it covers
 // (default 0-480; the ROI for 320x128 is 270-480). Only the square 640/320 models were run before 0.1.35.
@@ -37,8 +36,7 @@ int main(int argc, char **argv) {
     int roi0 = 0, roi1 = 480;
     if (argc > 5) std::sscanf(argv[5], "%d-%d", &roi0, &roi1);
     const size_t stride = argc > 6 ? static_cast<size_t>(std::atoi(argv[6])) : 1;
-    const size_t pick_every = argc > 7 ? static_cast<size_t>(std::atoi(argv[7])) : 3;
-    const size_t phase = argc > 8 ? static_cast<size_t>(std::atoi(argv[8])) : 0;
+    const size_t phase = argc > 7 ? static_cast<size_t>(std::atoi(argv[7])) : 0;
 
     std::vector<uint8_t> ts;
     if (FILE *f = std::fopen(argv[1], "rb")) {
@@ -85,7 +83,6 @@ int main(int argc, char **argv) {
     rule.roi_r1 = roi1;
     DetectInferencer engine(*det, size, 0.25f, 0.45f, rule);
     LogicConfig cfg;
-    cfg.pick_every = pick_every;
     Pipeline pipe(cfg, dec, engine, false);   // detector mode: LaneLogic picks, then the detector
     pipe.set_control(true, side);
 

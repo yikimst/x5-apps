@@ -37,10 +37,12 @@ struct DetectRule {
     // Side pictures (pair 10): side zones in each half (fractions of the half). A vehicle counts when its
     // box overlaps the zone of the signalled side's half (left signal: left half, right: right half). 0.1.65.
     // 0.1.49: the right zone is the hand-drawn one from clip 20261205_103946; the left zone is its mirror.
+    // 0.1.96: redrawn on the side picture (the 1920x720 view, each half 960x720): right = the blue box drawn by hand,
+    // as fractions of the half (x/960, y/720); left = its mirror (x -> 1 - x).
     std::vector<Point> side_zone_left = {
-        {0.9168f, 0.5994f}, {0.4852f, 0.6525f}, {0.0049f, 0.5814f}, {0.0021f, 0.9981f}, {0.9168f, 0.9981f}};
+        {0.5625f, 0.7639f}, {0.0052f, 0.5833f}, {0.0000f, 0.5833f}, {0.0000f, 0.9972f}, {0.5625f, 0.9972f}};
     std::vector<Point> side_zone_right = {
-        {0.0832f, 0.5994f}, {0.5148f, 0.6525f}, {0.9951f, 0.5814f}, {0.9979f, 0.9981f}, {0.0832f, 0.9981f}};
+        {0.4375f, 0.7639f}, {0.9948f, 0.5833f}, {1.0000f, 0.5833f}, {1.0000f, 0.9972f}, {0.4375f, 0.9972f}};
     // 0.1.35: the model input may be a region of the half (ROI) and not square. input_h = 0: square (the width of
     // DetectInferencer). roi_r0..roi_r1: rows of the half that the input covers (0..480 = the whole half). The zones
     // and the band above are fractions of the whole half, so the detections are mapped back to the half first.

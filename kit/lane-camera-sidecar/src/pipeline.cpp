@@ -19,7 +19,7 @@ size_t sample_period(double kmh) {
 // the backfill at the signal's start takes at most this many pictures per pair (newest first), so the burst stays
 // at about 20 decodes whatever the rate
 const size_t kMaxBackfillPerPair = 10;
-// 0.1.30: the backfill at the signal's start uses only the last 1 s of pictures (the window in memory is 1.5 s, lane_logic.h)
+// 0.1.96: no rolling window; the backfill at the signal's start only reaches pictures that arrived after it
 const double kBackfillS = 1.0;
 const int kMotionPairRear = 9, kMotionPairSide = 10;
 
@@ -37,11 +37,12 @@ void note_failure(const char *what, int tag, size_t index, size_t bytes) {
 }  // namespace
 
 Pipeline::Pipeline(const LogicConfig &cfg, FrameDecoder &decoder, Inferencer &engine, bool motion)
-    : logic_(cfg), decoder_(decoder), engine_(engine), window_s_(cfg.window_s), motion_(motion) {}
+    : logic_(cfg), decoder_(decoder), engine_(engine), motion_(motion) {}
 
 void Pipeline::set_control(bool receive, Blinker analyse) {
     if (analyse != Blinker::None && analyse != side_) activated_ = true;   // signal on, or changed side
     if (analyse == Blinker::None || !receive) activated_ = false;
+    if (activated_ || !receive || analyse != side_) store_.clear();   // from the signal on: no picture from before it
     side_ = analyse;
     receive_ = receive;
     logic_.set_receive(receive, analyse);
@@ -51,8 +52,12 @@ PipelineResult Pipeline::on_picture(int tag, double t_s, size_t index, std::vect
     if (motion_) return motion_on_picture(tag, t_s, index, std::move(annexb), speed_kmh);
 
     PipelineResult r;
-    store_.push_back({{tag, t_s, index}, std::move(annexb), speed_kmh});
-    while (!store_.empty() && t_s - store_.front().ref.t_s > window_s_) store_.pop_front();
+    // keep only the newest picture of this pair (the logic picks the newest of each pair)
+    const bool pair = tag == 9 || tag == 10;
+    if (pair) {
+        for (auto it = store_.begin(); it != store_.end();) it = it->ref.tag == tag ? store_.erase(it) : it + 1;
+        store_.push_back({{tag, t_s, index}, std::move(annexb), speed_kmh});
+    }
 
     Decision d = logic_.on_picture(tag, t_s, index);
     r.phase = d.phase;
@@ -124,8 +129,9 @@ PipelineResult Pipeline::motion_on_picture(int tag, double t_s, size_t index, st
     if (pair_tag_ != 0 && tag != pair_tag_) return r;   // the other pair has its own pipeline (0.1.28)
     const size_t period = sample_period(speed_kmh);
 
+    // no rolling window (0.1.96): the newest picture of this pair only; the store is cleared when the signal comes on
+    for (auto it = store_.begin(); it != store_.end();) it = it->ref.tag == tag ? store_.erase(it) : it + 1;
     store_.push_back({{tag, t_s, index}, std::move(annexb), speed_kmh});
-    while (!store_.empty() && t_s - store_.front().ref.t_s > window_s_) store_.pop_front();
 
     if (!receive_) {   // no receive: no window, no history (same rule as the detector mode)
         store_.clear();
