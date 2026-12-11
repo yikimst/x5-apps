@@ -1,5 +1,12 @@
 # YouTube (`youtube_player`) 0.2.1
 
+## 작업 규칙 (모든 작업 전에 먼저 읽기)
+
+- 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
+- 바이너리를 바꿨다면 `tools/rebuild_ov.sh`로 다시 만들고, 패키지 루트 `lane-camera-sidecar`에 복사한 뒤 `cmp`로 같은 파일인지 확인한다.
+- 커밋 전에 `git status`로 바뀐 파일을 모두 확인한다. 커밋 메시지에는 버전과 변경 내용을 쓴다.
+- 대화 기록이 없어도 이 규칙은 그대로 따른다. 작업을 시작하기 전에 이 README를 다시 읽는다.
+
 iPhone에서 보낸 YouTube 링크를 차에서 받아 재생하는 OAP 앱입니다. 링크 수신(ntfy.sh SSE), 직링크 추출(yt-dlp), 소프트웨어 디코딩(FFmpeg), 렌더러 VIDEO 연산으로 그리는 재생까지 구현되어 있습니다. **차에서는 아직 검증하지 않았습니다.** PC 문법 검사만 통과한 상태입니다.
 
 ## 전체 흐름

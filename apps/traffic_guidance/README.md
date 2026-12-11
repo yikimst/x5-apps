@@ -1,5 +1,12 @@
 # BMW iDrive 7 (MGU) Real-Time Traffic & ETA Overlay (`traffic_guidance`)
 
+## 작업 규칙 (모든 작업 전에 먼저 읽기)
+
+- 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
+- 바이너리를 바꿨다면 `tools/rebuild_ov.sh`로 다시 만들고, 패키지 루트 `lane-camera-sidecar`에 복사한 뒤 `cmp`로 같은 파일인지 확인한다.
+- 커밋 전에 `git status`로 바뀐 파일을 모두 확인한다. 커밋 메시지에는 버전과 변경 내용을 쓴다.
+- 대화 기록이 없어도 이 규칙은 그대로 따른다. 작업을 시작하기 전에 이 README를 다시 읽는다.
+
 BMW MGU(iDrive 7) 순정 내비게이션의 목적지·경로 안내 기능을 그대로 유지하면서, **외부 교통 API(TomTom Routing API)의 실시간 교통 상황(정체 구간 폴리라인, 사고/통제 이벤트)과 실시간 도착예상시간(ETA)**을 차량 화면에 표시하는 OAP(Online Application Platform) 커스텀 애플리케이션 프로젝트입니다.
 
 ---

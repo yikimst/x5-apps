@@ -1,5 +1,12 @@
 # Controller gate, Store package (mgu-inputgate)
 
+## 작업 규칙 (모든 작업 전에 먼저 읽기)
+
+- 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 **무조건 버전을 올린다**. 이 파일(README)의 맨 아래에 새 절을 쓰고 `component.json`(또는 `app.json`)의 `version`을 같이 올린다.
+- 바이너리를 바꿨다면 `tools/rebuild_ov.sh`로 다시 만들고, 패키지 루트 `lane-camera-sidecar`에 복사한 뒤 `cmp`로 같은 파일인지 확인한다.
+- 커밋 전에 `git status`로 바뀐 파일을 모두 확인한다. 커밋 메시지에는 버전과 변경 내용을 쓴다.
+- 대화 기록이 없어도 이 규칙은 그대로 따른다. 작업을 시작하기 전에 이 README를 다시 읽는다.
+
 The Store installs the controller gate from this folder (mgu-repo.json `tools`, id `mgu-inputgate`), on iDrive 7 and iDrive 8.
 It is the Store's own preload layout (a boot guard before the HMI, a check after it, a drop-in that reads
 `/run/mgu-inputgate.env`), packed here because the Store's preload entry names one HMI unit and process:
