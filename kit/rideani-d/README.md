@@ -574,3 +574,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경: 데몬이 토큰을 자식 프로세스의 환경 변수(`MGU_LIB_TOKEN`)로 넘기고, `hls_get`이 헤더에 넣습니다. 토큰은 명령줄 인자로 넘기지 않습니다.
 - 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.8로 올렸습니다. `anifetch.py`도 함께 바뀝니다.
 - 확인 안 됨: 차에서 재생 시작, 조각 받기 완료.
+
+## 0.1.9: API 토큰을 라이브러리 서버 주소로만 보냄 (0.1.8 보안 수정)
+
+- 문제: 0.1.8은 토큰을 모든 조각 요청에 보냈습니다. 그런데 재생 목록의 조각 주소는 외부 CDN(`*.ncloud6-nocdn.xyz`)이라서, 토큰이 외부 호스트로 새는 문제가 있었습니다.
+- 변경: 데몬이 라이브러리 서버 주소(`MGU_LIB_ORIGIN`)를 함께 넘기고, `hls_get`은 조각 주소의 scheme과 host가 같을 때만 `X-Api-Token`을 붙입니다.
+- 주의: 조각의 403은 외부 CDN이 응답한 것이므로, 토큰 헤더만으로는 해결되지 않을 수 있습니다. 0.1.9에서 재생 결과를 다시 확인해야 합니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.9로 올렸습니다.

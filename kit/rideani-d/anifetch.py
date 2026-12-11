@@ -2247,8 +2247,12 @@ def hls_get(url, timeout=20):
         if k:
             time.sleep(HLS_BACKOFF[min(k - 1, len(HLS_BACKOFF) - 1)])
         try:
-            # 0.1.8: the library's segments need the API token (the daemon passes it in the environment)
-            hdrs = {'X-Api-Token': os.environ.get('MGU_LIB_TOKEN', '')} if os.environ.get('MGU_LIB_TOKEN') else {}
+            # 0.1.9: the token goes only to the library server's own origin, never to segment CDN hosts
+            hdrs = {}
+            tok = os.environ.get('MGU_LIB_TOKEN', '')
+            org = os.environ.get('MGU_LIB_ORIGIN', '')
+            if tok and org and urllib.parse.urlsplit(url)[:2] == urllib.parse.urlsplit(org)[:2]:
+                hdrs = {'X-Api-Token': tok}
             with urllib.request.urlopen(urllib.request.Request(url, headers=hdrs), timeout=timeout, context=tls_ctx()) as r:
                 data = r.read(HLS_SEGMENT_MAX + 1)
             if len(data) > HLS_SEGMENT_MAX:
