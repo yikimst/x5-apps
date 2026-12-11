@@ -50,3 +50,15 @@
 ## 0.1.12
 
 - 검색 페이지(Settings)에 'Settings' 타일을 추가했습니다. 누르면 키트 설정 목록(화질, 자막 차단, 배터리 등 전부, 맨 아래에 AniDownloader server 행)이 열립니다.
+
+## 0.1.13
+
+- 주소·토큰 저장이 거절되면 설정 행에 데몬의 이유를 보여 줍니다(예: 'server: https only'). 데몬은 https 주소만 받고, 토큰은 공백 없는 한 줄이어야 합니다.
+
+## 0.1.14
+
+- 주소에 스킴(https://)이 없으면 앱이 https://를 붙입니다. 예: plx.idevglobal.biz → https://plx.idevglobal.biz
+
+## 0.1.15
+
+- 이 페이지(Settings)에서 'Type a search'와 'Menu' 타일을 뺐습니다. 검색은 HMI 메뉴의 검색 버튼으로 합니다. 남은 타일: AniDownloader server, Settings, 최근 검색.

@@ -213,7 +213,7 @@ mgu.run({
             const { listSheet } = require('./kit/sheet');
             model.reqLibraryStatus();
             const serverRow = { label: translate('AniDownloader server'),
-                value: () => (model.librarySettings && model.librarySettings.server) || translate('not set'),
+                value: () => { const ls = model.librarySettings; if (ls && ls.error) return String(ls.msg || ls.error); return (ls && ls.server) || translate('not set'); },
                 open: () => { serverSetup(); return null; } };
             const sh = listSheet(settings, null, { version: APP_VERSION, extra: () => [serverRow] });
             sh.settings = true;
@@ -226,7 +226,9 @@ mgu.run({
             if (noVideo()) { flash(translate('Typing works only while parked')); return; }
             spell(ctx.app, translate('AniDownloader server address, e.g. http://192.168.1.10:5011'))
                 .then((server) => spell(ctx.app, translate('AniDownloader token')).then((token) => {
-                    const ok = model.setLibrary(String(server).trim(), String(token).trim());
+                    let addr = String(server).trim();
+                    if (addr && !/^[a-z]+:\/\//i.test(addr)) addr = 'https://' + addr;   // a bare host: https, the daemon's only scheme
+                    const ok = model.setLibrary(addr, String(token).trim());
                     flash(ok ? translate('Saved: checking the server...') : translate('Not saved: the daemon is not connected'));
                 }))
                 .catch((e) => flash(translate('Not saved: ') + (e.message || e)));

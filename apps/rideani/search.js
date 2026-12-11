@@ -45,7 +45,7 @@ module.exports = function searchPage(o) {
         const server = { id: '::server', title: t('AniDownloader server'), sub: t('Address, then token: opens the keyboard'), glyph: g.KEYS, act: o.server };
         const prefs = { id: '::prefs', title: t('Settings'), sub: t('Quality, SponsorBlock, battery and more'), glyph: g.ALL, act: o.prefs };
         const menu = { id: '::menu', title: t('Menu'), sub: t('Account, settings, logs'), glyph: g.ALL, act: o.menu };
-        const out = [{ title: t('Search'), items: [type, server, prefs, menu].concat(recents, clr), chan: true }];
+        const out = [{ title: t('Search'), items: [server, prefs].concat(recents, clr), chan: true }];
         // the last search: its results, or a line saying what became of it (no row of tiles under it)
         const q = model.q;
         if (model.searching) out.push({ title: o.message('Searching "{query}"...', { query: q }), items: [] });
