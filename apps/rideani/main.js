@@ -267,6 +267,7 @@ mgu.run({
                 });
         }
         ui.onClick('BTN_SEARCH', () => typeSearch(false));
+        ui.onClick('BTN_SERVER', () => serverSetup());   // from the HMI menu, as the search does: the HMI's keyboard
         SLOTS.forEach((b, i) => ui.onClick(b, () => search(slots()[i])));
         ui.onClick('BTN_NOW', () => { show('player'); ui.open('VIEW'); });
         ui.onClick('BTN_CLOSE', () => { closeVideo(); info(); });
