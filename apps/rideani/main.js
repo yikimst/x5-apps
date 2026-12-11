@@ -929,6 +929,7 @@ mgu.run({
             ['tv', 'TV', tvGlyph],
             ['movies', 'Movies', movieGlyph],
             ['player', 'Now playing', (cv, x, y, c) => { [10, 20, 14].forEach((h, k) => cv.roundRect(x - 15 + k * 11, y + 8 - h, 8, h + 8, 2, c)); }],
+            ['settings', 'Settings', (cv, x, y, c, bg) => { cv.roundRect(x - 15, y - 15, 30, 30, 8, c); cv.roundRect(x - 6, y - 6, 12, 12, 3, bg); }],
         ];
         // pages: mode -> draw(cv), dispatched by render
         const PAGES = {};
@@ -942,7 +943,7 @@ mgu.run({
                 glyph(cv, cx, cy - 8, c, bg);
                 cv.text(fit(cv, translate(name), 18, 90, { literal: true, font: on ? 'bold' : 'label' }), cx, cy + 34, 18, c, { literal: true, align: 'center', font: on ? 'bold' : 'label' });
                 const th = Math.min(84, Math.floor(pitch));     // (the targets as tall as the pitch, never overlapping)
-                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => show(m), 'rail:' + m, 16);
+                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => (m === 'settings' ? ui.open('SETTINGS') : show(m)), 'rail:' + m, 16);
             });
         }
 
@@ -2141,8 +2142,6 @@ mgu.run({
                         cv.roundRect(MID - nw / 2, ny, nw, 64, 32, '#4a3a10');
                         cv.text(nt, MID, ny + 42, 26, '#ffd27a', { literal: true, align: 'center' });
                     }
-                    // where the kit runs the screen the rail has the pages: the header shows just the name
-                    if (cv.own) G.frame(cv, ctx.theme(), [], -1); else G.frame(cv, ctx.theme(), TABS.map((m) => NAMES[m]), TABS.indexOf(mode === 'series' ? 'tv' : mode));
                 }
                 drawVolume(cv);
                 last = cv;

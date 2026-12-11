@@ -9,5 +9,6 @@
 
 ## 현재 상태
 
-- 버전 0.1.3. 한국어 빌드 전용(Language 설정 없음). 데몬은 `kit/rideani-d`, 설치 전 `kit/runtime/touchpad.js`와 `kit/runtime/i18n.js`가 필요합니다.
+- 버전 0.1.4. 한국어 빌드 전용(Language 설정 없음). 데몬은 `kit/rideani-d`, 설치 전 `kit/runtime/touchpad.js`와 `kit/runtime/i18n.js`가 필요합니다.
 - 0.1.3: 옛 0.1.2 패키지가 `./kit/touchpad`를 찾지 못해 시작하지 못하던 문제를 고쳤습니다. 버전을 올린 것은 스토어가 업데이트를 건너뛰지 않게 하기 위해서입니다.
+- 0.1.4: 왼쪽 메뉴(레일)에 Settings를 Now playing 아래에 추가해 별도 설정 화면(SETTINGS)을 엽니다. 상단 헤더(제목과 탭)를 없애고 RideTube처럼 화면 전체를 씁니다. MAIN 메뉴의 설정 목록은 이 화면으로 옮겼습니다.
