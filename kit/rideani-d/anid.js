@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.3';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.4';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-11-29';
@@ -410,7 +410,7 @@ function fetchRequest(o, uid, req) {
             try { r = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { /* none */ }
             if (!r) return finish(new Error('fetch helper gave no answer'));
             if (r.error) return finish(new Error(r.error));
-            return finish(null, { status: r.status, body: String(r.body) });
+            return finish(null, { status: r.status, body: req.binary ? Buffer.from(String(r.body), 'base64') : String(r.body) });
         });
         child.stdin.end(JSON.stringify(req));
     });
@@ -1476,6 +1476,8 @@ Daemon.prototype.fetch = function (req) {
         // sign-in (refresh token, client secret) and the Gemini key never cross date-unchecked TLS: they fail with the
         // clock error instead, which is not invalid_grant, so the account stays signed in for when the clock is set
         const env = { childEnv: this.proxyEnv() };
+        // a binary answer (a thumb) only comes from the node helper; while the clock is wrong it fails with the TLS error
+        if (req.binary) return fetchRequest(Object.assign({}, this.opts, env), this.uid(), req);
         if (/^https:\/\/([^/]+\/o\/oauth2\/|generativelanguage\.googleapis\.com\/)/.test(String(req.url || '')) || !this.certTime()) return fetchRequest(Object.assign({}, this.opts, env), this.uid(), req);
         const o = Object.assign({}, this.opts, env, { fetchCmd: this.opts.fetcher.concat(['request', '--no-cert-time', '--cache-dir', this.ytc(), '--lease', this.opts.leaseFile]) });
         return fetchRequest(o, this.uid(), Object.assign({}, req, { headers: Object.assign({ 'User-Agent': TV_UA }, req.headers || {}) }));
@@ -2050,9 +2052,10 @@ Daemon.prototype.lib = function () {
         const self = this;
         this._lib = new Library({
             stateDir: this.opts.stateDir,
+            // (0.1.4) as the fetch uid's child, like every YouTube request: the daemon itself (root) is not let out
             request: function (method, url, headers, body, opts) {
-                return ytRequest(method, url, headers, body, 10000, uplinkLookup(), proxy.fromEnv(self.proxyEnv()),
-                    !!(opts && opts.binary));
+                return self.fetch({ method: method, url: url, headers: headers || null, body: body || null,
+                    timeoutMs: 10000, binary: !!(opts && opts.binary) });
             }
         });
     }
@@ -4171,7 +4174,10 @@ if (require.main === module && process.argv[2] === '--someip-gen') {
     process.stdin.on('end', () => {
         let q;
         try { q = JSON.parse(input); } catch (e) { return out({ error: 'bad request' }); }
-        return ytRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, uplinkLookup(), proxy.fromEnv()).then(out, (e) => out({ error: e.message }));
+        const bin = !!q.binary;   // a thumb: the body goes back base64 (JSON cannot carry bytes)
+        return ytRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, uplinkLookup(), proxy.fromEnv(), bin).then(function (r) {
+            return out(bin ? { status: r.status, body: Buffer.from(r.body).toString('base64') } : r);
+        }, (e) => out({ error: e.message }));
     });
 } else if (require.main === module) {
     const d = new Daemon();

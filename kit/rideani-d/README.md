@@ -540,3 +540,9 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.3으로 올렸습니다(`test_anid.js`가 두 값이 같은지 봅니다).
 - 확인 안 됨: 스토어 재설치 후 설치 완료 여부.
 
+## 0.1.4: 서버 주소 조회가 uplink에 막히던 문제 (root로 나가던 요청)
+
+- 원인: 라이브러리(서버 주소, 토큰) 요청을 데몬 본체(root)가 직접 보냈습니다. uplink는 허용된 fetch uid에서 나가는 패킷만 통과시키므로, root의 DNS 질의와 연결이 막혔고 `queryA ECONNREFUSED`로 보였습니다. uid 등록(`uids.d/rideani-d`, `internet-uids`)은 맞았습니다(12710).
+- 변경: 라이브러리 요청을 `Daemon.fetch`(fetch uid의 자식 프로세스, RideTube와 같은 방식)로 보냅니다. 썸네일(`binary`)은 자식이 base64로 돌려주고 `fetchRequest`가 바이트로 되돌립니다.
+- 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.4로 올렸습니다.
+- 확인 안 됨: 차에서 서버 주소 저장 후 연결, 썸네일. 시계가 틀린 동안에는 썸네일이 TLS 오류로 실패합니다(기존 yt-dlp 경로와 같은 제한).
