@@ -29,6 +29,8 @@ public:
     /* Reads records appended since the last call; true when the count grew. */
     bool refresh();
     bool is_open() const { return fd_ >= 0; }
+    /* closes the file and forgets its header and records (the next open reads them again) */
+    void reset();
 
     uint16_t w = 0, h = 0, fps_num = 0, fps_den = 0;
     uint32_t codec = 0;   /* 0 H.264, else an MSDK CodecId fourcc */

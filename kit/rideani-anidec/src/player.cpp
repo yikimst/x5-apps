@@ -59,8 +59,11 @@ bool Player::open_inputs(int64_t now)
     char b[200];
     snprintf(b, sizeof b, "{\"ev\":\"ready\",\"w\":%u,\"h\":%u,\"fps\":%.3f,\"src_w\":%u,\"src_h\":%u}", out_->w(),
              out_->h(), idx_.fps_den ? (double)idx_.fps_num / idx_.fps_den : 0.0, idx_.w, idx_.h);
-    emit_(b);
-    log_(std::string("ready: ") + b);
+    if (!announced_) {
+        emit_(b);
+        log_(std::string("ready: ") + b);
+        announced_ = true;
+    }
     ready_ = true;
     idle_since_ = now;   /* paused before the files came: its first frame is still to show */
     if (target_ >= 0)
@@ -204,12 +207,78 @@ void Player::show(Staged &s, int64_t now)
     pool_.push_back(std::move(s.i420));
 }
 
+/* A sound chunk's own files (the daemon's `open`): the video and index switch to them, the decoder is flushed and
+ * everything read so far is dropped. The chunk is complete (written before it is named), so nothing waits for a
+ * growing file. A seek follows (the daemon sends it), or the chunk plays from its first record. */
+void Player::open_chunk(int64_t id, const std::string &video, const std::string &index, int64_t now)
+{
+    dec_->flush([](const woc::VideoFrame &) {});
+    for (auto &s : queue_)
+        pool_.push_back(std::move(s.i420));
+    queue_.clear();
+    if (video_fd_ >= 0) {
+        close(video_fd_);
+        video_fd_ = -1;
+    }
+    idx_.reset();
+    video_fd_ = open(video.c_str(), O_RDONLY | O_CLOEXEC);
+    std::string err;
+    if (video_fd_ < 0)
+        err = "open " + video + ": " + strerror(errno);
+    else if (!idx_.open(index, &err) && err.empty())
+        err = index + ": not written";
+    if (video_fd_ >= 0 && !err.empty()) {
+        close(video_fd_);
+        video_fd_ = -1;
+    }
+    if (!err.empty()) {
+        std::string m = "chunk " + std::to_string((long long)id) + ": " + err;
+        for (auto &ch : m)
+            if (ch == '"' || ch == '\\' || (unsigned char)ch < 0x20) ch = '\'';
+        emit_("{\"ev\":\"error\",\"msg\":\"" + m + "\"}");
+        log_(m);
+        fatal = kChunkFailed;
+        return;
+    }
+    if (!dec_->set_codec(idx_.codec, &err)) {
+        codec_failed(err);
+        return;
+    }
+    if (idx_.fps_num && idx_.fps_den)
+        dur_ = (int64_t)(1000.0 * idx_.fps_den / idx_.fps_num + 0.5);
+    if (!announced_) {
+        char b[200];
+        snprintf(b, sizeof b, "{\"ev\":\"ready\",\"w\":%u,\"h\":%u,\"fps\":%.3f,\"src_w\":%u,\"src_h\":%u}", out_->w(),
+                 out_->h(), idx_.fps_den ? (double)idx_.fps_num / idx_.fps_den : 0.0, idx_.w, idx_.h);
+        emit_(b);
+        log_(std::string("ready: ") + b);
+        announced_ = true;
+    }
+    chunk_ = true;
+    chunk_id_ = id;
+    ready_ = true;
+    idle_since_ = now;
+    next_ = 0;
+    max_fed_ = -1;
+    last_out_pts_ = -1;
+    still_ = true;
+    flushed_ = false;
+    eof_sent = false;
+    end_since_ = -1;
+    resync_ = false;
+    closed_ = false;
+    target_ = -1;
+    log_("chunk " + std::to_string((long long)id) + ": " + video);
+}
+
 /* The video file is the one the index was read for. The fetcher renames video.h264.part in place (same inode, the
  * descriptor stays good); another inode means a new download replaced it: this process would read the old one's
  * descriptor forever, so it exits (kVideoReplaced) and anid.js starts it again. */
 void Player::check_video(int64_t now)
 {
     (void)now;
+    if (chunk_)
+        return;   /* a chunk's files are never replaced */
     struct stat fst, pst;
     if (video_fd_ < 0 || fstat(video_fd_, &fst) != 0)
         return;
@@ -351,14 +420,21 @@ int Player::step(int64_t now)
     if (!fed && end_since_ >= 0 && next_ >= idx_.recs.size()) {
         /* No end marker: video.h264 under its final name (renamed from .part)
          * is the end. A .part that stops growing is a stall, never the end. */
-        const bool complete = access((dir_ + "/video.h264").c_str(), F_OK) == 0;
+        const bool complete = chunk_ || access((dir_ + "/video.h264").c_str(), F_OK) == 0;
         if (complete && !flushed_) {
             dec_->flush([&](const woc::VideoFrame &f) { on_frame(f, now); });
             flushed_ = true;
         }
         if (flushed_ && queue_.empty() && !eof_sent) {
-            emit_("{\"ev\":\"eof\"}");
-            log_("eof");
+            if (chunk_) {
+                char b[80];
+                snprintf(b, sizeof b, "{\"ev\":\"chunk_done\",\"id\":%lld}", (long long)chunk_id_);
+                emit_(b);
+                log_(std::string("chunk ") + std::to_string((long long)chunk_id_) + " done");
+            } else {
+                emit_("{\"ev\":\"eof\"}");
+                log_("eof");
+            }
             eof_sent = true;
         }
     }
@@ -398,6 +474,15 @@ bool Player::command(const std::string &line, int64_t now)
     } else if (cmd == "chunk" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {
         if (a > 0 && (rec_bounds_.empty() || (uint64_t)a > rec_bounds_.back()))   /* in order; a repeat is ignored */
             rec_bounds_.push_back((uint32_t)a);
+    } else if (cmd == "open" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {
+        /* open <id> <video> <index>: the paths have no spaces (the last space splits the two) */
+        const size_t s1 = line.find(' ');
+        const size_t s2 = s1 == std::string::npos ? std::string::npos : line.find(' ', s1 + 1);
+        const size_t s3 = s2 == std::string::npos ? std::string::npos : line.rfind(' ');
+        if (s3 == std::string::npos || s3 <= s2 + 1)
+            log_("open: bad line: " + line);
+        else
+            open_chunk(a, line.substr(s2 + 1, s3 - s2 - 1), line.substr(s3 + 1), now);
     } else if (cmd == "seek" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {
         seek(a, now);
     } else if (cmd == "video" && sscanf(line.c_str(), "%*s %lld", &a) == 1) {

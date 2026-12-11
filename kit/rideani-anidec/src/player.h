@@ -94,6 +94,8 @@ public:
     static const int kCodecFailed = 4, kCodecProbe = 30;
     /* 5: video.h264 was replaced by another file (a new download): the caller restarts anidec on it. */
     static const int kVideoReplaced = 5;
+    /* 6: a sound chunk's files (open) could not be read: the caller restarts anidec. */
+    static const int kChunkFailed = 6;
     int fatal = 0;
 
 private:
@@ -114,6 +116,7 @@ private:
     void codec_failed(const std::string &msg);
     void close_idle(const char *why);
     void check_video(int64_t now);
+    void open_chunk(int64_t id, const std::string &video, const std::string &index, int64_t now);
 
     std::string dir_;
     VideoDecoder *dec_;
@@ -136,6 +139,9 @@ private:
     int64_t last_poll_ = -1000000;
     int64_t end_since_ = -1;         /* every known record fed since then */
     uint64_t fed_ = 0;               /* records fed in all */
+    bool chunk_ = false;             /* the input is a sound chunk's own files (open): complete, ends with chunk_done */
+    int64_t chunk_id_ = -1;
+    bool announced_ = false;         /* ready was sent (once per process) */
     bool closed_ = false;            /* idle: decoder flushed while paused, a seek before the next feed */
     bool resync_ = false;            /* after a decode error or a damaged record: feed from the next keyframe only */
     std::string show_err_;           /* the last MGVF resize error, logged once */

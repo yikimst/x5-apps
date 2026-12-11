@@ -207,3 +207,23 @@ order, timestamps and planes are right.
 - `test/player_test.cpp`의 `test_chunk_end`: 한 번씩 보고, 중복 무시, 탐색 뒤 보고, 새 경계 보고를 확인합니다. `make test` 통과.
 - **바이너리**: `build/anidec`은 아직 예전 것입니다. WSL에서 `build_wsl.sh`로 다시 빌드해 `build/anidec`을 커밋해야 데몬이 이 이벤트를 받습니다.
 - 확인 안 됨: 차에서 화면 경계와 소리 파일 교체가 맞는지, 마지막 조각 뒤의 동작.
+
+## 조각 파일 열기 (`open` / `chunk_done`, 아직 데몬이 쓰지 않음)
+
+- 영상을 조각마다 따로 둡니다(`video/NNNNNN.h264`, `video/NNNNNN.idx`). 데몬이 `open <id> <video> <index>`를 보내면 플레이어가 입력을 그 조각 파일로 바꿉니다. 프로세스는 다시 시작하지 않고, 디코더를 비우고 큐와 색인을 버립니다. 경로에는 공백이 없어야 합니다(마지막 공백으로 두 경로를 나눕니다).
+- 조각 파일은 다 쓴 뒤에 이름이 붙으므로 자라는 파일을 기다리지 않습니다. 그래서 조각이 바뀌어도 `video.h264` 교체 검사(종료 5)는 하지 않습니다.
+- 조각의 마지막 프레임까지 나가고 큐가 비면 `{"ev":"chunk_done","id":N}`를 한 번 보냅니다(한 파일의 `eof`에 해당). 이후 데몬이 다음 조각을 `open`하거나 끝냅니다.
+- 조각을 연 뒤 첫 프레임은 항상 보입니다(`still_`). 시계 위치와 맞추려면 데몬이 `seek <ms>`를 보냅니다. 조각 파일의 pts는 영상 전체 시간(ms)이므로 시계를 바꿀 필요가 없습니다.
+- 조각 파일을 열 수 없거나 색인이 없으면 `error`를 보내고 종료 코드 6(`kChunkFailed`)으로 끝납니다.
+- `test/player_test.cpp`의 `test_chunks`: 두 조각을 차례로 재생하고(`chunk_done` 1, 2), 두 번째 조각에서 탐색하고, 첫 조각으로 되돌아가고, 없는 파일을 열면 종료 6인지 확인합니다. `make test` 통과.
+- **바이너리**: 0.1.32 빌드에서 `open`/`chunk_done`이 들어간 `build/anidec`을 다시 만들었습니다(아래 0.1.32 절).
+- 데몬(`rideani-d` 0.1.26)이 이 명령을 씁니다. 옵션 `chunkFiles`가 켜져 있을 때만 쓰므로, 이 바이너리를 빌드해 차에 올린 뒤에 켭니다.
+- 조각은 재생 중에는 지우지 않습니다. 재생이 끝나면 데몬이 영상 폴더를 지웁니다(기존 규칙).
+
+## 0.1.32: 바이너리 다시 빌드 (`open` / `chunk_done` 포함)
+
+- 소스 변경은 위 "조각 파일 열기" 절과 같습니다(`Player::open_chunk`, `Index::reset`, `chunk_done`, `test_chunks`). 이번 절에서 소스를 더 바꾸지 않았습니다.
+- 버전 표기: 이 바이너리의 버전은 빌드 때 `git describe`로 정해집니다(`Makefile`의 `VERSION`, `-DANIDEC_VERSION`). 코드 상수는 없어서 이번 커밋이 버전입니다.
+- 빌드: WSL에서 `build_wsl.sh`로 만들어 `kit/rideani-d/build/anidec`에 복사했습니다. 이 바이너리를 쓰는 데몬은 `rideani-d` 0.1.32입니다(`chunkFiles` 옵션을 켜야 `open`을 씁니다).
+- 확인: `make test`(`nal_reader_test`, `player_test`)는 소스가 같을 때 통과했습니다.
+

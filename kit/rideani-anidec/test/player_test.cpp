@@ -680,6 +680,60 @@ void test_review_fixes(const std::string &d, const Stream &s)
            idx.recs.size());
 }
 
+/* sound chunks (the daemon's `open <id> <video> <index>`): two chunk files of 60 frames, the second one's pts moved on
+ * by 60 frames. Each chunk ends with chunk_done once it is shown; `open` switches the input without a restart; a seek
+ * after it lands inside the new chunk; a missing file is fatal (kChunkFailed). */
+void test_chunks(const std::string &d)
+{
+    Stream a = make_stream(60);
+    Stream b = make_stream(60);
+    for (auto &rec : b.recs)
+        rec.pts_ms += 60 * DUR;
+    write_file(d + "/c0.h264", a.video);
+    write_file(d + "/c0.idx", index_bytes(a, a.recs.size()));
+    write_file(d + "/c1.h264", b.video);
+    write_file(d + "/c1.idx", index_bytes(b, b.recs.size()));
+    Rig r(d);
+    auto last_ev = [&r](const char *ev) {
+        for (size_t i = r.events.size(); i-- > 0;)
+            if (r.events[i].find(std::string("\"ev\":\"") + ev + "\"") != std::string::npos)
+                return r.events[i];
+        return std::string();
+    };
+    r.cmd("open 0 " + d + "/c0.h264 " + d + "/c0.idx");
+    r.clock(0);
+    r.run(2500);
+    assert(r.count("chunk_done") == 1 && last_ev("chunk_done").find("\"id\":0") != std::string::npos);
+    assert(r.p->dropped == 0);
+    assert(r.p->last_shown_pts == 59 * DUR);
+    assert(r.count("ready") == 1);
+    /* the next chunk: no restart, no second ready; the daemon seeks to where the audio is */
+    r.cmd("open 1 " + d + "/c1.h264 " + d + "/c1.idx");
+    assert(r.p->fatal == 0);
+    r.cmd("seek " + std::to_string(60 * DUR));
+    r.clock(60 * DUR);
+    r.run(2500);
+    assert(r.count("chunk_done") == 2 && last_ev("chunk_done").find("\"id\":1") != std::string::npos);
+    assert(r.count("ready") == 1);
+    assert(r.p->last_shown_pts == 119 * DUR);
+    assert(r.p->dropped == 0);
+    /* a seek inside chunk 1 lands on the keyframe before it, and shows from there */
+    r.cmd("seek 2500");
+    r.clock(2500);
+    r.run(300);
+    assert(r.p->last_shown_pts >= 2500 - DUR);
+    /* back to chunk 0 at its start */
+    r.cmd("open 0 " + d + "/c0.h264 " + d + "/c0.idx");
+    r.cmd("seek 0");
+    r.clock(0);
+    r.run(500);
+    assert(r.p->last_shown_pts >= 0 && r.p->last_shown_pts < 500);
+    /* a missing chunk file: an error, and the process is fatal */
+    r.cmd("open 9 " + d + "/nope.h264 " + d + "/nope.idx");
+    assert(r.count("error") >= 1 && r.p->fatal == Player::kChunkFailed);
+    printf("  chunks ok\n");
+}
+
 int main()
 {
     const Stream s = make_stream(300);
@@ -694,6 +748,10 @@ int main()
         test_playback(d);
         test_idle(d);
         test_chunk_end(d);
+    }
+    {
+        std::string d = tmpdir();
+        test_chunks(d);
     }
     test_review_fixes(tmpdir(), s);
     test_tail(tmpdir(), s);

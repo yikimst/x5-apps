@@ -234,6 +234,8 @@ class Window:
         self.play, self.fetched = play, play
         self.gone = False
         self.waited = 0.0          # seconds spent waiting for room
+        self.jump = None           # 0.1.32: a "seek <ms>" line: the chunk fetch moves there (jump_ok: chunk mode only)
+        self.jump_ok = False
         self.cv = threading.Condition()
 
     def listen(self, f):
@@ -245,12 +247,21 @@ class Window:
                         with self.cv:
                             self.play = int(p[1])
                             self.cv.notify_all()
+                    elif len(p) == 2 and p[0] == 'seek' and p[1].isdigit():
+                        with self.cv:
+                            self.jump = int(p[1])
+                            self.cv.notify_all()
             except (OSError, ValueError):
                 pass
             with self.cv:
                 self.gone = True
                 self.cv.notify_all()
         threading.Thread(target=run, daemon=True).start()
+
+    def take_jump(self):
+        with self.cv:
+            j, self.jump = self.jump, None
+            return j
 
     def full(self, free_ok):
         return self.fetched - self.play > self.ahead or not free_ok()
@@ -259,7 +270,7 @@ class Window:
         """tick: called on each wake while it waits (the Trimmer: what has played goes, written or not)"""
         t0 = time.monotonic()
         with self.cv:
-            while not self.gone and self.full(free_ok):
+            while not self.gone and self.full(free_ok) and not (self.jump_ok and self.jump is not None):
                 if tick:
                     tick()
                 self.cv.wait(1.0)
@@ -2370,7 +2381,19 @@ def hls(a):
             if abs(est_ms - last['ms']) >= 1000:
                 last['ms'] = est_ms
                 emit(ev='meta', title=meta['title'], duration_s=est_ms / 1000.0, chapters=[])
-        frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress, window, cut, length)
+        if a.chunks:   # 0.1.25: chunk files (video/, audio/, chunks.json)
+            def cut_chunk(e):
+                if e['n'] == 0:
+                    emit(ev='audio_head', ms=e['dur_ms'])
+                emit(ev='chunk', file=e['file'], start_ms=e['start_ms'], dur_ms=e['dur_ms'], video=e['video'],
+                     index=e['index'], n=e['n'])
+            def plan_event(chunks):   # 0.1.32: the whole plan before the first segment (done false until each is cut)
+                emit(ev='plan', chunks=[{'n': c['n'], 'file': c['file'], 'video': c['video'], 'index': c['index'],
+                                         'start_ms': c['start_ms'], 'dur_ms': c['dur_ms'], 'done': c['done']} for c in chunks])
+            _, ms, frames = hls_chunks(plist, a.dir, hls_get, progress, cut_chunk, window, plan_event)
+            nbytes = 0
+        else:
+            frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress, window, cut, length)
     except HlsRefused as e:
         fail(f'{e.code}: {e}')
     except HTTPStatus as e:
@@ -2427,6 +2450,8 @@ class TsSplitter:
         self.last = {}       # pid -> the last raw 33-bit PTS
         self.wrap = {}       # pid -> ticks added for each wrap of the 33-bit clock
         self.out = []
+        self.seg = 0        # 0.1.32: the segment being fed (the caller sets it): tags each PES with the segment it started in
+        self.out_seg = []   # ... as take_seg() lists them, in the same order as take()
 
     def feed(self, data):
         mv = memoryview(data)
@@ -2463,6 +2488,10 @@ class TsSplitter:
     def take(self):
         out, self.out = self.out, []
         return out
+
+    def take_seg(self):
+        segs, self.out_seg = self.out_seg, []
+        return segs
 
     def _section(self, body, table_id):
         if not body or 1 + body[0] >= len(body):
@@ -2506,7 +2535,7 @@ class TsSplitter:
                     return
                 pts = _pts(body[9:14])
         if at <= len(body) and pts is not None:
-            self.open[pid] = [pts, bytearray(body[at:])]
+            self.open[pid] = [pts, bytearray(body[at:]), self.seg]
 
     def _close(self, pid):
         pes = self.open.pop(pid, None)
@@ -2518,6 +2547,7 @@ class TsSplitter:
             self.wrap[pid] = self.wrap.get(pid, 0) + (1 << 33)
         self.last[pid] = raw
         self.out.append((self.kinds[pid], raw + self.wrap.get(pid, 0), bytes(pes[1])))
+        self.out_seg.append(pes[2])
 
 
 def annexb_nals(data):
@@ -2883,6 +2913,288 @@ def hls_ts_video(plist, d, get, on_progress, window=None, on_cut=None, on_length
         os.replace(os.path.join(d, 'audio.m4a.part'), os.path.join(d, 'audio.m4a'))
         os.remove(apart)
     return vid.count, vid.pos, vid.max_ms
+
+
+# ---------------------------------------------------------------- 0.1.25: chunk files (video, index, sound)
+# A chunk runs from one keyframe to the next keyframe once at least CHUNK_MS have passed: its picture is
+# video/NNNNNN.h264 (decodable from its first byte: it starts on an IDR), its records video/NNNNNN.idx (the MGYI index
+# of that file, ms on the video's clock), its sound audio/NNNNNN.m4a (the AAC frames whose time is in the chunk). The
+# table (chunks.json) lists them; the daemon switches between them, never on a clock.
+def write_table(d, chunks, complete):
+    """chunks.json: {"complete", "chunks": [{n, video, index, audio, file, start_ms, end_ms, dur_ms, frames, rec_end}]}.
+    Written as each chunk is cut (complete false) and once more at the end (complete true). rec_end: the picture records
+    up to the chunk's end (anidec's count). Atomic: the .part is renamed."""
+    p = os.path.join(d, 'chunks.json')
+    with open(p + '.part', 'w') as f:
+        json.dump({'complete': complete, 'chunks': chunks}, f)
+    os.replace(p + '.part', p)
+
+
+def plan_chunks(plist):
+    """0.1.32: the chunk plan from the playlist's EXTINF alone, before any segment is fetched. Consecutive segments are
+    grouped: a chunk ends at the segment that takes it to CHUNK_MS or more, so it starts at a segment, which is a keyframe
+    (HLS authoring rule; checked when it is cut). Returns [{n, seg_start, seg_end, p_start, p_dur}]: segment indexes (seg_end
+    exclusive) and the planned start and length in ms as EXTINF says them (about 5 % long: corrected as the chunks are cut)."""
+    plan, start, acc, t = [], 0, 0, 0
+    secs = [s for _, s in plist['segments']]
+    for k, s in enumerate(secs):
+        acc += round(s * 1000)
+        if acc >= CHUNK_MS or k == len(secs) - 1:
+            plan.append({'n': len(plan), 'seg_start': start, 'seg_end': k + 1, 'p_start': t, 'p_dur': acc})
+            t += acc
+            start, acc = k + 1, 0
+    return plan
+
+
+def plan_index_at(plan, ms):
+    """0.1.32: the planned chunk that holds ms (the last one past the end)"""
+    for p in plan:
+        if ms < p['p_start'] + p['p_dur']:
+            return p['n']
+    return plan[-1]['n']
+
+
+def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None):
+    """the playlist's MPEG-TS segments into chunk files under d; on_cut(entry) per chunk, as it is cut.
+    0.1.32: the whole plan (plan_chunks: every chunk's files and planned times, done false) is written to chunks.json and
+    passed to on_plan before the first segment; a chunk is cut at its planned segment's first keyframe and marked done
+    (its real times, rec_end and sound) as it is written. Later chunks' planned times follow the real length so far.
+    A "seek <ms>" line (window.jump, chunk mode) moves the fetch to the chunk holding ms when that one is not done: what
+    was collected for the chunk before is dropped, the fetch runs on from that chunk's first segment. After the last
+    segment, the chunks still not done are fetched (the first of them first).
+    window (--stream): a segment is fetched only while the window has room ahead of the playback position (the picture's
+    time written so far is window.fetched). 0.1.26.
+    Returns (chunks, end_ms, frames). Raises HlsRefused / HTTPStatus / OSError / ValueError as hls_ts_video does."""
+    os.makedirs(os.path.join(d, 'video'), exist_ok=True)
+    os.makedirs(os.path.join(d, 'audio'), exist_ok=True)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    vid = TsVideo(devnull, devnull)   # only its access-unit collection (pend) is used here
+    split = TsSplitter()
+    plan = plan_chunks(plist)
+    chunks = [{'n': p['n'], 'video': 'video/%06d.h264' % p['n'], 'index': 'video/%06d.idx' % p['n'],
+               'audio': 'audio/%06d.m4a' % p['n'], 'file': '%06d.m4a' % p['n'], 'start_ms': p['p_start'],
+               'end_ms': p['p_start'] + p['p_dur'], 'dur_ms': p['p_dur'], 'frames': 0, 'rec_end': 0, 'done': False}
+              for p in plan]
+    write_table(d, chunks, False)
+    if on_plan:
+        on_plan(chunks)
+    if window is not None:
+        window.jump_ok = True
+    waiting, waiting_bytes, base = [], 0, None
+    rate = ch = aot = sfi = None
+    cur_v, cur_s, cur_a = [], [], []   # the chunk being collected: (ms, bytes, key) of the picture, its segments; the sound
+    pend_s = []                        # the segment of each access unit in vid.pend
+    chunk_start = None
+    c = 0                              # the planned chunk being collected
+    frames = 0
+
+    def aac(pts, payload):
+        nonlocal rate, ch, aot, sfi
+        i, m = 0, len(payload)
+        out = []
+        while i + 7 <= m:
+            if payload[i] != 0xFF or (payload[i + 1] & 0xF0) != 0xF0:
+                i += 1
+                continue
+            hdr = 7 if payload[i + 1] & 1 else 9
+            ln = ((payload[i + 3] & 3) << 11) | (payload[i + 4] << 3) | (payload[i + 5] >> 5)
+            if ln < hdr or i + ln > m:
+                break
+            f = (payload[i + 2] >> 2) & 0xF
+            if f >= len(AAC_RATES):
+                raise ValueError('audio: bad ADTS sampling index')
+            if rate is None:
+                rate, sfi = AAC_RATES[f], f
+                aot = ((payload[i + 2] >> 6) & 3) + 1
+                ch = max(1, ((payload[i + 2] & 1) << 2) | (payload[i + 3] >> 6))
+            out.append((i + hdr, i + ln))
+            i += ln
+        for k, (a, b) in enumerate(out):
+            fpts = pts + k * AAC_FRAME * TS_CLOCK // rate
+            if base is None or fpts < base:
+                continue
+            cur_a.append(((fpts - base) * 1000 // TS_CLOCK, bytes(payload[a:b])))
+
+    def route(kind, pts, payload, seg):
+        if kind == TS_VIDEO:
+            before = len(vid.pend)
+            vid.au(pts, payload)
+            if len(vid.pend) > before:
+                pend_s.append(seg)
+        else:
+            aac(pts, payload)
+
+    def recount():
+        # rec_end: the picture records up to each chunk's end, counted from the first chunk; only where every chunk before
+        # it is done (the fetch can run out of order), and the video's total frames so far
+        nonlocal frames
+        run = 0
+        for e in chunks:
+            if not e['done']:
+                break
+            run += e['frames']
+            e['rec_end'] = run
+        frames = run
+
+    def emit_chunk(n, v, a, start, end):
+        nonlocal frames
+        name = '%06d' % n
+        vpath = os.path.join(d, 'video', name + '.h264')
+        ipath = os.path.join(d, 'video', name + '.idx')
+        pos = 0
+        with open(vpath + '.part', 'wb') as vf, open(ipath + '.part', 'wb') as xf:
+            recs = []
+            for ms, out, key in v:
+                vf.write(out)
+                recs.append(REC.pack(ms, pos, len(out), key))
+                pos += len(out)
+            fps = vid.fps()
+            xf.write(HDR.pack(b'MGYI', 1, vid.w, vid.h, fps.numerator, fps.denominator, len(recs), bytes(4)))
+            for r in recs:
+                xf.write(r)
+        os.replace(vpath + '.part', vpath)
+        os.replace(ipath + '.part', ipath)
+        sizes = [len(b) for _, b in a]
+        durs = [AAC_FRAME] * len(a)
+        raw = os.path.join(d, 'audio', name + '.raw')
+        with open(raw, 'wb') as f:
+            for _, b in a:
+                f.write(b)
+        dst = os.path.join(d, 'audio', name + '.m4a')
+        if a and rate:
+            write_flat_m4a(raw, dst + '.part', rate, aac_stsd(rate, ch, aot, sfi), durs, sizes, [(0, len(a))])
+            os.replace(dst + '.part', dst)
+        try:
+            os.remove(raw)
+        except OSError:
+            pass
+        e = chunks[n]
+        e.update({'start_ms': start, 'end_ms': end, 'dur_ms': end - start, 'frames': len(v), 'rec_end': 0, 'done': True})
+        recount()
+        # the planned times of the chunks after this one follow the real length so far (EXTINF runs about 5 % long)
+        orig_end = plan[n]['p_start'] + plan[n]['p_dur']
+        if orig_end > 0:
+            r = end / orig_end
+            for j in range(n + 1, len(plan)):
+                e2 = chunks[j]
+                if e2['done']:
+                    continue
+                e2['start_ms'] = round(plan[j]['p_start'] * r)
+                e2['dur_ms'] = round(plan[j]['p_dur'] * r)
+                e2['end_ms'] = e2['start_ms'] + e2['dur_ms']
+        write_table(d, chunks, False)
+        on_cut(dict(e))
+
+    def reset_to(t):
+        """the fetch moves to planned chunk t: what was collected is dropped; the splitter starts again (its PIDs and the
+        picture's SPS/PPS are kept: a segment starts with its own PAT/PMT-known PIDs and an IDR)"""
+        nonlocal split, cur_v, cur_s, cur_a, pend_s, chunk_start, c, waiting
+        old = split
+        split = TsSplitter()
+        split.kinds, split.pmt_pids = old.kinds, old.pmt_pids
+        cur_v, cur_s, cur_a, pend_s, waiting = [], [], [], [], []
+        vid.pend = []
+        chunk_start = None
+        c = t
+        if window is not None:
+            window.fetched = plan[t]['p_start']
+
+    try:
+        urls = [u for u, _ in plist['segments']]
+        nseg = len(urls)
+        k = 0   # the next segment to fetch
+        while True:
+            if k >= nseg:
+                # the picture so far is complete: the last chunk is written, then the chunks still not done (the first first)
+                if cur_v and c == len(plan) - 1 and base is not None:
+                    cur_v += vid.pend
+                    cur_s += pend_s
+                    vid.pend = []
+                    pend_s = []
+                    fps = vid.fps()
+                    end = cur_v[-1][0] + round(1000 * fps.denominator / fps.numerator)
+                    emit_chunk(c, cur_v, cur_a, chunk_start if chunk_start is not None else cur_v[0][0], end)
+                    cur_v, cur_s, cur_a = [], [], []
+                holes = [p['n'] for p in plan if not chunks[p['n']]['done']]
+                if not holes or base is None:
+                    break
+                reset_to(holes[0])
+                k = plan[holes[0]]['seg_start']
+                continue
+            last = k == nseg - 1
+            if window is not None and window.jump_ok and base is not None:
+                j = window.take_jump()
+                if j is not None:
+                    t = plan_index_at(plan, j)
+                    if t != c and not chunks[t]['done']:
+                        reset_to(t)
+                        k = plan[t]['seg_start']
+                        continue
+            if window is not None:
+                window.wait_room(lambda: True)
+                if window.jump is not None and base is not None:
+                    continue   # a seek came while waiting for room: handled at the top
+            split.seg = k
+            split.feed(get(urls[k]))
+            if last:
+                split.flush()
+            items = list(zip(split.take(), split.take_seg()))
+            if base is None:
+                waiting += items
+                waiting_bytes += sum(len(x[0][2]) for x in items)
+                kinds = {x[0][0] for x in waiting}
+                if TS_AAC not in kinds and waiting_bytes > TS_WAIT_MAX:
+                    raise HlsRefused('unsupported', 'no sound track: the car plays the picture with audio.m4a')
+                if last or (TS_VIDEO in kinds and TS_AAC in kinds):
+                    if not waiting:
+                        raise ValueError('ts: no PES')
+                    base = min(x[0][1] for x in waiting)
+                    vid.base = base
+                    for (kind, pts, payload), seg in waiting:
+                        route(kind, pts, payload, seg)
+                    waiting = []
+            else:
+                for (kind, pts, payload), seg in items:
+                    route(kind, pts, payload, seg)
+            cur_v += vid.pend
+            cur_s += pend_s
+            vid.pend = []
+            pend_s = []
+            if cur_v and chunk_start is None:
+                chunk_start = cur_v[0][0]
+            # a planned boundary is cut once its segment is fed through (the sound before it is complete then): at the
+            # first access unit of that segment, which must be a keyframe
+            while c + 1 < len(plan) and k > plan[c + 1]['seg_start']:
+                b = plan[c + 1]['seg_start']
+                i = next((j for j, sg in enumerate(cur_s) if sg >= b), None)
+                if i is None:
+                    break
+                if not cur_v[i][2]:
+                    raise HlsRefused('unsupported', 'segment %d does not start with a keyframe: the chunk plan needs one' % b)
+                k_ms = cur_v[i][0]
+                a_part = [x for x in cur_a if x[0] < k_ms]
+                cur_a = [x for x in cur_a if x[0] >= k_ms]
+                emit_chunk(c, cur_v[:i], a_part, chunk_start, k_ms)
+                cur_v, cur_s = cur_v[i:], cur_s[i:]
+                chunk_start = k_ms
+                c += 1
+            on_progress(cur_v[-1][0] if cur_v else 0, frames, 0)
+            if window is not None and cur_v:
+                window.fetched = max(window.fetched, cur_v[-1][0])
+            elif window is not None and c:
+                window.fetched = max(window.fetched, chunks[c - 1]['end_ms'])
+            k += 1
+    finally:
+        os.close(devnull)
+    recount()
+    if not frames:
+        raise ValueError('video: no frames')
+    write_table(d, chunks, True)
+    # the same listing the sound-chunk path writes (the hls command checks it for the sound)
+    with open(os.path.join(d, 'audio', 'index.json.part'), 'w') as f:
+        json.dump([{'file': c['file'], 'start_ms': c['start_ms'], 'dur_ms': c['dur_ms']} for c in chunks], f)
+    os.replace(os.path.join(d, 'audio', 'index.json.part'), os.path.join(d, 'audio', 'index.json'))
+    return chunks, chunks[-1]['start_ms'] + chunks[-1]['dur_ms'], frames
 
 
 # ---------------------------------------------------------------- check (as root on the car)
@@ -3317,6 +3629,7 @@ def main(argv=None):
     ap.add_argument('--video-only', action='store_true', help='--stream: the audio is there already (a restart)')
     ap.add_argument('--m3u8', help='hls: the saved playlist (VOD fMP4)')
     ap.add_argument('--title', help='hls: the title for meta.json')
+    ap.add_argument('--chunks', action='store_true', help='hls: chunk files (video/, audio/, chunks.json)')
     a = ap.parse_args(argv)
     if (a.start_ms or a.video_only or a.video_dir) and not a.stream:
         fail('--start-ms, --video-only and --video-dir go with --stream')

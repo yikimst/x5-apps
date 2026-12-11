@@ -24,6 +24,17 @@ Index::~Index()
         close(fd_);
 }
 
+void Index::reset()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+    fd_ = -1;
+    recs.clear();
+    clean_.clear();
+    w = h = fps_num = fps_den = 0;
+    codec = 0;
+}
+
 bool Index::open(const std::string &path, std::string *err)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
