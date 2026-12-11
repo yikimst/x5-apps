@@ -581,3 +581,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경: 데몬이 라이브러리 서버 주소(`MGU_LIB_ORIGIN`)를 함께 넘기고, `hls_get`은 조각 주소의 scheme과 host가 같을 때만 `X-Api-Token`을 붙입니다.
 - 주의: 조각의 403은 외부 CDN이 응답한 것이므로, 토큰 헤더만으로는 해결되지 않을 수 있습니다. 0.1.9에서 재생 결과를 다시 확인해야 합니다.
 - 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.9로 올렸습니다.
+
+## 0.1.10: 조각 요청에 브라우저 User-Agent 사용 (CDN 403 수정)
+
+- 원인: PC에서 조각 주소를 `curl`로 요청하면 200이지만, Python 기본 `User-Agent`(`Python-urllib/3.12`)로 요청하면 Cloudflare가 403을 돌려줬습니다. 차에서 본 `segment HTTP 403`의 원인입니다.
+- 변경: `anifetch.py`의 `hls_get`이 조각 요청에 브라우저 `User-Agent`를 붙입니다. 토큰은 0.1.9 규칙대로 라이브러리 서버 주소에만 붙습니다.
+- 버전: `anid.js`의 `VERSION`과 `component.json`을 0.1.10으로 올렸습니다.
+- 확인 안 됨: 차에서 재생 완료.

@@ -2248,11 +2248,12 @@ def hls_get(url, timeout=20):
             time.sleep(HLS_BACKOFF[min(k - 1, len(HLS_BACKOFF) - 1)])
         try:
             # 0.1.9: the token goes only to the library server's own origin, never to segment CDN hosts
-            hdrs = {}
+            # 0.1.10: the segment CDN (Cloudflare) answers 403 to the default Python-urllib agent, so send a browser agent
+            hdrs = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'}
             tok = os.environ.get('MGU_LIB_TOKEN', '')
             org = os.environ.get('MGU_LIB_ORIGIN', '')
             if tok and org and urllib.parse.urlsplit(url)[:2] == urllib.parse.urlsplit(org)[:2]:
-                hdrs = {'X-Api-Token': tok}
+                hdrs['X-Api-Token'] = tok
             with urllib.request.urlopen(urllib.request.Request(url, headers=hdrs), timeout=timeout, context=tls_ctx()) as r:
                 data = r.read(HLS_SEGMENT_MAX + 1)
             if len(data) > HLS_SEGMENT_MAX:
