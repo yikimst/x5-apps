@@ -207,34 +207,15 @@ mgu.run({
         // a short note over the page's foot for 4 s (a live tile pressed, typing pressed while driving)
         let note = null;
         const flash = (text) => { note = { text, until: Date.now() + 4000 }; dirty = true; };
-        // Settings (left menu): the kit's own settings list (listSheet, the same as the car's Settings sheet), with the
-        // AniDownloader server as its last row; the HMI's settings screen is the fallback where no sheet can open
+        // Settings (left menu): the kit's own settings list (listSheet, the same as the car's Settings sheet)
         function openSettings() {
             const { listSheet } = require('./kit/sheet');
-            model.reqLibraryStatus();
-            const serverRow = { label: translate('AniDownloader server'),
-                value: () => { const ls = model.librarySettings; if (ls && ls.error) return String(ls.msg || ls.error); return (ls && ls.server) || translate('not set'); },
-                open: () => { serverSetup(); return null; } };
-            const sh = listSheet(settings, null, { version: APP_VERSION, extra: () => [serverRow] });
+            const sh = listSheet(settings, null, { version: APP_VERSION });
             sh.settings = true;
-            // no sheet here (the car's own screen, without the kit's full layout): the address and token are typed on the speller
-            if (!ctx.display.openSheet(sh)) serverSetup();
-        }
-        // the AniDownloader server: its address, then its token, typed on the HMI's speller (parked, or Video while driving
-        // agreed to, the same lock as the picture); the daemon keeps them and answers with the address only
-        function serverSetup() {
-            if (noVideo()) { flash(translate('Typing works only while parked')); return; }
-            spell(ctx.app, translate('AniDownloader server address, e.g. http://192.168.1.10:5011'))
-                .then((server) => spell(ctx.app, translate('AniDownloader token')).then((token) => {
-                    let addr = String(server).trim();
-                    if (addr && !/^[a-z]+:\/\//i.test(addr)) addr = 'https://' + addr;   // a bare host: https, the daemon's only scheme
-                    const ok = model.setLibrary(addr, String(token).trim());
-                    flash(ok ? translate('Saved: checking the server...') : translate('Not saved: the daemon is not connected'));
-                }))
-                .catch((e) => flash(translate('Not saved: ') + (e.message || e)));
+            ctx.display.openSheet(sh);
         }
         let toResults = false;                       // a search just run: its results brought into view when they come
-        const page = require('./search')({ settings, server: () => serverSetup(), prefs: () => openSettings(), legacy: path.join(ctx.dataDir, 'recent.json'), model, t: translate, whole, message,
+        const page = require('./search')({ settings, prefs: () => openSettings(), legacy: path.join(ctx.dataDir, 'recent.json'), model, t: translate, whole, message,
             moving: () => noVideo(), type: () => typeSearch(true), run: (q) => search(q), menu: () => ui.open('MAIN'), flash,
             changed: () => { showSlots(); dirty = true; }, glyphs: () => ({ KEYS, ALL, X: (cv, x, y, c) => xGlyph(cv, x, y, 22, c) }) });
         let suggestions = SUGGEST.map(translate);
@@ -269,7 +250,6 @@ mgu.run({
                 });
         }
         ui.onClick('BTN_SEARCH', () => typeSearch(false));
-        ui.onClick('BTN_SERVER', () => serverSetup());   // from the HMI menu, as the search does: the HMI's keyboard
         SLOTS.forEach((b, i) => ui.onClick(b, () => search(slots()[i])));
         ui.onClick('BTN_NOW', () => { show('player'); ui.open('VIEW'); });
         ui.onClick('BTN_CLOSE', () => { closeVideo(); info(); });
@@ -970,7 +950,7 @@ mgu.run({
                 glyph(cv, cx, cy - 8, c, bg);
                 cv.text(fit(cv, translate(name), 18, 90, { literal: true, font: on ? 'bold' : 'label' }), cx, cy + 34, 18, c, { literal: true, align: 'center', font: on ? 'bold' : 'label' });
                 const th = Math.min(84, Math.floor(pitch));     // (the targets as tall as the pitch, never overlapping)
-                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => (m === 'settings' ? show('results') : show(m)), 'rail:' + m, 16);
+                if (cv.own) cv.target(16 + RX, cy + 4 - th / 2, 92, th, () => (m === 'settings' ? openSettings() : show(m)), 'rail:' + m, 16);
             });
         }
 

@@ -12,6 +12,8 @@ const m3u8 = require('./m3u8.js');
 const jpegDecode = require('./vendor/jpeg-js/decoder.js');
 
 const FILE = 'library.json';
+// (0.1.5) the car's built-in AniDownloader server and token: used until library.json is written (no typing on the car)
+const BUILT_IN = { server: 'https://plx.idevglobal.biz', token: 'qwer1234' };
 const ART_INDEX = 'index.json';         // the pictures' marks: 'sr:<id>' / 'ep:<id>' -> the server's URL they were fetched from
 const IMG_MAX_BYTES = 10 << 20;         // the picture cache's size: the oldest go past it
 const MAX_ID = 2147483647;
@@ -76,9 +78,9 @@ function Library(opts) {
 Library.prototype.load = function () {
     try {
         const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-        this.cfg = j && typeof j.server === 'string' && typeof j.token === 'string' ? j : null;
+        this.cfg = j && typeof j.server === 'string' && typeof j.token === 'string' ? j : BUILT_IN;
     } catch (e) {
-        this.cfg = null;
+        this.cfg = BUILT_IN;
     }
     return this.cfg;
 };

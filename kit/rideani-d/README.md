@@ -546,3 +546,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경: 라이브러리 요청을 `Daemon.fetch`(fetch uid의 자식 프로세스, RideTube와 같은 방식)로 보냅니다. 썸네일(`binary`)은 자식이 base64로 돌려주고 `fetchRequest`가 바이트로 되돌립니다.
 - 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.4로 올렸습니다.
 - 확인 안 됨: 차에서 서버 주소 저장 후 연결, 썸네일. 시계가 틀린 동안에는 썸네일이 TLS 오류로 실패합니다(기존 yt-dlp 경로와 같은 제한).
+
+## 0.1.5: 서버 주소와 토큰을 내장
+
+- 변경: 차에서 주소와 토큰을 입력하지 않습니다. `library.js`의 `BUILT_IN`(`https://plx.idevglobal.biz`, 토큰 `qwer1234`)을 씁니다. `state/library.json`이 있으면 그 값을 우선합니다.
+- 주의: 토큰이 이 레포와 앱 패키지에 평문으로 들어갑니다. 레포가 공개라면 토큰을 바꿔야 합니다.
+- 버전: `component.json`과 `anid.js`의 `VERSION`을 0.1.5로 올렸습니다.
+- 확인 안 됨: 차에서 서버 연결, 썸네일.
