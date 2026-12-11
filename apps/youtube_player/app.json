@@ -2,7 +2,7 @@
   "id": "youtube_player",
   "title": "YouTube",
   "description": "Plays a YouTube video sent from the iPhone (Shortcuts, hotspot). Video shows only while the car is parked.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "vendor": "custom",
   "loggingId": "YT01",
   "internet": true,

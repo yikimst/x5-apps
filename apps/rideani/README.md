@@ -18,3 +18,15 @@
 ## 0.1.7
 
 - 키트 런타임을 RideTube의 것으로 맞췄습니다(display, canvas, gauges, mgu, record, renderd, sheet, signals, qr, fonts, parked 등 공용 파일, 새로 loop, life, toucharea). 앱 코드는 그대로이고 빌드 확인만 했습니다.
+
+## 0.1.8
+
+- RideTube의 키트 런타임(전체 화면 레이아웃 포함)을 `apps/rideani/runtime/`에 두고, 이 앱만 그 파일로 빌드합니다. 공용 `kit/runtime`은 되돌렸습니다(다른 앱 영향 없음).
+- `kit/tools/build.py`: 앱 폴더에 `runtime/`이 있으면 그 파일들을 공용 런타임 위에 덮어씁니다(없는 앱은 그대로).
+- 0.1.7의 공용 런타임 교체는 Traffic ETA(cluster_eta)를 빈 화면으로 만들어 되돌렸습니다.
+
+## 0.1.9
+
+- Settings: 키트 설정 목록을 열 수 없으면 주소·토큰 입력(스피커)으로 바로 들어갑니다. 목록은 전체 화면 렌더러가 켜진 때만 뜹니다.
+- MAIN 메뉴에 HMI 설정 목록을 다시 붙였습니다(화질, 자막 차단, 배터리 등).
+- 추가 행(AniDownloader server)이 안 보이던 원인: RideTube의 sheet.js에는 추가 행(opts.extra) 기능이 없었습니다. x5의 sheet.js(추가 행 지원)를 이 앱의 runtime/에만 넣었습니다.

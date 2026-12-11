@@ -671,6 +671,13 @@ def build(app_id, language='en', preview_only=False):
             shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f))
         else:
             shutil.copy(p, os.path.join(src, 'javascript', 'kit', f))
+    # an app's own runtime files (apps/<app>/runtime/) replace the shared ones for that app only
+    own_rt = os.path.join(adir, 'runtime')
+    if os.path.isdir(own_rt):
+        for f in sorted(os.listdir(own_rt)):
+            if os.path.isfile(os.path.join(own_rt, f)):
+                shutil.copy(os.path.join(own_rt, f), os.path.join(src, 'javascript', 'kit', f))
+                print('  runtime (own): %s' % f)
     if missing:
         # what fit_to_unit took out: the app logs it at each start (kit/runtime/mgu.js)
         json.dump(missing, open(os.path.join(src, 'javascript', 'kit', 'missing-interfaces.json'), 'w', encoding='utf-8', newline='\n'), indent=1)

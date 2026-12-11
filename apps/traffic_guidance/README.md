@@ -339,6 +339,6 @@ node kit/tools/emu.js traffic_guidance
 * 턴 목록과 턴 지남 갱신(0.6.78): `GuidanceEventList.queryContent`를 1초마다 불러 차 앞 첫 턴의 `uid`를 봅니다(Redline의 `navlog.js`와 같은 호출). 첫 턴의 `uid`가 바뀌면 차 위치에서 목적지와 경유지로 TomTom 경로를 다시 받습니다(20초 간격 제한). 그 결과 턴바이턴과 예상 시간이 현재 위치 기준으로 갱신됩니다. 클러스터 ETA 박스에는 턴 줄을 넣지 않습니다(0.1.48).
 * 아직 차량에서 확인하지 않은 항목: 첫 턴의 `uid`가 실제로 턴을 지날 때 바뀌는지, 지나고 난 턴이 목록에 잠깐 남는지(로그 `turn passed: next turn A -> B`로 확인), 턴 목록 응답 형식이 `uid`를 어디에 두는지.
 
-## 0.6.89
+## 0.6.90
 
-- 키트 런타임을 RideTube의 것으로 맞췄습니다(display, canvas, gauges, mgu, record, renderd, sheet, signals, qr, fonts, parked 등 공용 파일, 새로 loop, life, toucharea). 앱 코드는 그대로이고 빌드 확인만 했습니다.
+- 공용 런타임 변경(0.6.89 등)을 되돌렸습니다. 내용은 0.6.88과 같고, 스토어가 이미 올라간 버전을 업그레이드로 받도록 버전만 올렸습니다.

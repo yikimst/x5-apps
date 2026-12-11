@@ -2,7 +2,7 @@
   "id": "cluster_probe",
   "title": "Cluster probe",
   "description": "Test: draws a labelled grid on the instrument cluster (cluster-render) while parked, to find the free area",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "vendor": "custom",
   "loggingId": "CP01",
   "iconGlyph": "CP",

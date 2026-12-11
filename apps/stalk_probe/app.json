@@ -2,7 +2,7 @@
   "id": "stalk_probe",
   "title": "Stalk probe",
   "description": "Test: logs every change of the left turn-signal lever (IndicatorSteeringColumn) so the BC button's value can be found. Log only; no cluster drawing.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "vendor": "custom",
   "loggingId": "SP01",
   "iconGlyph": "SP",

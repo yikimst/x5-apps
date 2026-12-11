@@ -462,6 +462,7 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 - 확인: `logColor()`는 샘플 줄(rear WARN 노랑, side WARN 빨강, FFmpeg 기본색)로 맞게 동작한다. 0.1.130이 차에 적용되지 않으면 색이 보이지 않으므로, 차에서 앱 버전을 확인한다.
 - 변경: 버전만 올렸다(사이드카 0.1.95와 함께 커밋).
 
-## 0.1.132
 
-- 키트 런타임을 RideTube의 것으로 맞췄습니다(display, canvas, gauges, mgu, record, renderd, sheet, signals, qr, fonts, parked 등 공용 파일, 새로 loop, life, toucharea). 앱 코드는 그대로이고 빌드 확인만 했습니다.
+## 0.1.133
+
+- 공용 런타임 변경(0.6.89 등)을 되돌렸습니다. 내용은 0.6.88과 같고, 스토어가 이미 올라간 버전을 업그레이드로 받도록 버전만 올렸습니다.

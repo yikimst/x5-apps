@@ -217,7 +217,8 @@ mgu.run({
                 open: () => { serverSetup(); return null; } };
             const sh = listSheet(settings, null, { version: APP_VERSION, extra: () => [serverRow] });
             sh.settings = true;
-            if (!ctx.display.openSheet(sh)) ui.open('SETTINGS');
+            // no sheet here (the car's own screen, without the kit's full layout): the address and token are typed on the speller
+            if (!ctx.display.openSheet(sh)) serverSetup();
         }
         // the AniDownloader server: its address, then its token, typed on the HMI's speller (parked, or Video while driving
         // agreed to, the same lock as the picture); the daemon keeps them and answers with the address only

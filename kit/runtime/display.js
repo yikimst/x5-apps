@@ -42,7 +42,6 @@ const { Canvas } = require('./canvas');
 const { RenderClient } = require('./renderd');
 const G = require('./gauges');
 const { drawCredit } = require('./credits');
-const { leftEdge } = require('./toucharea');
 
 // FrontCCU deflection: short / long push per direction (DREHGEBER enums as numbers)
 const TILT = { 1: 'N', 2: 'N', 4: 'E', 5: 'E', 7: 'S', 8: 'S', 10: 'W', 11: 'W' };
@@ -53,7 +52,7 @@ const PAGER = ['BTN_PAGE', 'BTN_PREV'];
 const PAGE_GAP = 6;
 
 /* HMI geometry on the 1920 x 720 centre display (measured on the unit's HMI) */
-const HMI = {
+const HMI7 = {
     screen: { w: 1920, h: 720 },
     img: { x: 124, y: 82, w: 1600, h: 520 },   // canvas screen's image component
     // bar buttons: from x 132, each as wide as its label + 180 px. The label's width in the HMI
@@ -66,6 +65,20 @@ const HMI = {
     headBg: '#000000',                          // the HMI's title / status strip
     status: { x: 1340, h: 76 },                 // status icons top right (notifications .. clock)
 };
+/* iDrive 8 (Hmi8, 2880 x 960; mgu-render tells apps that size there): the app goes in the area under the HMI's
+ * status bar the renderer reports (X_READY; its default 0,76 2880x764 here), no back arrow column, no HMI status
+ * icons in it to keep clear. Not measured on a car yet. */
+const HMI8 = Object.assign({}, HMI7, {
+    screen: { w: 2880, h: 960 },
+    area: { x: 0, y: 76, w: 2880, h: 764 },
+    img: { x: 0, y: 76, w: 2880, h: 764 },
+    left: 0,
+    colEnd: 0,
+    status: { x: 2880, h: 0 },
+});
+/* the geometry for the screen the renderer reports; the current one in HMI (set by Display._place) */
+const geometryFor = (scr) => (scr && scr.w === HMI8.screen.w && scr.h === HMI8.screen.h ? HMI8 : HMI7);
+let HMI = HMI7;
 /* full-screen layout, in the surface's pixels (it covers the whole screen) */
 const FULL = {
     headH: 80,                                  // header in the HMI's title strip
@@ -75,10 +88,10 @@ const FULL = {
     src: { x: 12, y: 38, w: 1576, h: 482 },
 };
 const LAYOUTS = ['full', 'standard'];
+const CTL_RETRIES = 3, CTL_RETRY_MS = 30000;   // connecting again for the controller (_ctlRetry)
 
 // the HMI's page animation when a screen opens (the picture shows after it)
 const SHOW_DELAY_MS = 350;
-const PTR_MS = 5000;   // the touchpad's pointer hides this long after the finger stops (time to read a title, then tap)
 
 class Display {
     constructor(ui, log, spec, settings, themeFn) {
@@ -92,8 +105,6 @@ class Display {
         this.labels = {};                            // bar labels the app changed (ui.text)
         this.barOff = 0;                             // how far the HMI has scrolled its bar left
         this.tickHandlers = [];
-        this.wakeHandlers = [];                      // ctx.loop: input came, draw at full speed again (loop.js)
-        this.changes = 0;                            // frames sent that differ from the one before (loop.js)
         this.layoutHandlers = [];                    // ctx.onLayout: where the frame goes changed
         this.bgShown = null;
         this.place = null;
@@ -101,7 +112,7 @@ class Display {
         this.sheet = null;                           // sheet.js page drawn over the app's (openSheet)
         this.ccuLast = null;                         // last controller state (knob counter, press, push)
         this.ownHidden = new Set();                  // more bar buttons left out where the kit runs the screen (hideButton)
-        G.onConfirm(() => { this.lastWords = null; this._next(); });   // a reset asks / runs out
+        G.onConfirm(() => { this.lastWords = null; this.tickHandlers.forEach((fn) => fn()); });   // a reset asks / runs out
         const canvasScreens = (spec.screens || []).filter((s) => s.kind === 'canvas');
         this.screen = canvasScreens[0] || null;
         if (!this.screen) return;
@@ -113,7 +124,6 @@ class Display {
             this._syncVisible();
         });
         if (this.ui.onFocus) this.ui.onFocus((name) => { if (name === this.screen.name) { this._syncVisible(); this._lost(); } });
-        if (this.ui.onTop) this.ui.onTop(() => this._syncVisible());    // a menu of ours over the page, or back
         settings.onChange((k) => {
             if (k === 'layout' || k === 'renderer') this.closeSheet();
             if (k === 'layout') { this._place(); this.lastWords = null; }
@@ -132,7 +142,6 @@ class Display {
             // Settings and back), take this as the screen having focus again
             const inFront = () => { if (this.ui._setFocus) this.ui._setFocus(this.screen.name, true); };
             c.on('action', () => {
-                this.wake();
                 inFront();
                 this._syncVisible();            // a tap on the bar went to the HMI: the renderer hid us
                 this.pressed = b[0]; this.pressedT = Date.now(); this._repaint();
@@ -140,7 +149,6 @@ class Display {
             });
             c.on('focus', (ev) => {
                 if (!ev || typeof ev.value !== 'boolean') return;          // (row-only events)
-                this.wake();
                 if (ev.value) { inFront(); this.focused = b[0]; this.focusTab = null; this.focusKey = 'bar:' + b[0]; this._scroll(); } else if (this.focused === b[0]) this.focused = null;
                 this._repaint();
             });
@@ -180,6 +188,7 @@ class Display {
             if (this.gpu !== gpu) return;
             clearTimeout(this.frontTimer);
             if (st.front) {
+                this._ctlRetry(gpu);
                 if (this.blocked) { this.blocked = false; this.log.info('display: renderer has the app in front again'); this.lastWords = null; this._syncVisible(); this._grab(); this._hmiBar(); }
                 return;
             }
@@ -192,19 +201,29 @@ class Display {
                 this._lost();                       // (shows the HMI's bar again)
             }, 1500);
         });
-        gpu.on('ccu', (v) => {
-            if (this.gpu !== gpu) return;
-            // (a state the same as the last one is no input)
-            const k = v.frontRotaryEncoderOperation + ':' + v.frontRotaryEncoderPushButton + ':' + v.frontRotaryEncoderDeflection;
-            if (k !== this.ccuWake) { this.ccuWake = k; this.wake(); }
-            if (this.onCcu && !this.own()) this.onCcu(v); else this._ccu(v);
-        });
-        gpu.on('touch', (phase, x, y) => { if (this.gpu === gpu) { this.wake(); this._touch(phase, x, y); } });
+        gpu.on('ccu', (v) => { if (this.gpu !== gpu) return; if (this.onCcu && !this.own()) this.onCcu(v); else this._ccu(v); });
+        gpu.on('touch', (phase, x, y) => { if (this.gpu === gpu) this._touch(phase, x, y); });
         // the HMI was touched outside the tabs: shown again unless that left the screen
         gpu.on('closed', () => setTimeout(() => { if (this.gpu === gpu) this._syncVisible(); }, 700));
         G.onLayerDrop((id) => { if (this.gpu) this.gpu.dropLayer(id); });
         gpu.connect();
         if (this.grabbing) gpu.grab(true);
+    }
+
+    /**
+     * In front without the controller: the renderer offers it only if no other renderer held it when this app
+     * connected (the Store's open while this app restarts after its update: seen on the car, the controller then
+     * never reached the app). Connected again, at most CTL_RETRIES times, CTL_RETRY_MS apart, so it asks again;
+     * a head unit whose HMI has no controller gate stays without after those. Never on iDrive 8: the Store's
+     * renderer there has no controller to offer (the gate is iDrive 7's HMI only), so every connection would go
+     * again, the picture gone for a moment and every resource uploaded again each time.
+     */
+    _ctlRetry(gpu) {
+        const now = Date.now();
+        if (geometryFor(gpu.screen) !== HMI7) return;
+        if (!gpu.native || !gpu.info || gpu.info.controller || !this.ownable() || (this.ctlTries || 0) >= CTL_RETRIES || now - (this.ctlTryT || 0) < CTL_RETRY_MS) return;
+        this.ctlTries = (this.ctlTries || 0) + 1; this.ctlTryT = now;
+        if (gpu.reconnect()) this.log.info('display: in front without the controller, connecting to the renderer again (' + this.ctlTries + '/' + CTL_RETRIES + ')');
     }
 
     /** the iDrive controller to this app alone while on (GPU renderer + mgu-inputgate.so needed) */
@@ -224,7 +243,8 @@ class Display {
     /** own() but for the placement, which depends on it (the bar's height): the renderer and layout allow it. */
     ownable() {
         const g = this.gpu;
-        return !!(g && g.ready && g.native && g.touch && this.layout() === 'full' && g.screen.w === HMI.screen.w && g.screen.h === HMI.screen.h);
+        const h = geometryFor(g && g.screen);
+        return !!(g && g.ready && g.native && g.touch && this.layout() === 'full' && g.screen.w === h.screen.w && g.screen.h === h.screen.h);
     }
     /** Settings is the header's last tab where the kit runs the screen (the app has a Settings button). */
     hasSettings() { return !!(this.screen && (this.screen.buttons || []).some((b) => b[0] === 'BTN_SETTINGS')); }
@@ -247,14 +267,12 @@ class Display {
     /**
      * What the controller's knob goes through, in order: the header's tabs, the page's targets, the bar. A
      * scrolling page is one more place, before its targets; with cv.scroll = { y, bar } (a list on the page that
-     * scrolls, from y down) after the targets that end over y (the page's buttons over the list). cv.scroll =
-     * { tiles: true }: no such place (every item is a target that brings itself into view; a finger still drags).
+     * scrolls, from y down) after the targets that end over y (the page's buttons over the list).
      */
     _ring() {
         const tl = this._tabList();
-        // ("fill": no header, so no tabs)
-        const tabs = !this.fill() && (tl.tabs.length > 1 || tl.settings >= 0) ? tl.tabs.map((x, i) => ({ k: 'tab:' + i, tab: i })) : [];
-        const scroll = this.pageScroll && this.onScroll && !this.pageScroll.tiles ? [{ k: 'scroll', scroll: true }] : [];
+        const tabs = tl.tabs.length > 1 || tl.settings >= 0 ? tl.tabs.map((x, i) => ({ k: 'tab:' + i, tab: i })) : [];
+        const scroll = this.pageScroll && this.onScroll ? [{ k: 'scroll', scroll: true }] : [];
         const tgts = (this.pageTargets || []).map((q) => ({ k: 'tgt:' + q.key, tgt: q }));
         const top = this.pageScroll && this.pageScroll.y != null ? this.pageScroll.y : -Infinity;
         const over = tgts.filter((p) => p.tgt.y + p.tgt.h <= top);
@@ -274,7 +292,6 @@ class Display {
         if (!this.sheet) this.saved = this.app;          // the app's last frame, back when the sheet closes
         this.sheetHead = false;
         this.sheet = sheet; this.sheetDown = -1;
-        this.wake();
         if (!this.sheetTimer) this.sheetTimer = setInterval(() => this._paintSheet(), 33);   // scrolling glides
         this._paintSheet();
         return true;
@@ -287,7 +304,7 @@ class Display {
         if (this.saved) { this.app = this.saved; this.saved = null; }
         this.lastWords = null;
         this._repaint();
-        this._next();                                    // the app draws its next frame
+        this.tickHandlers.forEach((fn) => fn());         // the app draws its next frame
         if (sh.onClose) try { sh.onClose(); } catch (e) { this.log.error(e); }
     }
     /** Run fn (the sheet's press, back or a target's act; from the socket's data handler) and act on what it returns. */
@@ -336,10 +353,7 @@ class Display {
         if (Math.abs(d) > 64) d = 0;                     // a counter reset
         const down = (x) => x === 1 || x === 2;
         const press = down(pb) && !(L && down(L.pb));
-        // the press let go: to the target that took it down (cv.target's hold)
-        if (this.knobHold && !down(pb)) { const h = this.knobHold; this.knobHold = null; this._hold(h, false, true); }
         const tilt = TILT[df] && !(L && TILT[L.df] === TILT[df]) ? TILT[df] : null;
-        if ((d || tilt) && this.ptr) { this.ptr.t = 0; this._repaint(); }   // the knob back in charge: no pointer
         const tl = this._tabList(), here = Math.max(0, tl.sel >= 0 ? tl.sel : tl.settings);
         if (this.sheet) {
             // pushed up: the header's tabs (the knob along them, press opens one); pushed down: back to the sheet
@@ -357,20 +371,16 @@ class Display {
             if (tilt === 'W') this._sheetResult(() => this.sheet.back());
             return;
         }
-        // pushed left: the app's own back first (ctx.onBack returns true when it took it: a mode of its page)
-        if (tilt === 'W' && this.onBack) { let took = false; try { took = !!this.onBack(false); } catch (e) { this.log.error('back', e); } if (took) return; }
         // pushed up / down / left / right: the nearest place that way; left with nothing there goes back (leaves the app)
         if (tilt) {
             const to = this._toward(tilt, here);
-            if (to) { this._focus(to); this._repaint(); } else if (tilt === 'W' && !this._edgeBack()) this._back();
+            if (to) { this._focus(to); this._repaint(); } else if (tilt === 'W') this._back();
             return;
         }
         // one row of places for the knob: the header's tabs, the page's buttons and rows, the bar
         const ring = this._ring();
         let i = ring.findIndex((p) => p.k === this.focusKey);
         if (d && i >= 0 && ring[i].scroll && this._scrollBy(d * 70)) return;
-        // a target that takes the knob (cv.target's turn: a progress bar): turning there is its own, not the next place
-        if (d && i >= 0 && ring[i].tgt && ring[i].tgt.turn) { try { ring[i].tgt.turn(d); } catch (e) { this.log.error('turn', e); } this._repaint(); return; }
         if (d && ring.length) {
             // the first turn lands on the page shown (or the first place there is)
             const sel = this._tabList().sel;
@@ -378,83 +388,18 @@ class Display {
             this._focus(ring[i]);
             this._repaint();
         }
-        if (press && i >= 0) this._press(ring[i], true);
-    }
-    /** A press on place p (the controller's, or a tap on the touchpad: knob false, no hold then). */
-    _press(p, knob) {
-        if (p.tab != null) this._openTab(p.tab);
-        else if (p.tgt && p.tgt.hold && knob) { this.knobHold = p.tgt; this._hold(p.tgt, true); this.pressed = p.k; this.pressedT = Date.now(); this._repaint(); }
-        else if (p.tgt) { try { Promise.resolve(p.tgt.run()).catch((e) => this.log.error('target', e)); } catch (e) { this.log.error('target', e); } this.pressed = p.k; this.pressedT = Date.now(); this._repaint(); }
-        else if (p.bar) this._click(p.bar);
-    }
-    /**
-     * The touchpad's pointer (ctx.pointer, kit/touchpad.js): a round dot, no arrow. One finger moves it (screen px);
-     * the place under it gets the controller (its ring; the app is told 'pointer', so it does not scroll the page
-     * under it), a press of the knob or a tap on the pad presses that place. Hidden PTR_MS after the finger stops,
-     * or at once when the knob turns. It starts where the controller is.
-     */
-    pointerMove(dx, dy) {
-        this.wake();
-        if (this.sheet || !this.own()) return;   // shortcut: sheets keep the knob only; upgrade by hit-testing sheetTargets
-        const pl = this.place, now = Date.now();
-        if (!this.ptrShown()) {
-            const ring = this._ring(), at = ring.find((q) => q.k === this.focusKey), r = at && this._rectOf(at);
-            const cx = r && r.x + r.w / 2, cy = r && r.y + r.h / 2, on = r && cx >= 0 && cx < pl.w && cy >= 0 && cy < pl.h;
-            this.ptr = on ? { x: cx, y: cy } : { x: pl.w / 2, y: pl.h / 2 };   // off screen (scrolled away): the middle
+        if (press && i >= 0) {
+            const p = ring[i];
+            if (p.tab != null) this._openTab(p.tab);
+            else if (p.tgt) { try { Promise.resolve(p.tgt.run()).catch((e) => this.log.error('target', e)); } catch (e) { this.log.error('target', e); } this.pressed = p.k; this.pressedT = Date.now(); this._repaint(); }
+            else if (p.bar) this._click(p.bar);
         }
-        const p = this.ptr;
-        p.x = Math.max(0, Math.min(pl.w - 1, p.x + dx)); p.y = Math.max(0, Math.min(pl.h - 1, p.y + dy)); p.t = now;
-        this._pointAt();
-        if (!this.ptrPaint) this.ptrPaint = setTimeout(() => { this.ptrPaint = null; this._repaint(); }, 30);   // ~30 fps
-        clearTimeout(this.ptrHide);
-        this.ptrHide = setTimeout(() => this._repaint(), PTR_MS + 50);
-    }
-    /** a tap on the pad: presses what the pointer is on (true), else nothing (false) */
-    pointerTap() {
-        this.wake();
-        if (!this.ptrShown() || this.sheet) return false;
-        this._pointAt();
-        const p = this._ring().find((q) => q.k === this.focusKey && !q.scroll);
-        if (!p) return false;
-        this.ptr.t = Date.now();
-        this._press(p, false);
-        return true;
-    }
-    ptrShown() { return !!(this.ptr && Date.now() - this.ptr.t < PTR_MS); }
-    /** the smallest place under the pointer gets the controller (none: nothing is selected) */
-    _pointAt() {
-        const p = this.ptr;
-        let best = null, area = Infinity;
-        this._ring().forEach((q) => {
-            if (q.scroll) return;
-            const r = this._rectOf(q);
-            if (r && p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h && r.w * r.h < area) { best = q; area = r.w * r.h; }
-        });
-        if ((best ? best.k : null) === this.focusKey) return;
-        this.pointing = true;
-        try { this._focus(best); } finally { this.pointing = false; }
-    }
-    _hold(t, down, on) { try { t.hold(down, on); } catch (e) { this.log.error('hold', e); } this._repaint(); }
-    /** Pushed left with nothing there: the app's back to its previous page first (ctx.onBack(true)); false = none, the screen closes. */
-    _edgeBack() {
-        if (!this.onBack) return false;
-        try { return !!this.onBack(true); } catch (e) { this.log.error('back', e); return false; }
-    }
-    /** The controller onto the page's target key (ctx.focus): kept while the next frames draw it. */
-    focusPage(key) { this._focus(key ? { k: 'tgt:' + key, tgt: { key: String(key) } } : null); this._repaint(); }
-    /** ctx.scroll: what the page shows moved by dy logical px (+ = further down): an open sheet's list, else a scrolling page. */
-    scrollPage(dy) {
-        this.wake();
-        if (this.sheet) { if (!this.sheet.scroll) return false; this.sheet.scroll(dy); if (this.sheet.release) this.sheet.release(); this._paintSheet(); return true; }
-        const moved = !!(this.pageScroll && this.onScroll && this._scrollBy(dy));
-        if (moved && this.ptrShown()) setTimeout(() => { if (this.ptrShown()) { this._pointAt(); this._repaint(); } }, 120);   // the page moved under it
-        return moved;
     }
     /** A scrolling page (ctx.onScroll) moved by dy logical px; false when it was at its end already. */
     _scrollBy(dy) {
         let moved = false;
         try { moved = !!this.onScroll(dy); } catch (e) { this.log.error('scroll', e); }
-        if (moved) this._next();
+        if (moved) this.tickHandlers.forEach((fn) => fn());
         return moved;
     }
     /** Where place p of the ring is on screen (the surface's px): { x, y, w, h }. */
@@ -463,7 +408,7 @@ class Display {
         if (p.tab != null) return ((this.chromeRec && this.chromeRec.tabRects) || []).find((q) => q.i === p.tab) || null;
         if (p.tgt) return { x: p.tgt.x * k + pl.ox, y: p.tgt.y * k + pl.oy, w: p.tgt.w * k, h: p.tgt.h * k };
         if (p.bar) { const b = this.buttons().find((q) => q.id === p.bar); return b ? { x: b.x - this.barOff - pl.x, y: pl.h - this.barH(), w: b.w, h: this.barH() } : null; }
-        if (p.scroll) { const hx = this.left() - pl.x; return { x: hx, y: this.headH(), w: pl.w - hx, h: pl.h - this.barH() - this.headH() }; }
+        if (p.scroll) { const hx = HMI.left - pl.x; return { x: hx, y: this.headH(), w: pl.w - hx, h: pl.h - this.barH() - this.headH() }; }
         return null;
     }
     /**
@@ -494,8 +439,6 @@ class Display {
         this.focusTab = p && p.tab != null ? p.tab : null;
         this.focused = p && p.bar ? p.bar : null;
         if (this.focused) this._scroll();
-        // the app hears which of its targets the controller is on (null: none), to bring it into view
-        if (this.onPageFocus && !this.sheet) try { this.onPageFocus(p && p.tgt ? p.tgt.key : null, this.pointing ? 'pointer' : undefined); } catch (e) { this.log.error('page focus', e); }
     }
 
     /**
@@ -504,19 +447,27 @@ class Display {
      */
     _touch(phase, x, y) {
         const inside = (r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+        // the app takes a whole gesture (ctx.onTouch: a dial or a slider under the finger): every move goes to it, and no
+        // tap, scroll or target follows from it
+        if (this.own() && this.onTouch && !this.sheet && (phase === 1 || this.touchTaken)) {
+            if (phase === 1) {
+                let took = false;
+                try { took = !!this.onTouch(1, x, y); } catch (e) { this.log.error('touch', e); }
+                this.touchTaken = took;
+                if (took) { this.ownDown = null; this.downAt = null; return; }
+            } else {
+                try { this.onTouch(phase, x, y); } catch (e) { this.log.error('touch', e); }
+                if (phase === 3) this.touchTaken = false;
+                return;
+            }
+        }
         if (this.own()) {
             const pl = this.place, sx = x * pl.scale + pl.ox, sy = y * pl.scale + pl.oy;
-            // the app takes the whole gesture (a stream under the page): screen px, phase 1 down, 2 move, 3 up
-            if (this.onTouch && this.onTouch(phase, sx, sy)) return;
             const bar = sy >= pl.h - this.barH() ? this.buttons().find((b) => sx >= b.x - this.barOff - pl.x && sx < b.x - this.barOff - pl.x + b.w) : null;
             // the header's tabs (Settings among them) work over a sheet too
             const tab = !bar && (this.tabs || []).find(inside);
             const tgt = !bar && !tab && !this.sheet ? (this.pageTargets || []).find(inside) : null;
             const key = bar ? 'bar:' + bar.id : tab ? 'tab:' + tab.i : tgt ? 'tgt:' + tgt.key : this.sheet ? 'sheet:' + (this.sheetTargets || []).findIndex(inside) : null;
-            // a target that tells a tap from a long press (cv.target's hold): its down and its let go, not run
-            if (phase === 3 && this.holdTgt) { const h = this.holdTgt, on = !this.dragging && key === this.ownDown; this.holdTgt = null; this.dragging = false; this.ownDown = null; this._hold(h, false, on); return; }
-            if (phase === 1 && tgt && tgt.hold && !this.sheet) { this.ownDown = key; this.downAt = { x, y }; this.lastX = x; this.lastY = y; this.dragging = false; this.holdTgt = tgt; this._hold(tgt, true); return; }
-            if (phase === 2 && this.holdTgt) { if (Math.abs(x - this.downAt.x) > 40 || Math.abs(y - this.downAt.y) > 40) this.dragging = true; return; }
             if (phase === 3 && this.dragging && !this.sheet) { this.dragging = false; this.ownDown = null; return; }
             if (phase === 3 && !this.dragging && key && key === this.ownDown && (tab || tgt)) {
                 this.ownDown = null;
@@ -529,15 +480,7 @@ class Display {
                 return;
             }
             // a finger moved on a sheet: its list follows (no tap then)
-            if (phase === 1) { this.ownDown = key; this.downAt = { x, y }; this.lastX = x; this.lastY = y; this.dragging = false; } else if (phase === 2) {
-                if (!this.sheet && this.onSwipe && !bar && !tab && this.downAt) {
-                    if (!this.dragging && Math.abs(x - this.downAt.x) > 14) this.dragging = true;
-                    if (this.dragging) {
-                        let moved = false;
-                        try { moved = !!this.onSwipe(this.lastX - x); } catch (e) { this.log.error('swipe', e); }
-                        if (moved) this._next();
-                    }
-                }
+            if (phase === 1) { this.ownDown = key; this.downAt = { x, y }; this.lastY = y; this.dragging = false; } else if (phase === 2) {
                 if (!this.sheet && this.pageScroll && this.onScroll && !bar && !tab && this.downAt) {
                     if (!this.dragging && Math.abs(y - this.downAt.y) > 14) this.dragging = true;
                     if (this.dragging) this._scrollBy(this.lastY - y);
@@ -546,7 +489,7 @@ class Display {
                     if (!this.dragging && Math.abs(y - this.downAt.y) > 14) this.dragging = true;
                     if (this.dragging) { this.sheet.scroll(this.lastY - y); this._paintSheet(); }
                 }
-                this.lastX = x; this.lastY = y;
+                this.lastY = y;
             } else if (phase === 3) {
                 const was = this.ownDown;
                 this.ownDown = null;
@@ -578,15 +521,18 @@ class Display {
         const pl = this.place;
         const logical = (q) => (r ? q : { i: q.i, x: (q.x - pl.ox) / pl.scale, y: (q.y - pl.oy) / pl.scale, w: q.w / pl.scale, h: q.h / pl.scale });
         this.tabs = (rects || []).map(logical);
-        const W = pl.w, hx = this.left() - pl.x, by = pl.h - this.barH();
+        const W = pl.w, hx = HMI.left - pl.x, by = pl.h - this.barH();
+        // the header as far as the HMI's status corner shows through it (iDrive 7); iDrive 8 has none in the
+        // app's area: the whole row is the app's, as a tap there must not count as the HMI's (mgu-render closes)
+        const he = HMI.status.h ? this.headEnd : W;
         if (this.own()) {
             // header (tabs), page and the slim bar: the back column and the status corner stay the HMI's
-            this.gpu.claim([{ x: hx, y: 0, w: this.headEnd - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: pl.h - this.headH() }].map(logical));
+            this.gpu.claim([{ x: hx, y: 0, w: he - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: pl.h - this.headH() }].map(logical));
             return;
         }
         if (!this.onTab || this.tabs.length < 2) { this.gpu.claim([]); return; }
         this.gpu.claim(r ? [{ x: 0, y: 0, w: r.w, h: r.h }]
-            : [{ x: hx, y: 0, w: this.headEnd - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: by - this.headH() }].map(logical));
+            : [{ x: hx, y: 0, w: he - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: by - this.headH() }].map(logical));
     }
 
     /** GPU path gone (or off): the HMI's own image shows again - push a frame now. */
@@ -605,7 +551,7 @@ class Display {
             Promise.resolve(L.softImage(L.name, cv)).catch(() => {});
         }
         this._hmiBar();
-        this._next();
+        this.tickHandlers.forEach((fn) => fn());
         this.layoutKey = null;
         this._layoutChanged();
     }
@@ -624,23 +570,32 @@ class Display {
         return LAYOUTS.indexOf(v) >= 0 ? v : 'full';
     }
 
+    /** The app's area on a screen with one (iDrive 8): the renderer's (X_READY), when it is a sane one, else h.area. */
+    _area(h) {
+        const a = this.gpu && this.gpu.area;
+        return a && a.w >= 1000 && a.h >= 400 && a.x >= 0 && a.y >= 0 && a.x + a.w <= h.screen.w && a.y + a.h <= h.screen.h ? a : h.area;
+    }
+
     /** Renderer placement for the current layout. */
     _place() {
         if (!this.gpu || !this.gpu.ready) return;
         const scr = this.gpu.screen, v = this.layout();
+        HMI = geometryFor(scr);
         let pl;
-        if (v === 'standard' || scr.w !== HMI.screen.w || scr.h !== HMI.screen.h) {
-            pl = { x: HMI.img.x, y: HMI.img.y, w: HMI.img.w, h: HMI.img.h, scale: 1, ox: 0, oy: 0, full: false };
+        // iDrive 8 has only the full layout (no HMI page box of iDrive 7's size to sit in)
+        if ((v === 'standard' && HMI === HMI7) || scr.w !== HMI.screen.w || scr.h !== HMI.screen.h) {
+            pl = { x: HMI7.img.x, y: HMI7.img.y, w: HMI7.img.w, h: HMI7.img.h, scale: 1, ox: 0, oy: 0, full: false };
         } else {
-            // the surface covers the whole screen, so the HMI's own bar can't show under the back
-            // arrow column; the page content goes right of that column
-            const w = scr.w - this.left(), h = scr.h, src = FULL.src;
+            // iDrive 7: the surface covers the whole screen, so the HMI's own bar can't show under the back
+            // arrow column; the page content goes right of that column. iDrive 8: the area under its status bar
+            const a = HMI.area ? this._area(HMI) : { x: 0, y: 0, w: scr.w, h: scr.h };
+            const w = a.w - HMI.left, h = a.h, src = FULL.src;
             const ah = h - this.headH() - this.barH();
             const s = Math.floor(Math.min(w / src.w, ah / src.h) * 1000) / 1000;
             pl = {
-                x: 0, y: 0, w: scr.w, h, full: true,
+                x: a.x, y: a.y, w: a.w, h, full: true,
                 scale: s,
-                ox: this.left() + Math.round((w - src.w * s) / 2 - src.x * s),
+                ox: HMI.left + Math.round((w - src.w * s) / 2 - src.x * s),
                 oy: Math.round(this.headH() + (ah - src.h * s) / 2 - src.y * s),
             };
             // no bar under the page (the kit's, emptied): a page that reaches down (its panels, a sheet: it reads
@@ -660,17 +615,6 @@ class Display {
                     if (this.reaches) pl.oy = pl.oyTop;     // as the last frame was (it may draw in screen pixels, r.place)
                 }
             }
-            // "fill": the page's whole canvas is the screen (its 1600 across the 1920), drawn from the top-left
-            // corner; extra = the logical px it has below its 520
-            if (this.fill()) {
-                const k = scr.w / PAGE.w;
-                // touchX: where the app's taps start - 0 when every renderer lets it claim the back column, else HMI.left
-                // (a tap there would reach the HMI and close the app, so the page keeps its targets out of it)
-                const edge = leftEdge(scr.w, null, null, scr.h);
-                Object.assign(pl, { scale: k, ox: 0, oy: 0, extra: Math.floor(h / k - PAGE.h), touchX: edge.full ? 0 : HMI.left });
-                delete pl.oyMid; delete pl.oyTop;
-                if (edge.why !== this.edgeWhy) { this.edgeWhy = edge.why; this.log.info('display: taps from x ' + pl.touchX + ' (' + edge.why + ')'); }
-            }
         }
         this.place = pl;
         this.gpu.place(pl);
@@ -685,7 +629,7 @@ class Display {
         if (key !== this.layoutKey) { this.layoutKey = key; this._layoutChanged(); }
     }
     /** Apps that draw only on changes draw again: the last frame has the old layout (bar, header, place). */
-    _layoutChanged() { this.wake(); this.layoutHandlers.forEach((fn) => { try { fn(); } catch (e) { this.log.error('layout', e); } }); }
+    _layoutChanged() { this.layoutHandlers.forEach((fn) => { try { fn(); } catch (e) { this.log.error('layout', e); } }); }
 
     /** No bar under the page: one that reaches down (it read the recorder's extra) starts as over the slim bar, any other is centred. */
     _reach(reaches) {
@@ -701,10 +645,7 @@ class Display {
     /** the screen is up and not covered by an HMI popup */
     _shown() {
         // the HMI's settings screen over ours (no drawn settings: another renderer, software): it shows, not our picture
-        // and none of our other screens in front of it (RideTube's Search menu, which the HMI's stack lists over it)
-        const top = this.ui.topScreen ? this.ui.topScreen() : null;
-        return this.ui.isVisible(this.screen.name) && !this.ui.isVisible('SETTINGS') && (!this.ui.hasFocus || this.ui.hasFocus(this.screen.name))
-            && (top === null || top === this.screen.name);
+        return this.ui.isVisible(this.screen.name) && !this.ui.isVisible('SETTINGS') && (!this.ui.hasFocus || this.ui.hasFocus(this.screen.name));
     }
 
     _syncVisible() {
@@ -789,15 +730,6 @@ class Display {
                     reaches: r.extraUsed,
                 };
                 out = this._compose();
-            } else if (this.place.full && this.own() && this.screen.chrome !== false) {
-                // no header over it (RideTube's video player): kept all the same, so the touchpad's pointer shows over it
-                // and moves without waiting for the app's next frame (_repaint)
-                this.app = {
-                    name, softImage, w: r.w, h: r.h, textScale: r.textScale, words: new Uint32Array(r.words()),
-                    atlases: new Set(r.atlases), ramps: new Set(r.ramps), layersUsed: new Set(r.layersUsed || []), images: new Set(r.images || []), tabs: null,
-                    reaches: r.extraUsed, bare: true,
-                };
-                out = this._compose();
             } else { this.app = null; this._reach(r.extraUsed); }
             this._send(name, out, softImage, false);
             if (this.place.full && r.chrome) this._claimTabs(this.chromeRec.tabRects, null);
@@ -826,9 +758,7 @@ class Display {
         // unchanged frame (parked car, steady values): nothing to send - but at least one a
         // second, the renderer hides an app that goes quiet for 3 s (hung app over the HMI)
         const now = Date.now();
-        const same = !force && this.lastWords && this.lastWords.length === w.byteLength && Buffer.from(w.buffer, w.byteOffset, w.byteLength).equals(this.lastWords);
-        if (same && now - this.lastSent < 1000) return;
-        if (!same) this.changes++;                       // (the keepalive resend is no change)
+        if (!force && this.lastWords && now - this.lastSent < 1000 && this.lastWords.length === w.byteLength && Buffer.from(w.buffer, w.byteOffset, w.byteLength).equals(this.lastWords)) return;
         this.lastSent = now;
         this.gpu.frame(out);
         this.lastWords = Buffer.from(Buffer.from(w.buffer, w.byteOffset, w.byteLength));
@@ -845,9 +775,9 @@ class Display {
         a.atlases.forEach((x) => o.atlases.add(x)); a.ramps.forEach((x) => o.ramps.add(x));
         if (a.images) a.images.forEach((x) => o.images.add(x));
         if (a.layersUsed.size) { o.layersUsed = o.layersUsed || new Set(); a.layersUsed.forEach((x) => o.layersUsed.add(x)); }
-        o.chrome = a.bare ? null : { tabs: a.tabs };
+        o.chrome = { tabs: a.tabs };
         this._reach(a.reaches);             // (before _drawChrome: its focus marks follow the page)
-        if (a.bare) { o.xf(1, 0, 0).noclip(); this._drawPtr(o); o.xf(); } else this._drawChrome(o);
+        this._drawChrome(o);
         return o;
     }
 
@@ -858,7 +788,7 @@ class Display {
         const oy = this.place.oy;
         try { this._send(this.app.name, this._compose(), this.app.softImage, true); } catch (e) { this.log.warn('display: repaint ' + e); }
         // the page moved (a sheet closed over a centred page): its claims and tabs follow it
-        if (this.place.oy !== oy && this.chromeRec && !this.app.bare) this._claimTabs(this.chromeRec.tabRects, null);
+        if (this.place.oy !== oy && this.chromeRec) this._claimTabs(this.chromeRec.tabRects, null);
     }
 
     /** Remember the last frame: resent as keepalive, or drawn in software when the GPU goes. */
@@ -915,20 +845,20 @@ class Display {
         const tb = this.own() ? this._tabList() : r.chrome.tabs || { tabs: [], sel: -1, badges: [] };
         // compact header in the HMI strip's own black, only as wide as its name, tabs and badges:
         // right of it the HMI's strip shows through (radio station, phone signal, status icons)
-        const hx = this.left() - pl.x, whole = this.whole(), fill = this.fill();
-        const end = fill ? 0 : G.header(c, Object.assign({}, t, { bg: HMI.headBg }), hx, 0, (whole ? W : HMI.status.x - pl.x) - hx, FULL.headH,
+        const hx = HMI.left - pl.x;
+        const end = G.header(c, Object.assign({}, t, { bg: HMI.headBg }), hx, 0, HMI.status.x - pl.x - hx, FULL.headH,
             this.screen.title || this.spec.title, tb.tabs, tb.sel, tb.badges, true, true);
         // the HMI's own title is in the strip under the header: a narrower header (a sheet: no tabs) stays
         // as wide as the app's widest, so none of that title shows beside it
-        if (!this.sheet && !fill) this.headMax = Math.max(this.headMax || 0, end);
-        // and never narrower than that title itself (HMI font, measured: YouTube's ends at x 305), else its tail
-        // shows right of a short header with no tabs
-        const hmiTitle = hx + 20 + c.textWidth(this.screen.title || this.spec.title || '', HMI.btn.size, { font: 'label' }) * HMI.btn.k + 24;
-        const sx = this.headEnd = whole || fill ? W : Math.min(HMI.status.x - pl.x, Math.ceil(Math.max(end, this.headMax || 0, hmiTitle)));
-        if (sx > end && !fill) { c.fillRect(end, 0, sx - end, FULL.headH - 2, HMI.headBg); c.fillRect(end, FULL.headH - 2, sx - end, 2, G.withAlpha('#ffffff', 0.22)); }
+        if (!this.sheet) this.headMax = Math.max(this.headMax || 0, end);
+        const sx = this.headEnd = Math.min(HMI.status.x - pl.x, Math.ceil(Math.max(end, this.headMax || 0)));
+        if (sx > end) { c.fillRect(end, 0, sx - end, FULL.headH - 2, HMI.headBg); c.fillRect(end, FULL.headH - 2, sx - end, 2, G.withAlpha('#ffffff', 0.22)); }
         // the tab the controller is on (the kit holds it: Display._ccu)
         const ft = this.focusTab != null && (!this.sheet || this.sheetHead) && (c.tabRects || []).find((q) => q.i === this.focusTab);
-        if (ft) c.strokeRoundRect(ft.x + 4, ft.y + 10, ft.w - 8, ft.h - 20, 10, 2, t.sel || t.accent);
+        if (ft) {
+            c.strokeRoundRect(ft.x + 1, ft.y + 7, ft.w - 2, ft.h - 14, 12, 5, G.withAlpha(t.sel || t.accent, 0.28));
+            c.strokeRoundRect(ft.x + 4, ft.y + 10, ft.w - 8, ft.h - 20, 10, 2.5, t.sel || t.accent);
+        }
         // the page button (or row) the controller is on, and one just pressed
         const k = pl.scale, onPage = (key) => !this.sheet && key && (this.pageTargets || []).find((q) => 'tgt:' + q.key === key);
         const pt = onPage(this.focusKey), pp = Date.now() - this.pressedT < 300 && onPage(this.pressed);
@@ -938,12 +868,16 @@ class Display {
         const sb = this.focusKey === 'scroll' && !this.sheet && this.pageScroll;
         if (sb === true) c.strokeRoundRect(hx + 6, FULL.headH + 6, W - hx - 12, H - this.barH() - FULL.headH - 12, 14, 3, G.withAlpha(t.sel || t.accent, 0.8));
         else if (sb && sb.bar) c.roundRect((sb.bar.x - 2) * k + pl.ox, sb.bar.y * k + pl.oy, (sb.bar.w + 4) * k, sb.bar.h * k, (sb.bar.w / 2 + 2) * k, t.sel || t.accent);
-        if (pt) c.strokeRoundRect(pt.x * k + pl.ox - 5, pt.y * k + pl.oy - 5, pt.w * k + 10, pt.h * k + 10, (pt.r != null ? pt.r : pt.h / 2) * k + 5, 3, t.sel || t.accent);
-        // the strip's bottom edge continues under the see-through part
-        if (!fill) {
-            c.fillRect(sx, 0, W - sx, FULL.headH, HMI.headBg);
-            c.fillRect(sx, FULL.headH - 2, W - sx, 2, G.withAlpha('#ffffff', 0.22));
+        // the controller's mark: a white ring in a halo of the theme's colour (clear on a filled button too), the button lifted a little
+        if (pt) {
+            const S = t.sel || t.accent, fx = pt.x * k + pl.ox, fy = pt.y * k + pl.oy, fw = pt.w * k, fh = pt.h * k, fr = (pt.r != null ? pt.r : pt.h / 2) * k;
+            c.roundRect(fx, fy, fw, fh, fr, G.withAlpha('#ffffff', 0.08));
+            c.strokeRoundRect(fx - 8, fy - 8, fw + 16, fh + 16, fr + 8, 6, G.withAlpha(S, 0.55));
+            c.strokeRoundRect(fx - 4, fy - 4, fw + 8, fh + 8, fr + 4, 2.5, '#ffffff');
         }
+        // the strip's bottom edge continues under the see-through part
+        c.fillRect(sx, 0, W - sx, FULL.headH, HMI.headBg);
+        c.fillRect(sx, FULL.headH - 2, W - sx, 2, G.withAlpha('#ffffff', 0.22));
         // slim bar: each label over its HMI button
         const by = H - this.barH();
         const btns = this.buttons().map((b) => ({ id: b.id, label: b.label, x: b.x - this.barOff - pl.x, w: b.w }));
@@ -953,32 +887,10 @@ class Display {
         // the HMI's status icons and its back arrow column (home button, back arrow) show through;
         // the column under them is covered, so the HMI's own bar doesn't show at the bottom left, nor the
         // mark the HMI draws above it when its bar is wider than the screen (eDrive's "Reset drive totals")
-        // ("hmi": false: none of the HMI shows; its column still takes the taps there, so the same two
-        // buttons are drawn where its home and back arrow are)
-        if (whole && hx > 0) {
-            c.fillRect(0, 0, hx, FULL.headH, HMI.headBg);
-            c.fillRect(0, FULL.headH, hx, H - FULL.headH - this.barH(), this.screen.bg || t.bg);   // (the page's own colour)
-            c.fillRect(0, FULL.headH - 2, hx, 2, G.withAlpha('#ffffff', 0.22));
-            const x = 44 - pl.x, y = 42 - pl.y;
-            c.quad([[x, y - 16], [x + 17, y - 1], [x - 17, y - 1], [x, y - 16]], '#ffffff');
-            c.fillRect(x - 12, y - 3, 24, 18, '#ffffff'); c.fillRect(x - 4, y + 6, 8, 9, HMI.headBg);
-            c.polyline([[60 - pl.x, 380 - pl.y], [42 - pl.x, 398 - pl.y], [60 - pl.x, 416 - pl.y]], 5, '#ffffff');
-        } else {
-            c.clip(sx, 0, W - sx, HMI.status.h).clear(0).noclip();
-            if (hx > 0) c.clip(0, 0, hx, HMI.colEnd - pl.y).clear(0).noclip();
-        }
-        this._drawPtr(c);
-        drawCredit(c, W - 18, fill ? 17 : FULL.headH + 17);
+        c.clip(sx, 0, W - sx, HMI.status.h).clear(0).noclip();
+        if (hx > 0) c.clip(0, 0, hx, HMI.colEnd - pl.y).clear(0).noclip();
+        drawCredit(c, W - 18, FULL.headH + 17);
         r.xf(1, 0, 0).append(c).xf();
-    }
-
-    /** the touchpad's pointer: a white dot in a soft halo (c in the surface's px) */
-    _drawPtr(c) {
-        if (!this.ptrShown()) return;
-        const p = this.ptr;
-        c.circle(p.x, p.y, 22, G.withAlpha('#ffffff', 0.18));
-        c.circle(p.x, p.y, 11, G.withAlpha('#000000', 0.45));
-        c.circle(p.x, p.y, 8, '#ffffff');
     }
 
     /** A bar button's text changed (ui.text): its width, and so the bar's layout, follow. */
@@ -1015,25 +927,13 @@ class Display {
         // the kit's bar with nothing left on it (its buttons on the page, Settings a tab): no bar
         return this.ownable() && !this.buttons().length ? 0 : FULL.barH;
     }
-    /** Leave bar button id out where the kit runs the screen (the app draws it on the page there); hide = false: back in. */
-    hideButton(id, hide) {
-        if ((hide !== false) === this.ownHidden.has(id)) return;
-        if (hide === false) this.ownHidden.delete(id); else this.ownHidden.add(id);
-        this._btns = null;
+    /** Leave bar button id out where the kit runs the screen (the app draws it on the page there). */
+    hideButton(id) {
+        this.ownHidden.add(id); this._btns = null;
         if (this.place) this._place();
     }
-    /** "hmi": false (the screen's spec): the kit's header and column cover the HMI's title strip, status icons and back column too. */
-    whole() { return !!(this.screen && this.screen.hmi === false && this.place && this.place.full); }
     /** Header height: 0 for "chrome": false (the app draws the whole screen itself, e.g. a game). */
-    headH() { return this.screen && (this.screen.chrome === false || this.fill()) ? 0 : FULL.headH; }
-    /**
-     * "fill": true (the screen's spec, with "hmi": false): the page alone on the whole screen, as a video
-     * would be - no header (no tabs: Settings is the app's to open), no back column (the controller's BACK
-     * and the hardware buttons leave), the page scaled to the screen's width.
-     */
-    fill() { return !!(this.screen && this.screen.fill === true && this.screen.hmi === false); }
-    /** Where the page starts: right of the HMI's back arrow column, or at 0 for "fill". */
-    left() { return this.fill() ? 0 : HMI.left; }
+    headH() { return this.screen && this.screen.chrome === false ? 0 : FULL.headH; }
 
     /**
      * The HMI's bar buttons in screen pixels, unscrolled: [{ id, label, x, w }]. Where the kit runs
@@ -1057,12 +957,7 @@ class Display {
     }
 
     onTick(fn) { this.tickHandlers.push(fn); }
-    /** Input came (touch, controller, bar, sheet, scrolling, layout): loops waiting on a still page draw at full speed again. */
-    onWake(fn) { this.wakeHandlers.push(fn); }
-    wake() { this.wakeHandlers.forEach((fn) => { try { fn(); } catch (e) { this.log.error('wake', e); } }); }
-    /** Not a renderer tick: the app's next frame now, at full speed. */
-    _next() { this.wake(); this.tickHandlers.forEach((fn) => fn()); }
     onLayout(fn) { this.layoutHandlers.push(fn); }
 }
 
-module.exports = { Display, HMI, FULL };
+module.exports = { Display, HMI: HMI7, HMI7, HMI8, FULL };

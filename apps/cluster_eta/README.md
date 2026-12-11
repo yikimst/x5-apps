@@ -1,7 +1,7 @@
 # cluster_eta
 
-- 버전 0.1.51
+- 버전 0.1.52
 
-## 0.1.51
+## 0.1.52
 
-- 키트 런타임을 RideTube의 것으로 맞췄습니다(display, canvas, gauges, mgu, record, renderd, sheet, signals, qr, fonts, parked 등 공용 파일, 새로 loop, life, toucharea). 앱 코드는 그대로이고 빌드 확인만 했습니다.
+- 공용 런타임 변경(0.6.89 등)을 되돌렸습니다. 내용은 0.6.88과 같고, 스토어가 이미 올라간 버전을 업그레이드로 받도록 버전만 올렸습니다.

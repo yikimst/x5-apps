@@ -230,6 +230,6 @@ main.js drawFrame ─> screen.js(screens.js 그리기) ─> renderd.js(RenderCli
 - 0.2.0: ntfy.sh 방식으로 전환 (인바운드 수신 폐기), yt-dlp로 직링크 추출, 재생 파이프라인 (FFmpeg 소프트웨어 디코딩, MGVF 프레임 파일, VIDEO 연산).
 - 이전: 8765 수신 방식 (uplink 방화벽에 막힘).
 
-## 0.2.2
+## 0.2.3
 
-- 키트 런타임을 RideTube의 것으로 맞췄습니다(display, canvas, gauges, mgu, record, renderd, sheet, signals, qr, fonts, parked 등 공용 파일, 새로 loop, life, toucharea). 앱 코드는 그대로이고 빌드 확인만 했습니다.
+- 공용 런타임 변경(0.6.89 등)을 되돌렸습니다. 내용은 0.6.88과 같고, 스토어가 이미 올라간 버전을 업그레이드로 받도록 버전만 올렸습니다.
