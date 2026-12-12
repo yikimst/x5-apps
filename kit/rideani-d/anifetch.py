@@ -1232,7 +1232,7 @@ def hls(a):
 # the first PES of either kind, so the video and the sound start at the same ms.
 
 TS_SIZE = 188
-CHUNK_MS = 60000         # 0.2.0 (was 12000): one minute; # 0.1.20: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound (was 6000)
+CHUNK_MS = 20000         # 0.1.75: twenty seconds (was 30000 in 0.1.74, 60000 before); # 0.2.0 (was 12000); # 0.1.20: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound (was 6000)
 TS_WAIT_MAX = 32 << 20   # video held while no sound has come (bytes): past it the stream has no sound we read
 TS_CLOCK = 90000
 TS_VIDEO, TS_AAC = 0x1B, 0x0F
@@ -2052,7 +2052,8 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
             emit(ev='note', msg=f'segment {k} of {nseg} in {time.time() - _t0:.1f} s')   # 0.1.54
             # 0.1.62: the preparing percent: the segments received so far against those the first chunk needs
             emit(ev='seg', got=k + 1, need=(plan[0]['seg_end'] if plan else nseg),
-                 frm=plan[c]['p_start'], to=plan[c]['p_start'] + plan[c]['p_dur'])   # 0.1.70: the chunk being fetched, for its percent
+                 frm=plan[c]['p_start'], to=plan[c]['p_start'] + plan[c]['p_dur'],
+                 at=(cur_v[-1][0] if cur_v else plan[c]['p_start']))   # 0.1.70: the chunk being fetched and how far it is (0.1.72: the fetcher's own position, not the daemon's fetchedMs)
             if last:
                 split.flush()
             items = list(zip(split.take(), split.take_seg()))
