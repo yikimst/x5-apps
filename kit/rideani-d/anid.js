@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.65';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.66';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1186,11 +1186,22 @@ Daemon.prototype.certTime = function () {
 };
 // 0.1.32: the picture or sound needs the chunk that holds ms, and it is not cut yet: the fetch moves there (its own
 // "seek <ms>" line; the fetch drops what it collected for the chunk before). The wait for it (waitFull) ends when it comes.
+// 0.1.66: the fetch's play position: the streaming fetcher holds at 120 s ahead of "pos" (it had none: 0, so it stopped at
+// 121998 ms and the next chunk never came). Sent at events only (a new fetch, a seek, a chunk boundary), not on a timer.
+Daemon.prototype.sendFetchPos = function (at) {
+    const f = this.fetcher;
+    if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) return;
+    const live = this.state === 'playing' && !this.paused && !this.headWait && !this.nextWait;
+    const ms = at !== undefined ? Math.max(0, Math.round(at)) : Math.max(0, Math.round(this.elapsed + (live ? Date.now() - this.lastTickAt : (this.nextWait ? this.chunkEnd - this.elapsed : 0))));
+    this.posSent = ms;
+    try { f.stdin.write('pos ' + ms + '\n'); } catch (e) { /* it ended */ }
+};
 Daemon.prototype.fetchSeek = function (ms) {
     const f = this.fetcher;
     if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) return;
     { const cl = (this.cur && this.cur.chunks) || [], kk = cl.length ? chunkAt(cl, Math.max(0, ms)) : null; this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + (kk ? ' -> chunk ' + kk.i + ' done ' + !!cl[kk.i].done : '')); }   // 0.1.54   // 0.1.40
     try { f.stdin.write('seek ' + Math.max(0, Math.floor(ms)) + '\n'); } catch (e) { /* it ended */ }
+    this.sendFetchPos();
 };
 Daemon.prototype.spawnFetchUid = function (cmd, args, stdin, extraEnv) {
     const ids = this.opts.noSetuid ? {} : { uid: this.uid(), gid: this.uid() };
@@ -2030,6 +2041,7 @@ Daemon.prototype.chunkCovers = function (ms) {
 // 0.1.25: a report that comes while a switch is under way is kept (boundaryDue) and taken when the switch ends (dueBoundary);
 // it used to be dropped there, and then nothing else moved the sound on: the picture went on and the sound stopped
 Daemon.prototype.onChunkEnd = function (rec) {
+    this.sendFetchPos();   // 0.1.66: a chunk boundary: the fetch's play position moves on
     if (!this.cur || !isLib(this.cur.id)) return undefined;
     if (!this.chunkRec || rec !== this.chunkRec) { this.log('chunk_end ' + rec + ': not the playing chunk (' + this.chunkRec + ')'); return undefined; }
     if (this.switching || this.paused) { this.boundaryDue = rec; this.log('chunk_end ' + rec + ': kept until ' + (this.switching ? 'the switch ends' : 'the resume')); return undefined; }
@@ -2162,7 +2174,7 @@ Daemon.prototype.libBoundary = async function () {
         if (this.fullReady) return undefined;
         // 0.1.47: a chunk video: the next chunk (its picture and sound together) is awaited without pausing the sound
         // path's own pause; onChunk resumes the boundary when it is cut. The fetch is not asked to seek here.
-        if (this.chunkMode()) { this.nextWait = true; this.nextPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.checkBuffering(); return undefined; }
+        if (this.chunkMode()) { this.nextWait = true; this.nextPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.sendFetchPos(); this.checkBuffering(); return undefined; }
         // 0.1.43: no seek at a chunk boundary: the fetch runs on through the chunks in order (the boundary's seek to the
         // chunk's end landed in a finished chunk and stalled the picture). Only a user's seek asks the fetch for a place
         return this.waitFull(this.elapsed);
@@ -2423,6 +2435,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         const child = this.spawnJob(this.hlsJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin() });
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
+        this.sendFetchPos();   // 0.1.66: where the play is now (the fetch starts at it)
         this.preparing = id;
         this.fetchedMs = stream ? startMs : 0;
         if (stream) { c.stream = true; c.lowMs = startMs; c.fedMax = startMs; }
@@ -2893,6 +2906,8 @@ Daemon.prototype.onTime = function (v) {
     if (!this.ticking || !v || typeof v.elapsed !== 'number') return;
     if (!(v.total > 1)) return; // {elapsed:0,total:1} right after playFile
     if (this.cur && isLib(this.cur.id)) v = Object.assign({}, v, { elapsed: v.elapsed + (this.chunkBase || 0) });   // 0.1.15: the chunk's own clock, on the video's
+    // 0.1.66: the fetch's play position follows the player's clock every 5 s, video on or off (no timer: the clock's own ticks)
+    if (this.cur && isLib(this.cur.id) && Math.abs(v.elapsed - (this.posSent || 0)) >= 5000) this.sendFetchPos(v.elapsed);
     if (this.tickWaiter) { this.tickWaiter(); return; } // resume(): the restarted file plays, its setTime can follow
     if (this.replayingNow()) return; // replayAt: the file restarts at 0, our setTime is still to come
     if (this.switching) return; // the restart's times
