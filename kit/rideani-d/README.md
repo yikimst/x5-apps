@@ -970,3 +970,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 청크 경계에서 fetch에 seek를 보내지 않는다 (`libBoundary`). 다음 청크가 아직 없으면 fetch는 순서대로 계속 받는 중이므로 seek가 필요 없다. 0.1.32 이후 경계 seek가 끝난 청크 안을 가리켜 정지를 만들었다. 사용자 seek만 fetch에 위치를 요청한다.
 - 검증: 차에서 아직 안 함.
 
+## 0.1.44
+
+- 변경 없음(코드). anidec 바이너리를 다시 빌드해 `build/anidec`을 새로 넣었다 (0.1.43 소스와 같은 C++).
+- 검증: 차에서 아직 안 함.
+
