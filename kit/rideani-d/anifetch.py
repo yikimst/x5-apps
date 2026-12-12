@@ -2010,6 +2010,8 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
             _t0 = time.time()
             split.feed(get(urls[k]))
             emit(ev='note', msg=f'segment {k} of {nseg} in {time.time() - _t0:.1f} s')   # 0.1.54
+            # 0.1.62: the preparing percent: the segments received so far against those the first chunk needs
+            emit(ev='seg', got=k + 1, need=(plan[0]['seg_end'] if plan else nseg))
             if last:
                 split.flush()
             items = list(zip(split.take(), split.take_seg()))

@@ -158,8 +158,11 @@ int main(int argc, char **argv)
         take();
     };
 
-    for (const Rec &r : recs) {
+    for (size_t i = 0; i < recs.size(); i++) {
+        const Rec &r = recs[i];
         if (!ok) break;
+        // 0.1.65: progress for the daemon (its log and the preparing ring): records done of all
+        if (i % 30 == 0) fprintf(stderr, "rideani-aniscaler: progress %zu %zu\n", i, recs.size());
         if (!dec.feed(data.data() + r.pos, r.size, sink, &err, /*end_of_au*/ true, /*picture*/ true, r.pts_ms)) {
             err = "decode: " + err;
             ok = false;

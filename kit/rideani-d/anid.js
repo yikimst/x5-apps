@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.61';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.65';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1711,7 +1711,11 @@ Daemon.prototype.anidecVersion = function () {
 };
 Daemon.prototype.sendState = function (pct) {
     this.buffering = this.isBuffering();
-    const o = { ev: 'state', state: this.state, pct: pct === undefined ? (this.state === 'preparing' ? this.pct || 0 : null) : pct,
+    // 0.1.63: the picture waits for the next chunk: the app shows the same loading ring as the first preparing, with the
+    // next chunk's progress (the daemon's own state stays playing)
+    const waitNext = this.state === 'playing' && !!this.nextWait;
+    const st = waitNext ? 'preparing' : this.state;
+    const o = { ev: 'state', state: st, pct: pct === undefined ? (waitNext ? this.nextPct || 0 : (this.state === 'preparing' ? this.pct || 0 : null)) : pct,
         id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, buffering: this.buffering,
         daemon: VERSION, anidec: this.anidecVersion() };
     if (this.ram && this.cur) o.stored = this.cur.stored || 'flash';   // WP8 (cap `stream`): where the playing video is held
@@ -2145,7 +2149,7 @@ Daemon.prototype.onChunk = function (c, m) {
     }
     if (this.cur === c && isLib(c.id) && k.rec_end) this.toYtdec('chunk ' + k.rec_end);   // anidec reports this boundary
     // 0.1.18: the wait is for the next chunk (at the current chunk's end), not for the current one's time
-    if (this.cur === c && (this.headWait || this.nextWait) && this.chunkCovers(this.chunkEnd)) { this.nextWait = false; this.libBoundary().catch((e) => this.log('chunk: ' + e)); }
+    if (this.cur === c && (this.headWait || this.nextWait) && this.chunkCovers(this.chunkEnd)) { this.nextWait = false; this.sendState(); this.libBoundary().catch((e) => this.log('chunk: ' + e)); }
 };
 // the end of the current chunk: the next one plays from here when it is there, else the picture waits for it
 // 0.1.18: no next chunk and all of them are there = the video's end: nothing to switch to (the player runs out).
@@ -2158,7 +2162,7 @@ Daemon.prototype.libBoundary = async function () {
         if (this.fullReady) return undefined;
         // 0.1.47: a chunk video: the next chunk (its picture and sound together) is awaited without pausing the sound
         // path's own pause; onChunk resumes the boundary when it is cut. The fetch is not asked to seek here.
-        if (this.chunkMode()) { this.nextWait = true; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.checkBuffering(); return undefined; }
+        if (this.chunkMode()) { this.nextWait = true; this.nextPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.checkBuffering(); return undefined; }
         // 0.1.43: no seek at a chunk boundary: the fetch runs on through the chunks in order (the boundary's seek to the
         // chunk's end landed in a finished chunk and stalled the picture). Only a user's seek asks the fetch for a place
         return this.waitFull(this.elapsed);
@@ -2318,22 +2322,46 @@ Daemon.prototype.libOrigin = function () { const c = this.lib().cfg; return c &&
 Daemon.prototype.onScale = function (c, child, m) {
     const n = Number(m.n), root = path.resolve(String(this.chunkDirFor(c) || ''));
     const answer = (line) => { this.log('scale ' + n + ': answer to the fetcher: ' + line); try { child.stdin.write(line + '\n'); } catch (e) { /* the fetcher ended */ } };
-    this.log('scale ' + n + ': request from the fetcher (' + (this.scaling && this.scaling.n === n ? 'replacing a transcode under way' : 'new') + ')');
+    this.log('scale ' + n + ': request from the fetcher');
+    // 0.1.64: one transcode per chunk at a time: a repeated request while it runs is only logged (two on the same files failed)
+    if (this.scaling && this.scaling.n === n) {
+        this.log('scale ' + n + ': still transcoding for ' + Math.round((Date.now() - this.scaling.t0) / 1000) + ' s, not starting another');
+        return;
+    }
     const good = (p, ext) => typeof p === 'string' && path.dirname(path.dirname(path.resolve(p))) === root &&
         path.basename(path.dirname(path.resolve(p))) === 'video' && /^\d{6}\.(h264|idx)$/.test(path.basename(p)) && path.extname(p) === ext;
     if (!this.scalerBin || !Number.isInteger(n) || !good(m.vpath, '.h264') || !good(m.ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
     const vpath = path.resolve(m.vpath), ipath = path.resolve(m.ipath), vo = vpath + '.s', io = ipath + '.s';
     if (path.basename(vpath, '.h264') !== path.basename(ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
     let err = '';
-    // 0.1.61: a request for the same chunk again replaces the transcode under way (never two on the same files)
-    if (this.scaling && this.scaling.n === n) { this.scaling.cancelled = true; try { this.scaling.proc.kill(); } catch (e) { /* done */ } }
     const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '800'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
-    const sc = this.scaling = { n: n, proc: proc, cancelled: false };
-    proc.stderr.on('data', (d) => { err = (err + d).slice(-300); });
+    const sc = this.scaling = { n: n, proc: proc, cancelled: false, t0: Date.now() };
+    // 0.1.64: a transcode that does not end in 150 s is killed: the answer is scale_fail, with the reason in the log
+    const killT = setTimeout(() => { if (this.scaling === sc) { this.log('scale ' + n + ': no end in 150 s, killed'); try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 150000);
+    proc.stderr.on('data', (d) => {
+        err = (err + d).slice(-300);
+        // 0.1.65: every line of the transcode's stderr goes to the log (warnings, errors); its progress lines
+        // move the preparing ring (the first chunk: 60..99 %; the next chunk while it is awaited)
+        String(d).split('\n').forEach((raw) => {
+            const line = raw.trim();
+            if (!line) return;
+            const g = /^rideani-aniscaler: progress (\d+) (\d+)/.exec(line);
+            if (!g) { this.log('scale ' + n + ': ' + line.slice(0, 200)); return; }
+            const frac = Math.min(1, Number(g[1]) / Math.max(1, Number(g[2])));
+            const p = Math.round(60 + 39 * frac);
+            if (this.nextWait && this.cur === c) this.nextPct = p;
+            else if (this.state === 'preparing') this.pct = p;
+            else return;
+            if (p - (sc.lastLog || 0) >= 10) { sc.lastLog = p; this.log('scale ' + n + ': ' + Math.round(frac * 100) + ' %'); }
+            this.sendState();
+        });
+    });
     const drop = () => { for (const f of [vo, io]) { try { fs.unlinkSync(f); } catch (e) { /* none */ } } };
     const fail = (why) => { drop(); answer('scale_fail ' + n + ' ' + String(why).replace(/\s+/g, ' ').slice(0, 300)); };
     proc.on('error', (e) => { if (this.scaling === sc) this.scaling = null; fail(e.message); });
     proc.on('close', (code) => {
+        clearTimeout(killT);
+        this.log('scale ' + n + ': the transcode ended (exit ' + code + ', ' + Math.round((Date.now() - sc.t0) / 1000) + ' s)');
         if (this.scaling === sc) this.scaling = null;
         if (sc.cancelled) { drop(); return; }
         if (code !== 0) { fail(err.trim() || 'exit ' + code); return; }
@@ -2467,7 +2495,13 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 if (m.title) this.cur.title = String(m.title);
                 if (m.duration_s > 0) this.cur.durationMs = m.duration_s * 1000;
                 if (Array.isArray(m.chapters)) this.cur.chapters = m.chapters;
-            } else if (m.ev === 'audio') pct(0.7 * (Number(m.pct) || 0));
+            } else if (m.ev === 'seg') {   // 0.1.62: segments received (0..60 %, the transcode is the rest); 0.1.63: while the next chunk is awaited, its progress
+                if (this.nextWait && this.cur === c) {
+                    this.nextPct = Math.max(0, Math.min(59, Math.round(60 * (this.fetchedMs - this.chunkEnd) / 60000)));
+                    this.sendState();
+                } else pct(60 * Number(m.got) / Math.max(1, Number(m.need)));
+            }
+            else if (m.ev === 'audio') pct(0.7 * (Number(m.pct) || 0));
             else if (m.ev === 'audio_head' && Number(m.ms) > 0) { if (head === null) { head = Number(m.ms); pct(70); } this.log('fetch: audio head ' + Number(m.ms) + ' ms'); }
             else if (m.ev === 'audio_ready') {
                 this.log('fetch: audio ready');

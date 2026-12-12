@@ -43,3 +43,9 @@
 - 고친 것: `MFXInitEx`, `MFXVideoENCODE_Init`에서 음수만 실패로 보고, 양수는 stderr에 경고를 남기고 진행합니다.
 - 확인: `make check`(-Wall -Wextra -Werror) 통과. 실제 바이너리는 아직 빌드하지 않았습니다. `sh build.sh`(Docker)로 빌드한 뒤 rideani-d를 0.1.60으로 묶어 차에 설치해야 합니다.
 - 차에서 아직 확인하지 않았습니다. 13번 청크가 SW 인코딩으로 넘어가면 속도가 느려질 수 있습니다.
+
+## 0.1.65
+
+- 진행률 줄을 추가했습니다: 30 레코드마다 `rideani-aniscaler: progress <done> <total>`을 stderr에 찍습니다.
+- 주의: 바이너리(build/rideani-aniscaler)는 아직 다시 빌드하지 않았습니다. Docker 빌드(build.sh)로 다시 만들어야 차에서 진행률이 보입니다.
+- 확인: make check 통과.
