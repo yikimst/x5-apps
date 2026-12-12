@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.66';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.68';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1198,7 +1198,7 @@ Daemon.prototype.sendFetchPos = function (at) {
 };
 Daemon.prototype.fetchSeek = function (ms) {
     const f = this.fetcher;
-    if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) return;
+    if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) { this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + ' not sent (' + (!f ? 'no fetcher' : 'not a library video') + ')'); return; }
     { const cl = (this.cur && this.cur.chunks) || [], kk = cl.length ? chunkAt(cl, Math.max(0, ms)) : null; this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + (kk ? ' -> chunk ' + kk.i + ' done ' + !!cl[kk.i].done : '')); }   // 0.1.54   // 0.1.40
     try { f.stdin.write('seek ' + Math.max(0, Math.floor(ms)) + '\n'); } catch (e) { /* it ended */ }
     this.sendFetchPos();
@@ -1724,9 +1724,11 @@ Daemon.prototype.sendState = function (pct) {
     this.buffering = this.isBuffering();
     // 0.1.63: the picture waits for the next chunk: the app shows the same loading ring as the first preparing, with the
     // next chunk's progress (the daemon's own state stays playing)
-    const waitNext = this.state === 'playing' && !!this.nextWait;
+    // 0.1.67: any wait for the picture or sound while playing (a skip, a chunk, the head) shows the same ring with the percent
+    if (!this.buffering) { this.bufFrom = null; this.bufPct = 0; } else if (this.bufFrom === null || this.bufFrom === undefined) this.bufFrom = this.elapsed;
+    const waitNext = this.state === 'playing' && this.buffering;
     const st = waitNext ? 'preparing' : this.state;
-    const o = { ev: 'state', state: st, pct: pct === undefined ? (waitNext ? this.nextPct || 0 : (this.state === 'preparing' ? this.pct || 0 : null)) : pct,
+    const o = { ev: 'state', state: st, pct: pct === undefined ? (waitNext ? this.bufPct || 0 : (this.state === 'preparing' ? this.pct || 0 : null)) : pct,
         id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, buffering: this.buffering,
         daemon: VERSION, anidec: this.anidecVersion() };
     if (this.ram && this.cur) o.stored = this.cur.stored || 'flash';   // WP8 (cap `stream`): where the playing video is held
@@ -2174,7 +2176,7 @@ Daemon.prototype.libBoundary = async function () {
         if (this.fullReady) return undefined;
         // 0.1.47: a chunk video: the next chunk (its picture and sound together) is awaited without pausing the sound
         // path's own pause; onChunk resumes the boundary when it is cut. The fetch is not asked to seek here.
-        if (this.chunkMode()) { this.nextWait = true; this.nextPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.sendFetchPos(); this.checkBuffering(); return undefined; }
+        if (this.chunkMode()) { this.nextWait = true; this.bufPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.sendFetchPos(); this.checkBuffering(); return undefined; }
         // 0.1.43: no seek at a chunk boundary: the fetch runs on through the chunks in order (the boundary's seek to the
         // chunk's end landed in a finished chunk and stalled the picture). Only a user's seek asks the fetch for a place
         return this.waitFull(this.elapsed);
@@ -2361,7 +2363,7 @@ Daemon.prototype.onScale = function (c, child, m) {
             if (!g) { this.log('scale ' + n + ': ' + line.slice(0, 200)); return; }
             const frac = Math.min(1, Number(g[1]) / Math.max(1, Number(g[2])));
             const p = Math.round(60 + 39 * frac);
-            if (this.nextWait && this.cur === c) this.nextPct = p;
+            if (this.isBuffering() && this.cur === c) this.bufPct = p;
             else if (this.state === 'preparing') this.pct = p;
             else return;
             if (p - (sc.lastLog || 0) >= 10) { sc.lastLog = p; this.log('scale ' + n + ': ' + Math.round(frac * 100) + ' %'); }
@@ -2509,8 +2511,8 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 if (m.duration_s > 0) this.cur.durationMs = m.duration_s * 1000;
                 if (Array.isArray(m.chapters)) this.cur.chapters = m.chapters;
             } else if (m.ev === 'seg') {   // 0.1.62: segments received (0..60 %, the transcode is the rest); 0.1.63: while the next chunk is awaited, its progress
-                if (this.nextWait && this.cur === c) {
-                    this.nextPct = Math.max(0, Math.min(59, Math.round(60 * (this.fetchedMs - this.chunkEnd) / 60000)));
+                if (this.isBuffering() && this.cur === c) {
+                    this.bufPct = Math.max(0, Math.min(59, Math.round(60 * (this.fetchedMs - (this.bufFrom || this.chunkEnd)) / 60000)));
                     this.sendState();
                 } else pct(60 * Number(m.got) / Math.max(1, Number(m.need)));
             }
@@ -2847,9 +2849,13 @@ Daemon.prototype.loopAgain = function () {
 };
 Daemon.prototype.seek = async function (ms) {
     ms = Math.max(0, Math.floor(Number(ms) || 0));
+    // 0.1.68: every skip says what it does (a skip that is dropped here left no trace before)
+    this.log('seek ' + ms + ': state ' + this.state + ', waiting ' + this.waiting() + ', next ' + !!this.nextWait + ', head ' + !!this.headWait + ', fetcher ' + !!this.fetcher + ', anidec ' + !!this.child);
     if (this.restart) { this.restart.ms = ms; this.restart.sought = true; } // the start under way ends there, not where it was left
-    if (this.waiting()) return;
-    if (this.state !== 'playing' && this.state !== 'paused') return;
+    // 0.1.68: a seek is taken in any state: while a start or a restart is under way it is the new place (restart.ms above);
+    // the start, the wait or the resume goes there. Nothing is dropped.
+    if (this.waiting()) { this.elapsed = ms; this.log('seek ' + ms + ': taken as the place of the restart under way'); return; }
+    if (this.state !== 'playing' && this.state !== 'paused') { this.elapsed = ms; this.log('seek ' + ms + ': taken in state ' + this.state + ' as the new place'); return; }
     if (this.total) ms = Math.min(ms, Math.max(0, this.total - 1000));
     this.elapsed = ms;
     this.lastProgress = Date.now(); this.played = 0;
