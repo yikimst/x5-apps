@@ -946,3 +946,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 환경변수 `MGU_ANI_REPORT_URL`, `MGU_ANI_REPORT_TOKEN`이 있으면 그 값을 씁니다.
 - 0.1.38의 `localhost` 기본값은 없앴습니다.
 
+## 0.1.40
+
+- 보고서에 fetch(조각 받기) 로그를 넣었습니다: 앞으로 가기·seek 요청, 소리 head/ready, 5초마다 받은 영상 위치, 완료.
+- 앱이 보내는 명령(play, pause, resume, seek, stop, quality, video, fill, loop 등)도 `app: <명령> ...` 줄로 기록합니다. 상태 조회(status, thumb, positions, auth_status)는 빼서 로그가 넘치지 않게 했습니다.
+- 목적: 멈춘 순간에 무엇을 받고 있었는지, 그때 앱이 무엇을 했는지 보고서로 확인하기 위함입니다.
+- 차에서 아직 확인하지 않았습니다.
+

@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.39';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.40';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1531,6 +1531,7 @@ Daemon.prototype.feedPos = function (ms, now) {
 Daemon.prototype.fetchSeek = function (ms) {
     const f = this.fetcher;
     if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) return;
+    this.log('fetch: seek ' + Math.max(0, Math.floor(ms)));   // 0.1.40
     try { f.stdin.write('seek ' + Math.max(0, Math.floor(ms)) + '\n'); } catch (e) { /* it ended */ }
 };
 Daemon.prototype.spawnFetchUid = function (cmd, args, stdin, extraEnv) {
@@ -2151,6 +2152,11 @@ Daemon.prototype.onLine = function (line) {
     try { m = JSON.parse(line); } catch (e) { return this.emit({ ev: 'error', msg: 'bad json' }); }
     if (!m || typeof m.cmd !== 'string') return this.emit({ ev: 'error', msg: 'no cmd' });
     this.usedAt = Date.now();
+    // 0.1.40: every command from the app goes in the log (not the polls: status, thumb, positions, auth_status)
+    if (['status', 'thumb', 'positions', 'auth_status'].indexOf(m.cmd) < 0) {
+        this.log('app: ' + m.cmd + (m.ms !== undefined ? ' ms=' + m.ms : '') + (typeof m.id === 'string' ? ' id=' + m.id : '') +
+            (m.quality !== undefined ? ' quality=' + m.quality : '') + (m.on !== undefined ? ' on=' + m.on : ''));
+    }
     if (typeof m.id === 'string') this.see(m.cmd === 'playlist' ? 'p' : m.cmd === 'channel' ? 'c' : 'v', m.id);
     switch (m.cmd) {
     case 'prefetch': return this.prefetch(m.id);
@@ -3722,8 +3728,9 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 if (m.duration_s > 0) this.cur.durationMs = m.duration_s * 1000;
                 if (Array.isArray(m.chapters)) this.cur.chapters = m.chapters;
             } else if (m.ev === 'audio') pct(0.7 * (Number(m.pct) || 0));
-            else if (m.ev === 'audio_head' && Number(m.ms) > 0) { if (head === null) { head = Number(m.ms); pct(70); } }
+            else if (m.ev === 'audio_head' && Number(m.ms) > 0) { if (head === null) { head = Number(m.ms); pct(70); } this.log('fetch: audio head ' + Number(m.ms) + ' ms'); }
             else if (m.ev === 'audio_ready') {
+                this.log('fetch: audio ready');
                 audio = true;
                 pct(70);
                 if (isLib(id)) this.fullReady = true;   // 0.1.15: all its chunks are there
@@ -3732,13 +3739,15 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             }
             else if (m.ev === 'video') {
                 this.fetchedMs = Number(m.ms) || 0;
+                // 0.1.40: the fetch's progress every 5 s of video in the log (where it is, for a stall report)
+                if (Math.floor(this.fetchedMs / 5000) !== this.fetchLogMark) { this.fetchLogMark = Math.floor(this.fetchedMs / 5000); this.log('fetch: video fetched to ' + this.fetchedMs + ' ms'); }
                 if (anidecAgain && this.child && this.ticking) { // the index begun again: a anidec reading it from the start, at the clock
                     anidecAgain = false;
                     this.killYtdec();
                     this.spawnYtdec(this.paused || this.headWait ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt));
                 }
                 if (audio || head !== null) pct(70 + 29 * Math.min(1, this.fetchedMs / this.opts.startVideoMs));
-            } else if (m.ev === 'done') done = true;
+            } else if (m.ev === 'done') { done = true; this.log('fetch: done'); }
             else if (m.ev === 'error') {
                 err = String(m.msg);
                 // "vp9: ..." = a VP9 stream it could not read: H.264 from now on (play fetches again at once)
