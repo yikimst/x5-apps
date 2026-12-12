@@ -34,7 +34,7 @@ d.ram = ram;
 console.log('test_chunk_ram: clearChunkRoots ok');
 
 // 3. scalerArgs: the aniscaler binary beside the daemon (build/rideani-aniscaler) is passed; none -> no flag
-const sc = path.join(__dirname, '..', 'build', 'rideani-aniscaler');
+const sc = path.join(__dirname, '..', 'rideani-aniscaler');
 if (fs.existsSync(sc)) assert.deepStrictEqual(d.scalerArgs(), ['--scaler', sc]);
 else assert.deepStrictEqual(d.scalerArgs(), []);
 console.log('test_chunk_ram: scalerArgs ok (' + (fs.existsSync(sc) ? 'binary present' : 'binary absent') + ')');

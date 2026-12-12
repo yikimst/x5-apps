@@ -16,4 +16,8 @@ sh "$here/tools/build_pyz.sh" "$py"
 node "$here/test/test_thumb.js" >/dev/null
 "$py" -I "$here/test/test_anifetch.py"
 cp "$anidec" "$here/build/anidec"
+scaler=$here/../rideani-aniscaler/build/rideani-aniscaler   # 0.1.53: packed too (the car runs it from build/, anid.js scalerArgs)
+test -x "$scaler" || { echo "build.sh: $scaler missing (cd ../rideani-aniscaler && sh build.sh)" >&2; exit 1; }
+file "$scaler" | grep -q 'ELF 64-bit.*x86-64' || { echo "build.sh: $scaler is not an x86-64 ELF" >&2; exit 1; }
+cp "$scaler" "$here/build/rideani-aniscaler"
 node "$MGU_STORE/deploy/hu" artifact "$here" --out "$here/dist"

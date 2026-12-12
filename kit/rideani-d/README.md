@@ -6,6 +6,8 @@
 - 그래서 저장소에 있는 소스가 곧 배포 내용입니다. 버전(`component.json`, `VERSION`)과 README 기록을 맞춰서 올립니다.
 - 네이티브 바이너리(`kit/rideani-d/build/anidec`, `build/anidlp.pyz`)를 새로 빌드했다면 `build/`에 복사하고 **Git에 커밋**합니다. 두 파일은 Git에 추적되는 파일입니다. `anidec`은 WSL에서 `kit/rideani-anidec/build_wsl.sh`로 빌드하고, `anidlp.pyz`는 `kit/rideani-d/tools/build_pyz.sh`로 빌드합니다.
 - `build/anidec`과 `build/anidlp.pyz`는 Git에 추적되는 빌드 결과입니다. 바꿨으면 함께 커밋해야 Store가 같은 바이너리를 받습니다.
+- **Store는 `component.json`의 `files`에 적힌 파일만 차로 보냅니다.** 새 바이너리나 파일을 넣으면 `files`에도 반드시 추가합니다. 빠지면 차에서 파일이 없습니다(0.1.52: `rideani-aniscaler`가 빠져서 `missing`이 났습니다).
+- 현재 차로 가는 바이너리: `anidec`, `anidlp.pyz`, `rideani-aniscaler`(모두 버전 폴더 루트, `files` 목록에 있음).
 
 ## 작업 규칙 (모든 작업 전에 먼저 읽기)
 
@@ -1019,3 +1021,9 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 검증 테스트 추가: `test/test_scale_chunk.py`(가짜 스케일러로 `scale_chunk`의 교체, 프레임 수, 실패 시 원본 유지 검사)와 `test/test_chunk_ram.js`(RAM 조각 폴더: `chunkRootFor`, `clearChunkRoots`, `scalerArgs`).
 - 코드 동작은 0.1.51과 같다. MSDK 인코딩 자체는 차에서만 확인할 수 있다.
+
+## 0.1.53
+
+- build.sh: rideani-aniscaler(build/rideani-aniscaler)을 패키지에 넣는다. 0.1.52 차 로그에서 `rideani-aniscaler missing`이 났다: 저장소의 build/ 복사본만 있고 패키지에는 빠져 있었다. 없으면 build.sh가 실패한다.
+- 원인: Store는 `component.json`의 `files`에 적힌 파일만 차로 보낸다. aniscaler가 거기 없어서 차의 버전 폴더에 빠졌다. `files`에 `rideani-aniscaler`(from `build/rideani-aniscaler`, 0755)를 추가했다.
+- 위치: anid.js는 aniscaler를 데몬 옆(버전 폴더 루트, anidec과 같은 위치)에서 찾는다. `build/` 아래가 아니다.

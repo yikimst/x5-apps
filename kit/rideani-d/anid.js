@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.52';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.53';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -3674,9 +3674,9 @@ Daemon.prototype.hlsJob = function (id, dir) {
     return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || ''),
         '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs].concat(this.opts.chunkFiles ? ['--chunks', '--chunk-dir', this.chunkRootFor(id, dir)].concat(this.scalerArgs()) : []);
 };
-// 0.1.49: the 480p helper (rideani-aniscaler, built beside this daemon) transcodes each chunk; without it the chunks stay full size
+// 0.1.49: the 480p helper (rideani-aniscaler, packed beside anidec: component.json files) transcodes each chunk; without it the chunks stay full size
 Daemon.prototype.scalerArgs = function () {
-    const sc = path.join(__dirname, 'build', 'rideani-aniscaler');
+    const sc = path.join(__dirname, 'rideani-aniscaler');
     if (fs.existsSync(sc)) return ['--scaler', sc];
     if (!this.warnedNoScaler) { this.warnedNoScaler = true; this.log('chunks: rideani-aniscaler missing (' + sc + '): full size'); }
     return [];
