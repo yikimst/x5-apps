@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.69';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.71';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-12';
@@ -2512,7 +2512,9 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 if (Array.isArray(m.chapters)) this.cur.chapters = m.chapters;
             } else if (m.ev === 'seg') {   // 0.1.62: segments received (0..60 %, the transcode is the rest); 0.1.63: while the next chunk is awaited, its progress
                 if (this.isBuffering() && this.cur === c) {
-                    this.bufPct = Math.max(0, Math.min(59, Math.round(60 * (this.fetchedMs - (this.bufFrom || this.chunkEnd)) / 60000)));
+                    const span = Number(m.to) - Number(m.frm);   // 0.1.70: from the chunk's own start (a seek past the fetched part gave 0 %)
+                    const frac = span > 0 ? (this.fetchedMs - Number(m.frm)) / span : 0;
+                    this.bufPct = Math.max(0, Math.min(59, Math.round(60 * Math.max(0, Math.min(1, frac)))));
                     this.sendState();
                 } else pct(60 * Number(m.got) / Math.max(1, Number(m.need)));
             }

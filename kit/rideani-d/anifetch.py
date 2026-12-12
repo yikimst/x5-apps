@@ -28,6 +28,8 @@ import json
 import os
 import re
 import shutil
+import sys
+import traceback
 import socket
 import ssl
 import struct
@@ -63,7 +65,29 @@ _out = sys.stdout
 _out_lock = threading.Lock()
 
 
+_LAST_EMIT = [time.monotonic()]   # 0.1.71: when the fetcher last said anything (the watchdog's idle clock)
+WATCH = {'window': None, 'seg': None, 'nseg': None}
+
+
+def watchdog(main_id, idle_s=20):
+    """0.1.71: while the fetch says nothing for idle_s, say where the main thread stands: the code (file, line, function) and
+    the window's state. Repeats every idle_s while it stays silent. This is the line that shows a stall's cause."""
+    while True:
+        time.sleep(5)
+        idle = time.monotonic() - _LAST_EMIT[0]
+        if idle < idle_s:
+            continue
+        fr = sys._current_frames().get(main_id)
+        where = ' < '.join('%s:%d %s' % (os.path.basename(f.filename), f.lineno, f.name)
+                           for f in traceback.extract_stack(fr)[-5:][::-1]) if fr is not None else '?'
+        w = WATCH['window']
+        st = ('fetched %s play %s jump %s' % (w.fetched, w.play, w.jump)) if w is not None else 'no window'
+        emit(ev='note', msg='STALL %.0f s silent: at %s; segment %s of %s; %s' % (idle, where, WATCH['seg'], WATCH['nseg'], st))
+        _LAST_EMIT[0] = time.monotonic()
+
+
 def emit(**kw):
+    _LAST_EMIT[0] = time.monotonic()
     with _out_lock:
         try:
             _out.write(json.dumps(kw) + '\n')
@@ -132,6 +156,7 @@ class Window:
         self.jump_ok = False
         self.scaled = {}           # 0.1.57: n -> ('ok', frames) | ('fail', msg): the daemon's answer to a chunk's transcode
         self.cv = threading.Condition()
+        self.note = None           # 0.1.71: a log line sender (the fetcher's note): the waits say why they wait
 
     def listen(self, f):
         def run():
@@ -172,11 +197,20 @@ class Window:
     def wait_room(self, free_ok, tick=None):
         """tick: called on each wake while it waits (the Trimmer: what has played goes, written or not)"""
         t0 = time.monotonic()
+        told = None
         with self.cv:
             while not self.gone and self.full(free_ok) and not (self.jump_ok and self.jump is not None):
+                # 0.1.71: a silent wait looked like a stall: say why, first at once, then every 30 s
+                if self.note and (told is None or time.monotonic() - told >= 30):
+                    told = time.monotonic()
+                    self.note('room: waiting (fetched %s ms, play %s ms, ahead %s ms, room %s)' % (
+                        self.fetched, self.play, self.ahead, free_ok()))
                 if tick:
                     tick()
                 self.cv.wait(1.0)
+            if told is not None and self.note:
+                self.note('room: going on after %.1f s (fetched %s ms, play %s ms)' % (
+                    time.monotonic() - t0, self.fetched, self.play))
         self.waited += time.monotonic() - t0
         if self.gone:
             raise OSError('anid.js closed the position feed')
@@ -1048,6 +1082,7 @@ def hls_get(url, timeout=20):
             last = e
         except (OSError, ValueError) as e:
             last = e
+            emit(ev='note', msg=f'segment try {k + 1} of {HLS_TRIES} failed ({url[-40:]}): {e}')   # 0.1.71: silent before
     raise OSError(f'segment: {last}')
 
 
@@ -1141,6 +1176,9 @@ def hls(a):
         window = None
         if getattr(a, 'stream', None):   # 0.1.14: fetched as the playback position asks (anid.js's "pos <ms>" on stdin)
             window = Window(a.stream[0], a.stream[1])
+            window.note = lambda msg: emit(ev='note', msg=msg)
+            WATCH['window'] = window
+            threading.Thread(target=watchdog, args=(threading.get_ident(),), daemon=True).start()
             window.listen(sys.stdin)
         def cut(e):   # 0.1.15: a sound chunk is ready (the daemon plays it; the first one is the head)
             if e['file'] == '000000.m4a':
@@ -2008,10 +2046,13 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                     continue   # a seek came while waiting for room: handled at the top
             split.seg = k
             _t0 = time.time()
+            WATCH['seg'], WATCH['nseg'] = k, nseg
+            emit(ev='note', msg=f'segment {k} of {nseg}: fetching')   # 0.1.71: a start line: no end line after it = stuck in the download
             split.feed(get(urls[k]))
             emit(ev='note', msg=f'segment {k} of {nseg} in {time.time() - _t0:.1f} s')   # 0.1.54
             # 0.1.62: the preparing percent: the segments received so far against those the first chunk needs
-            emit(ev='seg', got=k + 1, need=(plan[0]['seg_end'] if plan else nseg))
+            emit(ev='seg', got=k + 1, need=(plan[0]['seg_end'] if plan else nseg),
+                 frm=plan[c]['p_start'], to=plan[c]['p_start'] + plan[c]['p_dur'])   # 0.1.70: the chunk being fetched, for its percent
             if last:
                 split.flush()
             items = list(zip(split.take(), split.take_seg()))
