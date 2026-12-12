@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.40';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.43';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -3457,6 +3457,13 @@ Daemon.prototype.onChunk = function (c, m) {
     const at = k.n !== undefined ? list.findIndex((x) => x.n === k.n) : -1;
     if (at >= 0) list[at] = Object.assign({}, list[at], k);
     else list.push(k);
+    // 0.1.42: every chunk of the video is cut (its sound is split): the sound is the chunks from here on. The player
+    // gets the chunk files at once (onFullAudio: a head playing switches now), not after the whole audio is fetched
+    if (isLib(c.id) && list.length && list.every((x) => x.done) && !c.allSplit) {
+        c.allSplit = true;
+        this.log('chunks: all ' + list.length + ' split, the sound is the chunks');
+        if (this.cur === c && !this.fullReady) Promise.resolve(this.onFullAudio()).catch((e) => this.log('chunk: ' + e));
+    }
     if (this.cur === c && this.videoSeekPending !== null && this.videoSeekPending !== undefined && this.chunkIndexAt(this.videoSeekPending) !== null) {
         const ms = this.videoSeekPending;
         this.videoSeekPending = null;
@@ -3476,7 +3483,8 @@ Daemon.prototype.libBoundary = async function () {
     if (!this.cur) return undefined;
     if (!this.chunkCovers(this.chunkEnd)) {
         if (this.fullReady) return undefined;
-        this.fetchSeek(this.chunkEnd);   // 0.1.32: the next chunk is fetched first if it is not cut yet
+        // 0.1.43: no seek at a chunk boundary: the fetch runs on through the chunks in order (the boundary's seek to the
+        // chunk's end landed in a finished chunk and stalled the picture). Only a user's seek asks the fetch for a place
         return this.waitFull(this.elapsed);
     }
     // 0.1.21: the next chunk starts at this chunk's end, on the video's clock; the switch is started libSwitchMs

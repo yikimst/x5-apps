@@ -91,7 +91,7 @@ async function main() {
     P.audioPathFor.call(f, 5000, false);
     f.elapsed = 11500;
     await P.libBoundary.call(f);
-    assert.deepStrictEqual(sent, ['seek 12000\n'], 'the fetch asked for chunk 1: ' + JSON.stringify(sent));
+    assert.deepStrictEqual(sent, [], '0.1.43: no seek at a chunk boundary: ' + JSON.stringify(sent));
     f.fetcher = null;
     sent.length = 0;
     P.fetchSeek.call(f, 30000);

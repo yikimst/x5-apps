@@ -3126,6 +3126,10 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None):
                 j = window.take_jump()
                 if j is not None:
                     t = plan_index_at(plan, j)
+                    # 0.1.41: the daemon asks for the chunk after one it has played (its end, one ms short of the next start):
+                    # that point is in the finished chunk, so the next one is the one to fetch
+                    if t != c and chunks[t]['done'] and t + 1 < len(plan):
+                        t += 1
                     if t != c and not chunks[t]['done']:
                         reset_to(t)
                         k = plan[t]['seg_start']
