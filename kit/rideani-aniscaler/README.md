@@ -35,3 +35,11 @@
 - libstdc++는 정적으로 링크한다(`-static-libstdc++ -static-libgcc`).
 - 빌드 후 glibc 심볼 검사: 2.27보다 새 심볼이 있으면 실패한다.
 - 빌드 결과는 `../rideani-d/build/rideani-aniscaler`로 복사된다. 이 파일을 커밋해야 Store가 차로 보낸다.
+
+## 0.1.60: 경고 상태를 실패로 보지 않음
+
+- 차 로그(21:03, 21:06)에서 13번 청크가 `MFXVideoENCODE_Init: status 4`로 매번 실패했습니다.
+- MSDK에서 status 4는 `MFX_WRN_PARTIAL_ACCELERATION`(SW 사용)이고 양수, 즉 경고입니다. 코드는 `!= MFX_ERR_NONE`로 검사해서 경고도 실패로 처리했습니다.
+- 고친 것: `MFXInitEx`, `MFXVideoENCODE_Init`에서 음수만 실패로 보고, 양수는 stderr에 경고를 남기고 진행합니다.
+- 확인: `make check`(-Wall -Wextra -Werror) 통과. 실제 바이너리는 아직 빌드하지 않았습니다. `sh build.sh`(Docker)로 빌드한 뒤 rideani-d를 0.1.60으로 묶어 차에 설치해야 합니다.
+- 차에서 아직 확인하지 않았습니다. 13번 청크가 SW 인코딩으로 넘어가면 속도가 느려질 수 있습니다.

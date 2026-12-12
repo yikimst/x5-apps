@@ -1068,3 +1068,9 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 0.1.58 `anifetch.py`의 `choices`는 `hls`뿐이어서 데몬이 `request`를 호출하면 실패했습니다. 이제 `hls`, `request` 두 개를 받습니다.
 - 확인: 로컬 HTTP 서버에 대고 `request`를 실행해 POST 본문과 응답을 확인했습니다. 테스트 스위트(JS 17개, Python 4개)는 모두 통과했습니다. 차에서는 아직 실행하지 않았습니다.
 - 남은 것: `anid.js`의 yt-dlp 관련 잔여 설정(`anidlp*Ms`, `anidlpRun`)과 `cache/anidlp` 폴더 이름은 기능에 영향이 없어 이번에는 두었습니다.
+
+## 0.1.60
+
+- rideani-aniscaler 0.1.60을 묶었습니다: 인코더 초기화의 양수 상태(MFX 경고, status 4)를 실패로 보지 않습니다. 차 로그에서 `lib-3` 13번 조각과 `lib-1` 31번 조각이 같은 이유로 실패했습니다.
+- 빌드: `kit/rideani-aniscaler/build/rideani-aniscaler`를 다시 만들었고(glibc 최대 GLIBC_2.14), 이 파일을 `build/`에 복사했습니다.
+- 확인: `make check` 통과, 바이너리에 새 경고 문구가 들어 있음을 확인했습니다. 차에서는 아직 실행하지 않았습니다.

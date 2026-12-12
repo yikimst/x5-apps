@@ -3,6 +3,7 @@
 // API 1.24, and the calls used here exist in both (the anidec stub library exports them, abi/libmfx.symbols).
 #include "encoder.h"
 
+#include <cstdio>
 #include <cstring>
 #include <unistd.h>
 
@@ -74,7 +75,9 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err)
     ip.Version.Major = 1;
     ip.Version.Minor = 24;
     mfxStatus sts = MFXInitEx(ip, &s.session);
-    if (sts != MFX_ERR_NONE) return s.fail(err, "MFXInitEx", sts);
+    // a positive status is a warning, not a failure: MFX_WRN_PARTIAL_ACCELERATION (4) means software is used for part of it
+    if (sts < MFX_ERR_NONE) return s.fail(err, "MFXInitEx", sts);
+    if (sts > MFX_ERR_NONE) fprintf(stderr, "rideani-aniscaler: MFXInitEx warning %d\n", (int)sts);
 
     mfxVideoParam par;
     memset(&par, 0, sizeof par);
@@ -103,10 +106,11 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err)
     par.AsyncDepth = 1;
 
     sts = MFXVideoENCODE_Init(s.session, &par);
-    if (sts != MFX_ERR_NONE) {
+    if (sts < MFX_ERR_NONE) {
         close();
         return s.fail(err, "MFXVideoENCODE_Init", sts);
     }
+    if (sts > MFX_ERR_NONE) fprintf(stderr, "rideani-aniscaler: MFXVideoENCODE_Init warning %d (software used for part of it)\n", (int)sts);
 
     s.frame.assign((size_t)s.aw * s.ah * 3 / 2, 0);
     s.stream.assign((size_t)4 << 20, 0);
