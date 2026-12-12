@@ -1042,3 +1042,29 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - rideani-aniscaler를 glibc 2.27 툴체인(anidec과 같은 Docker 이미지)으로 다시 빌드하도록 `kit/rideani-aniscaler/build.sh`를 바꿨다. 0.1.55 차에서 aniscaler가 `GLIBC_2.34`/`GLIBCXX_3.4.29 not found`로 죽어서 모든 조각 변환이 실패했다(fetch exit 1, 재시도 반복). 인터넷과 다운로드는 정상이었다.
 - 주의: `build/rideani-aniscaler`(Git 추적 파일)는 아직 이전 빌드다. 새 `build.sh`로 빌드해 커밋해야 차에서 고쳐진다.
+
+## 0.1.57
+
+- aniscaler(480p 변환)는 이제 데몬(root, anidec과 같이 GPU 접근)이 실행한다. 0.1.56 차 로그: fetch 사용자로 실행하니 `/dev/dri/renderD128: Permission denied`.
+- 흐름: fetcher가 조각 파일을 RAM에 쓰고 `{"ev":"scale","n","vpath","ipath"}`를 보낸다 → 데몬이 root로 aniscaler를 실행해 `.s`를 만든 뒤 제자리로 바꾸고 fetcher의 stdin에 `scaled <n> <frames>` 또는 `scale_fail <n> <msg>`를 쓴다. fetcher는 답을 기다린다.
+- 건너뛰기: 목표가 아직 안 받은 조각이면 fetcher가 `scale_cancel`을 보내고, 데몬이 변환 프로세스를 죽인다.
+- 데몬은 fetcher가 준 경로를 검사한다: 이 영상의 조각 폴더 안 `video/NNNNNN.h264`와 `.idx`만 받는다.
+- 확인 안 됨: 차에서의 실행.
+
+## 0.1.58
+
+- 유튜브 기능을 데몬에서 뺐습니다. 라이브러리(`lib-N`) 재생에 필요 없는 것을 지웠습니다: 계정 로그인, 피드, 검색, 연관 영상, 댓글, 요약·Ask, SponsorBlock, 시청 위치, 유튜브 다운로드와 `download`·`remove`·`library` 목록, 원격 페이지(remote.js), yt-dlp 업데이트와 `anidlp.pyz`.
+- 라이브러리 요청 경로의 이름을 중립으로 바꿨습니다: `ytRequest` → `httpRequest`, `Daemon.prototype.fetch` → `httpFetch`, `ytTimeoutMs` → `httpTimeoutMs`. 라이브러리 서버 요청은 같은 동작입니다.
+- `anifetch.py`는 `hls`(라이브러리)만 남겼습니다. 유튜브용 `fetch`, `extract`, `serve`, `check`, `request`, `update`와 yt-dlp 코드를 지웠습니다. 프록시 코드는 라이브러리 요청이 쓰므로 남겼습니다.
+- `health.js`에서 yt-dlp, youtube.com DNS, TLS 확인을 지웠습니다.
+- `CAPS`는 `health`, `proxy`, `loop`, `library`, `clear_cache`만 답합니다.
+- 패키징: `component.json`에서 `anidlp.pyz`, `remote.js`, `remote.html`, `remote-strings.json`을 뺐습니다. `build.sh`에서 yt-dlp 빌드와 `test_anifetch.py`를 뺐고, `tools/build_pyz.sh`와 `build/anidlp.pyz`를 지웠습니다.
+- 테스트: 라이브러리와 청크 관련 node·python 테스트는 통과했습니다(`test_library*`, `test_chunk_*`, `test_plan`, `test_sync_seek`, `test_hls*`, `test_scale_chunk`, `test_m3u8`, `test_chunks`, `test_head_wait`, `test_underrun_lib`, `test_sync_sim`, `test_thumb`). 차에서는 아직 확인하지 않았습니다.
+- 남은 것: 스트림 모드 코드(`fetchVideo`의 `stream` 분기, `restream`, `feedPos`의 잔여 함수)는 라이브러리에서 호출되지 않지만 아직 파일에 남아 있습니다. 다음 정리 때 지웁니다.
+
+## 0.1.59
+
+- 0.1.58에서 빠뜨린 `anifetch.py request`(라이브러리의 HTTP 요청, 시계가 틀릴 때 쓰는 경로)를 되살렸습니다. `request_cmd`, `clock_wrong`, `bot_check`, `BOT_MSG`, `REQUEST_MAX`를 0.1.57 파일에서 가져왔습니다.
+- 0.1.58 `anifetch.py`의 `choices`는 `hls`뿐이어서 데몬이 `request`를 호출하면 실패했습니다. 이제 `hls`, `request` 두 개를 받습니다.
+- 확인: 로컬 HTTP 서버에 대고 `request`를 실행해 POST 본문과 응답을 확인했습니다. 테스트 스위트(JS 17개, Python 4개)는 모두 통과했습니다. 차에서는 아직 실행하지 않았습니다.
+- 남은 것: `anid.js`의 yt-dlp 관련 잔여 설정(`anidlp*Ms`, `anidlpRun`)과 `cache/anidlp` 폴더 이름은 기능에 영향이 없어 이번에는 두었습니다.

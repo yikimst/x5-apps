@@ -1,7 +1,7 @@
 {
   "id": "rideani-d",
   "kind": "tool",
-  "version": "0.1.56",
+  "version": "0.1.59",
   "license": "GPL-3.0-or-later",
   "title": "RideAni service",
   "description": "Car-side daemon of RideAni (a standalone YouTube/HLS player for iDrive 7): yt-dlp fetches, anidec decodes into the video layer, audio via the BMW MediaPlayer. Based on RideTube (JustAnotherPU/ridetube, GPL-3.0); see THIRD_PARTY_LICENSES.",
@@ -44,21 +44,6 @@
       "mode": "0644"
     },
     {
-      "path": "remote.js",
-      "from": "remote.js",
-      "mode": "0644"
-    },
-    {
-      "path": "remote.html",
-      "from": "remote.html",
-      "mode": "0644"
-    },
-    {
-      "path": "remote-strings.json",
-      "from": "remote-strings.json",
-      "mode": "0644"
-    },
-    {
       "path": "anidec",
       "from": "build/anidec",
       "mode": "0755"
@@ -71,11 +56,6 @@
     {
       "path": "anifetch.py",
       "from": "anifetch.py",
-      "mode": "0644"
-    },
-    {
-      "path": "anidlp.pyz",
-      "from": "build/anidlp.pyz",
       "mode": "0644"
     },
     {

@@ -12,7 +12,7 @@ const cp = require('child_process');
 const readline = require('readline');
 
 // the keys, in the order a report lists them (the app's page keys its rows by name)
-const KEYS = ['service', 'node', 'node22', 'python', 'anidlp', 'uid', 'lease', 'dns', 'tls', 'free', 'audio', 'socket'];
+const KEYS = ['service', 'node', 'node22', 'python', 'uid', 'lease', 'free', 'audio', 'socket'];
 const FLOOR = 256 << 20;    // anifetch.py's MIN_FREE: a fetch stops when less is left on the cache's file system
 const BUDGET_MS = 8000;     // the whole run (opts.healthMs overrides it); a local probe gets 3 s of it at most
 const TEXT_MAX = 120;
@@ -48,46 +48,6 @@ function readLease(f) {
     try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; }
 }
 
-// anifetch.py check --json as the fetch uid (as every anifetch.py runs): anidlp, dns, tls, each put as its line lands, so
-// a kill past ms keeps what it already said. Its output is the fetch uid's: only the three names, ok only when true
-// (the clock wrong: with --no-cert-time, as every fetch then, and the TLS row says so)
-function fetcherCheck(d, ms, put) {
-    return new Promise(function (resolve, reject) {
-        const clk = d.certTime();
-        const px = !!d.proxySetting();   // set (or wrong) in the Store, and on in RideAni: the rows say so
-        const pyz = d.pyzArgs();   // the yt-dlp the fetches load (an update), not always the service's own
-        const child = d.spawnFetchUid(d.opts.fetcher, ['check', '--json', '--cache-dir', d.opts.cacheDir, '--lease', d.opts.leaseFile].concat(clk ? ['--no-cert-time'] : [], pyz));
-        let size = 0, lastErr = '', done = false;
-        const kill = function () { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } };
-        const t = setTimeout(function () { kill(); reject(new Error('no answer in ' + Math.round(ms / 100) / 10 + ' s')); }, ms);
-        child.on('error', function (e) { clearTimeout(t); reject(new Error(e.code === 'ENOENT' ? 'mgu-python is not installed' : 'anifetch.py does not start')); });
-        child.stdout.on('data', function (b) { size += b.length; if (size > 64 << 10) kill(); });
-        child.stderr.on('data', function (b) { lastErr = String(b).trim().split('\n').pop() || lastErr; });
-        readline.createInterface({ input: child.stdout }).on('line', function (l) {
-            let o;
-            try { o = JSON.parse(l); } catch (e) { return; }
-            if (o && o.ev === 'done') done = true;
-            if (!o || o.ev !== 'check') return;
-            const ok = o.ok === true, info = phrase(o.info);
-            if (o.name === 'anidlp') {
-                const v = /^[\w.+-]{1,32}$/.test(String(o.version)) ? String(o.version) : null;
-                put('anidlp', ok && !!v, ok && v ? 'yt-dlp ' + v + (pyz.length ? ' (updated)' : ' (bundled)') : 'yt-dlp does not load: ' + info);
-            } else if (o.name === 'dns') {
-                put('dns', ok, info === 'looked up by the proxy' && ok ? 'youtube.com is looked up by the Store\'s proxy'
-                    : ok ? 'youtube.com resolves through the uplink DNS' : 'DNS for youtube.com: ' + info + (px ? ' (the Store\'s proxy)' : ''));
-            } else if (o.name === 'tls') {
-                put('tls', ok, (!ok ? 'no TLS to youtube.com: ' + info : clk ? 'TLS to youtube.com works with the certificate date check skipped: wrong clock (' + clk + ')' : 'TLS to youtube.com works')
-                    + (px ? ' (through the Store\'s proxy)' : ''));
-            }
-        });
-        child.on('close', function (code) {
-            clearTimeout(t);
-            if (done) return resolve();
-            if (lastErr) d.log('health: anifetch.py check: ' + clean(lastErr));   // the log (a report redacts it), not the screen
-            return reject(new Error('anifetch.py check stopped (exit ' + code + ')'));
-        });
-    });
-}
 
 // the probes: [keys it answers, fn(put) -> a promise]. ms: a local probe's own timeout
 function probes(d, version, ms, budget) {
@@ -107,7 +67,6 @@ function probes(d, version, ms, budget) {
             return first(o.fetcher[0], ['--version'], ms).then(function (ls) { put('python', true, 'mgu-python: ' + clean(ls[0]).slice(0, 40)); },
                 function (e) { put('python', false, 'mgu-python ' + e.message); });
         }],
-        [['anidlp', 'dns', 'tls'], function (put) { return fetcherCheck(d, budget, put); }],
         [['uid'], function (put) {
             try { put('uid', true, 'internet uid ' + d.uid()); } catch (e) { put('uid', false, e.message); }
         }],

@@ -29,15 +29,13 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-// thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
-const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.56';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.59';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
-const CAPS = ['related', 'hist', 'health', 'remote', 'anidlp', 'download', 'proxy', 'loop', 'comments', 'summary', 'ask', 'library', 'clear_cache'];
+const CAPS = ['health', 'proxy', 'loop', 'library', 'clear_cache'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_ANI_REPORT_URL or opts.reportUrl override it
 const REPORT_URL = '';   // 0.1.39: none here: the reports go to the library's server and token (library.js cfg), MGU_ANI_REPORT_URL/TOKEN override
@@ -64,7 +62,7 @@ function defaults() {
         accountFile: env.MGU_ANI_ACCOUNT || '/var/opt/rideani-d/state/account.json',
         reportUrl: env.MGU_ANI_REPORT_URL || REPORT_URL,
         reportTimeoutMs: 30000,
-        ytRequest: null,     // null: each request in a child as the fetch uid (fetchRequest)
+        httpRequest: null,     // null: each request in a child as the fetch uid (fetchRequest)
         // the fetch uid's pick (pickFetchUid) and the helper it runs
         stateDir: env.MGU_ANI_STATE || '/var/opt/rideani-d/state',
         etcDir: '/etc',
@@ -101,7 +99,7 @@ function defaults() {
         underrunWaitMs: 500, // the player ran dry (underrun): started again at the clock after this
         unplayableWaitMs: 2000, // ITEM_UNPLAYABLE before the first tick: the file given to the player once more after this
         thumbMax: 150,
-        ytTimeoutMs: 10000,
+        httpTimeoutMs: 10000,
         keep: 0,             // played videos kept in the cache besides the downloads (0: deleted once played)
         minFreeMb: 4096,
         dlStopFreeMb: 1024,  // a download under way stops below this much free (it starts again from scratch with minFreeMb)     // a download starts only with this much free where the cache is (/var/opt, shared with the Store)
@@ -427,26 +425,11 @@ function fetchRequest(o, uid, req) {
     });
 }
 
-// ---------------------------------------------------------------- YouTube account: the TV device sign-in (as SmartTube does)
-// The car itself talks to www.youtube.com: the TV page's client id + secret (scraped at run time, never
-// shipped), a device code the user enters at google.com/device, then TVHTML5 browse for the feeds.
-// Tokens live in accountFile (0600, written atomically) and never cross the ctl socket or the log.
-const YT = 'https://www.youtube.com';
 const TV_UA = 'Mozilla/5.0 (Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1';
-const TV_CLIENT = { clientName: 'TVHTML5', clientVersion: '7.20251101.10.00', hl: 'en' };
-// TV_CLIENT in hello's language and region (feeds, search, related); English and no region when the app sent none
-function tvClient(hl, gl) { return Object.assign({}, TV_CLIENT, hl ? { hl: hl } : {}, gl ? { gl: gl } : {}); }
-const CRED_RE = /clientId:"([-\w]+\.apps\.googleusercontent\.com)",\n?[$\w]+:"([-\w]+)"/;
-const SCOPE = 'http://gdata.youtube.com https://www.googleapis.com/auth/youtube-paid-content';
-const TOKEN_URL = YT + '/o/oauth2/token';
-const FEEDS = { home: 'FEwhat_to_watch', subs: 'FEsubscriptions', wl: 'VLWL', hist: 'FEhistory', liked: 'VLLL' };
-const FEED_MAX = 100;   // a feed's, channel's, playlist's, search's or related list's videos (a full feed line stays far under the app's 1 MiB)
-const PLAYLIST_MAX = 1000; // a playlist's (and Watch later's, Liked's) videos, ~150 B each on the line, read 15 a page
-const PAGES_MAX = 70;      // next pages read for one playlist (70 x 15 > PLAYLIST_MAX); shortcut: a longer playlist stops at PLAYLIST_MAX
 
 // method, url, headers, body (JSON or null) -> {status, body (utf8)}; no redirects (none seen on these URLs).
 // via (proxy.js fromEnv's): the TLS goes through its tunnel, the name looked up there; { error } fails every request
-function ytRequest(method, url, headers, body, timeoutMs, lookup, via, binary) {
+function httpRequest(method, url, headers, body, timeoutMs, lookup, via, binary) {
     return new Promise(function (resolve, reject) {
         const u = require('url').parse(url);
         const data = body ? Buffer.from(JSON.stringify(body)) : null;
@@ -712,317 +695,10 @@ function addToPlaylistItems(root) {
     return out;
 }
 
-// emit(o): to the app. Every method answers with an event and never rejects (a rejection would be a fault).
-// client(): the InnerTube client of this connection's language (tvClient); TV_CLIENT when not given
-function Account(opts, emit, client) {
-    this.opts = opts;
-    this.log = opts.log;
-    this.emit = emit;
-    this.client = client || (() => TV_CLIENT);
-    this.pending = null;     // the device code shown: {cid, sec, device, code, url, interval, expires, timer}
-    this.starting = false;
-    this.refreshing = null;
-    this.feeding = Object.create(null); // which -> the browse in flight, shared by later asks
-    this.cred = null;        // the TV page's client id + secret, scraped once a process (again when refused)
-    this.gen = 0;            // bumped by sign_out: work started before it saves, shows and re-arms nothing
-}
-Account.prototype.load = function () {
-    try {
-        const a = JSON.parse(fs.readFileSync(this.opts.accountFile, 'utf8'));
-        return a && (a.refresh || a.access) ? a : null;
-    } catch (e) { return null; }
-};
-Account.prototype.save = function (a) {
-    const f = this.opts.accountFile, tmp = f + '.tmp', dir = path.dirname(f);
-    if (!fs.existsSync(dir)) { mkdirp(path.dirname(dir)); fs.mkdirSync(dir, 0o700); }
-    try { fs.unlinkSync(tmp); } catch (e) { /* none */ }
-    const fd = fs.openSync(tmp, 'wx', 0o600);
-    try { fs.writeSync(fd, JSON.stringify(a)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, f);
-};
-Account.prototype.json = function (method, url, body, headers) {
-    return this.opts.ytRequest(method, url, headers || null, body || null, this.opts.ytTimeoutMs).then((r) => {
-        let j = null;
-        try { j = JSON.parse(r.body); } catch (e) { /* not JSON */ }
-        return { status: r.status, j: j };
-    });
-};
-Account.prototype.status = function () {
-    if (this.load()) return { ev: 'auth', state: 'signed_in' };
-    const p = this.pending;
-    if (p && Date.now() < p.expires) return { ev: 'auth', state: 'code', code: p.code, url: p.url, expires: Math.round((p.expires - Date.now()) / 1000) };
-    return { ev: 'auth', state: 'signed_out' };
-};
-// the TV page's client id + secret: inline in the page (2026-11), else in its base script
-Account.prototype.creds = async function () {
-    const get = (u) => this.opts.ytRequest('GET', u, null, null, this.opts.ytTimeoutMs).then((r) => {
-        if (r.status !== 200) throw new Error('tv page ' + r.status);
-        return r.body;
-    });
-    const page = await get(YT + '/tv');
-    let m = CRED_RE.exec(page);
-    const re = /src="(\/s\/[^"]+(?:\/base\.js|m=base))"/g;
-    let s;
-    while (!m && (s = re.exec(page))) m = CRED_RE.exec(await get(YT + s[1]));
-    if (!m) throw new Error('no client id in the TV page');
-    return { cid: m[1], sec: m[2] };
-};
-// `auth`: signed in or a code still valid -> said again; else a new device code, then polled until used or expired
-Account.prototype.start = async function () {
-    if (this.status().state !== 'signed_out') return this.emit(this.status());
-    if (this.starting) return undefined; // its answer comes
-    this.starting = true;
-    const g = this.gen;
-    const ask = (c) => this.json('POST', YT + '/o/oauth2/device/code',
-        { client_id: c.cid, scope: SCOPE, device_id: crypto.randomBytes(16).toString('hex'), device_model: 'ytlr::' });
-    try {
-        const cached = !!this.cred;
-        let c = this.cred || (this.cred = await this.creds());
-        if (g !== this.gen) return undefined;
-        let r = await ask(c);
-        if (g !== this.gen) return undefined;
-        if (cached && !(r.j && r.j.device_code)) { // the cached client refused: scrape the page again, once
-            this.cred = null;
-            c = this.cred = await this.creds();
-            if (g !== this.gen) return undefined;
-            r = await ask(c);
-            if (g !== this.gen) return undefined;
-        }
-        const j = r.j || {};
-        if (!j.user_code || !j.device_code) throw new Error('device code refused: ' + (j.error || r.status));
-        this.pending = { cid: c.cid, sec: c.sec, device: j.device_code, code: String(j.user_code), url: j.verification_url || 'https://www.google.com/device',
-            interval: Number(j.interval) > 0 ? Number(j.interval) * 1000 : 5000, expires: Date.now() + (Number(j.expires_in) || 1800) * 1000 };
-        this.log('sign-in: code issued');
-        this.emit(this.status());
-        this.poll(this.pending);
-    } catch (e) {
-        this.log('sign-in: ' + e.message);
-        if (g === this.gen) this.emit({ ev: 'auth', state: 'error', msg: e.message });
-    } finally {
-        this.starting = false;
-    }
-    return undefined;
-};
-Account.prototype.poll = function (p) {
-    p.timer = setTimeout(() => this.pollOnce(p).catch((e) => {
-        this.log('sign-in: ' + e.message);
-        if (this.pending === p) { this.pending = null; this.emit({ ev: 'auth', state: 'error', msg: e.message }); }
-    }), p.interval);
-};
-Account.prototype.pollOnce = async function (p) {
-    if (this.pending !== p) return undefined;
-    if (Date.now() >= p.expires) {
-        this.pending = null;
-        this.log('sign-in: code expired');
-        return this.emit({ ev: 'auth', state: 'signed_out' });
-    }
-    let r;
-    try {
-        r = await this.json('POST', TOKEN_URL, { client_id: p.cid, client_secret: p.sec, code: p.device, grant_type: 'http://oauth.net/grant_type/device/1.0' });
-    } catch (e) {
-        this.log('sign-in poll: ' + e.message); // offline a moment: ask again until the code expires
-        return this.pending === p ? this.poll(p) : undefined;
-    }
-    if (this.pending !== p) return undefined;
-    const j = r.j || {};
-    if (j.access_token) {
-        this.pending = null;
-        this.save({ cid: p.cid, sec: p.sec, access: j.access_token, refresh: j.refresh_token || null, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 });
-        this.log('sign-in: signed in');
-        return this.emit({ ev: 'auth', state: 'signed_in' });
-    }
-    if (j.error === 'slow_down') p.interval += 5000;
-    if (j.error === 'authorization_pending' || j.error === 'slow_down') return this.poll(p);
-    this.pending = null;
-    this.log('sign-in: ' + (j.error || 'token ' + r.status));
-    return this.emit(j.error === 'access_denied' || j.error === 'expired_token' ? { ev: 'auth', state: 'signed_out' } : { ev: 'auth', state: 'error', msg: j.error || 'token ' + r.status });
-};
-Account.prototype.signOut = function () {
-    this.gen++;
-    this.refreshing = null;
-    if (this.pending) clearTimeout(this.pending.timer);
-    this.pending = null;
-    this.drop('asked');
-};
-Account.prototype.drop = function (why) {
-    try { fs.unlinkSync(this.opts.accountFile); } catch (e) { /* none */ }
-    this.log('account: signed out (' + why + ')');
-    this.emit({ ev: 'auth', state: 'signed_out' });
-};
-// an access token with 5 min left at least: refreshed when not (force: anyway), one refresh at a time
-Account.prototype.token = function (force) {
-    const a = this.load();
-    const out = new Error('signed out');
-    out.signedOut = true;
-    if (!a) return Promise.reject(out);
-    if (!force && a.access && a.exp - Date.now() > 5 * 60000) return Promise.resolve(a.access);
-    if (!this.refreshing) {
-        const p = this.refresh(a, out), done = () => { if (this.refreshing === p) this.refreshing = null; };
-        this.refreshing = p;
-        p.then(done, done);
-    }
-    return this.refreshing;
-};
-Account.prototype.refresh = async function (a, out) {
-    if (!a.refresh) { this.drop('token expired'); throw out; }
-    const g = this.gen;
-    const r = await this.json('POST', TOKEN_URL, { client_id: a.cid, client_secret: a.sec, refresh_token: a.refresh, grant_type: 'refresh_token' });
-    if (g !== this.gen) throw out; // signed out meanwhile: the new token is not kept
-    const j = r.j || {};
-    if (j.access_token) {
-        a.access = j.access_token;
-        a.exp = Date.now() + (Number(j.expires_in) || 3600) * 1000;
-        if (j.refresh_token) a.refresh = j.refresh_token;
-        this.save(a);
-        this.log('account: token refreshed');
-        return a.access;
-    }
-    if (j.error === 'invalid_grant') { this.drop('invalid_grant'); throw out; } // revoked or expired: sign in again
-    throw new Error('refresh: ' + (j.error || r.status));
-};
-Account.prototype.browse = function (browseId, token, client) {
-    return this.json('POST', YT + '/youtubei/v1/browse', { context: { client: client || this.client() }, browseId: browseId }, { Authorization: 'Bearer ' + token });
-};
-// A playlist's first page plus its next pages until `max` videos -> [pages] (just [first] when it has no next one).
-// A next page that fails ends the list there: the videos already read still show. early([first]): called once, before
-// the next pages are read, so the first 15 show at once (a 1000-video playlist is ~70 requests)
-Account.prototype.morePages = async function (first, token, max, early) {
-    const pages = [first];
-    if (early && nextPageToken(first)) early(pages.slice());
-    for (let tok = nextPageToken(first), n = 0; tok && n < PAGES_MAX && feedItems(pages).length < max; n++) {
-        let r;
-        try { r = await this.json('POST', YT + '/youtubei/v1/browse', { context: { client: this.client() }, continuation: tok }, { Authorization: 'Bearer ' + token }); } catch (e) { r = { status: e.message }; }
-        if (r.status !== 200 || !r.j) { this.log('next page: browse ' + r.status); break; }
-        pages.push(r.j);
-        tok = nextPageToken(r.j);
-    }
-    return pages;
-};
-// `feed` {which: home|subs|wl|hist|liked} -> feed{which, items, shelves} or feed{which, error}; hist is the account's
-// watch history (FEhistory), liked its Liked videos (VLLL). Signed out: error 'signed out', as every feed
-Account.prototype.feed = function (which) {
-    which = String(which);
-    if (typeof FEEDS[which] !== 'string') { this.emit({ ev: 'feed', which: which, error: 'unknown feed' }); return Promise.resolve(); }
-    if (!this.feeding[which]) {
-        const done = () => { delete this.feeding[which]; };
-        this.feeding[which] = this.loadFeed(which);
-        this.feeding[which].then(done, done);
-    }
-    return this.feeding[which];
-};
-// where the account left video `id` (ms, from its History's first page), or 0: what another device watched to
-Account.prototype.resumeAt = async function (id) {
-    const r = await this.browse(FEEDS.hist, await this.token(false));
-    const it = r.status === 200 && r.j ? feedItems(r.j).filter((x) => x.id === id)[0] : null;
-    return it && it.start_s > 0 ? it.start_s * 1000 : 0;
-};
-Account.prototype.loadFeed = async function (which) {
-    const g = this.gen;
-    try {
-        let tok = await this.token(false), r = await this.browse(FEEDS[which], tok);
-        if (r.status === 401) r = await this.browse(FEEDS[which], tok = await this.token(true)); // the token died early
-        if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true });
-        if (r.status !== 200 || !r.j) throw new Error('browse ' + r.status);
-        const pl = which === 'wl' || which === 'liked', max = pl ? PLAYLIST_MAX : FEED_MAX;   // playlists: read page by page
-        const pages = !pl ? [r.j] : await this.morePages(r.j, tok, max, (p) => this.emit({ ev: 'feed', which: which, items: feedItems(p).slice(0, max), shelves: [], partial: true }));
-        if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true });
-        this.emit({ ev: 'feed', which: which, items: feedItems(pages).slice(0, max), shelves: feedShelves(r.j) });
-    } catch (e) {
-        if (!e.signedOut) this.log('feed ' + which + ': ' + e.message);
-        this.emit({ ev: 'feed', which: which, error: e.signedOut ? 'signed out' : e.noUid ? e.message : 'feed offline' });
-    }
-    return undefined;
-};
-// `channels` -> channels{items:[{id,title,handle}]} or channels{error}; the list is kept 10 min
-// `channel` {id} -> channel{id, items, shelves} (its page: Videos, Popular...) or channel{id, error}
-Account.prototype.channels = function () { return this.browseEv({ ev: 'channels' }, 'FEchannels', (j) => ({ items: channelTiles(j) }), 600000); };
-Account.prototype.channel = function (id) {
-    if (!CHAN_RE.test(String(id))) { this.emit({ ev: 'channel', id: String(id), error: 'bad channel' }); return Promise.resolve(); }
-    return this.browseEv({ ev: 'channel', id: id }, id, (j) => ({ items: feedItems(j).slice(0, FEED_MAX), shelves: feedShelves(j) }), 0);
-};
-// `playlists` -> playlists{items:[{id,title,count,meta,thumb}]} or playlists{error}, never kept. The TV Playlists page;
-// when it refuses (seen 2026-11: 404 for an account a while, then 200) or lists none (a page we no longer read:
-// every account has Liked videos at least), the Save to playlist list (no counts). That one failing after the
-// page's 200: the page's (empty) answer.
-// `playlist` {id} -> playlist{id, title, items} (its videos, at most PLAYLIST_MAX, read page by page) or playlist{id, error}
-const ANY_VIDEO = 'jNQXAC9IVRw';   // get_add_to_playlist lists the playlists for a video; any public one does
-Account.prototype.playlists = async function () {
-    const g = this.gen, call = async (fn) => {
-        let r = await fn(await this.token(false));
-        if (r.status === 401) r = await fn(await this.token(true));
-        if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true });
-        return r;
-    };
-    try {
-        const r = await call((tok) => this.browse('FEplaylist_aggregation', tok, TV_CLIENT));   // English: playlistTiles reads "N videos"
-        let items = r.status === 200 && r.j ? playlistTiles(r.j) : null;
-        if (!items || !items.length) {
-            const q = await call((tok) => this.json('POST', YT + '/youtubei/v1/playlist/get_add_to_playlist',
-                { context: { client: TV_CLIENT }, videoIds: [ANY_VIDEO] }, { Authorization: 'Bearer ' + tok }));
-            if (q.status === 200 && q.j) items = addToPlaylistItems(q.j);
-            else if (!items) throw new Error('playlists ' + r.status + ', save list ' + q.status);
-            else this.log('playlists: none on the page, save list ' + q.status);
-        }
-        this.emit({ ev: 'playlists', items: items });
-    } catch (e) {
-        if (!e.signedOut) this.log('playlists: ' + e.message);
-        this.emit({ ev: 'playlists', error: e.signedOut ? 'signed out' : e.noUid ? e.message : 'feed offline' });
-    }
-    return undefined;
-};
-Account.prototype.playlist = function (id) {
-    if (!isPl(id)) { this.emit({ ev: 'playlist', id: String(id), error: 'bad playlist' }); return Promise.resolve(); }
-    if (/^RD/.test(id)) return this.mix(id);
-    return this.browseEv({ ev: 'playlist', id: id }, 'VL' + id, (j) => ({ title: playlistTitle(j), items: feedItems(j).slice(0, PLAYLIST_MAX) }), 0, PLAYLIST_MAX);
-};
 // A Mix (RD + the video it grew from: a saved "Mix - ..." in Playlists) has no browse page (VLRD... -> 400, seen on the
 // owner's car 2026-11-20): its videos are the watch page's playlist shelf (/next with playlistId), its title the panel's
-Account.prototype.mix = async function (id) {
-    const head = { ev: 'playlist', id: id }, g = this.gen;
-    const body = { playlistId: id };
-    if (/^RD[\w-]{11}$/.test(id)) body.videoId = id.slice(2);
-    const next = (tok) => this.json('POST', YT + '/youtubei/v1/next', Object.assign({ context: { client: this.client() } }, body), { Authorization: 'Bearer ' + tok });
-    try {
-        let r = await next(await this.token(false));
-        if (r.status === 401) r = await next(await this.token(true));
-        if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true });
-        if (r.status !== 200 || !r.j) throw new Error('next ' + r.status);
-        const w = (r.j.contents && r.j.contents.singleColumnWatchNextResults) || {};
-        const shelves = (w.pivot && w.pivot.sectionListRenderer && w.pivot.sectionListRenderer.contents) || [];
-        const shelf = shelves.find((s) => JSON.stringify(s).indexOf('playlistPanelVideoWrapperRenderer') >= 0);
-        const pl = (w.playlist && w.playlist.playlist) || {};
-        this.emit(Object.assign({}, head, { title: typeof pl.title === 'string' ? pl.title : '', items: shelf ? feedItems(shelf).slice(0, PLAYLIST_MAX) : [] }));
-    } catch (e) {
-        if (!e.signedOut) this.log('playlist: ' + e.message);
-        this.emit(Object.assign({}, head, { error: e.signedOut ? 'signed out' : e.noUid ? e.message : 'feed offline' }));
-    }
-    return undefined;
-};
 // pagesMax: follow a playlist's next pages up to that many videos; parse then gets the array of pages, and the
 // first page goes out at once with partial: true (the whole list follows, without it)
-Account.prototype.browseEv = async function (head, browseId, parse, keepMs, pagesMax) {
-    const g = this.gen, c = this.kept || (this.kept = {}), k = c[browseId];
-    try {
-        if (k && keepMs && Date.now() - k.t < keepMs && k.g === g) { this.emit(Object.assign({}, head, k.v)); return undefined; }
-        let tok = await this.token(false), r = await this.browse(browseId, tok);
-        if (r.status === 401) r = await this.browse(browseId, tok = await this.token(true));
-        if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true });
-        if (r.status !== 200 || !r.j) throw new Error('browse ' + r.status);
-        const j = pagesMax ? await this.morePages(r.j, tok, pagesMax, (p) => this.emit(Object.assign({}, head, parse(p), { partial: true }))) : r.j;
-        if (g !== this.gen) throw Object.assign(new Error('signed out'), { signedOut: true });
-        const v = parse(j);
-        if (keepMs) c[browseId] = { t: Date.now(), g: g, v: v };
-        this.emit(Object.assign({}, head, v));
-    } catch (e) {
-        if (!e.signedOut) this.log(head.ev + ': ' + e.message);
-        this.emit(Object.assign({}, head, { error: e.signedOut ? 'signed out' : e.noUid ? e.message : 'feed offline' }));
-    }
-    return undefined;
-};
-Account.prototype.close = function () {
-    if (this.pending) clearTimeout(this.pending.timer);
-    this.pending = null;
-};
 
 // ---------------------------------------------------------------- audio: BMW MediaPlayer
 // The player's own reading of the item playing (currentItemMetadata: newer firmware's MediaPlayer has it, read-only;
@@ -1469,16 +1145,10 @@ function Daemon(o) {
     });
     this.audio.preList = () => this.hudList();
     this.hudOff = false;   // the player refused the list once (older firmware): not asked again until a restart
-    this.childFetch = !this.opts.ytRequest;
-    if (this.childFetch) this.opts.ytRequest = (m, u, h, b, t) => this.fetch({ method: m, url: u, headers: h, body: b, timeoutMs: t });
+    this.childFetch = !this.opts.httpRequest;
+    if (this.childFetch) this.opts.httpRequest = (m, u, h, b, t) => this.httpFetch({ method: m, url: u, headers: h, body: b, timeoutMs: t });
     this.fetchUid = null;
     this.webUid = null;    // the phone remote's server (remote.js), picked when it is first turned on
-    this.rc = new (require('./remote.js').Remote)(this.opts, {
-        log: this.log, emit: (o) => this.emit(o), hasApp: () => !!this.client, shared: () => this.sockShared(), idRe: ID_RE,
-        uid: () => this.remoteUid(), geminiKey: (k) => this.setGeminiKey(k),
-        status: () => ({ state: this.state, id: this.cur ? this.cur.id : null, title: this.cur ? this.cur.title : null, elapsed: this.elapsed, total: this.total })
-    });
-    this.account = new Account(this.opts, (o) => this.emit(o), () => tvClient(this.hl, this.gl));
 }
 // the fetch uid (picked on first need; none: an error naming why, never a crash)
 Daemon.prototype.uid = function () {
@@ -1490,7 +1160,7 @@ Daemon.prototype.uid = function () {
 };
 // youtube.com, as the fetch uid. The clock wrong: anifetch.py makes the request (`request`, the same answer), because
 // Node 8 has no way to skip only the certificate dates, and rejectUnauthorized:false would skip the whole check
-Daemon.prototype.fetch = function (req) {
+Daemon.prototype.httpFetch = function (req) {
     try {
         // sign-in (refresh token, client secret) and the Gemini key never cross date-unchecked TLS: they fail with the
         // clock error instead, which is not invalid_grant, so the account stays signed in for when the clock is set
@@ -1514,19 +1184,6 @@ Daemon.prototype.certTime = function () {
     }
     return c;
 };
-// a helper (anifetch.py, thumb.js) as the fetch uid, as fetchRequest spawns its child
-// WP8: the streaming fetcher's window follows playback, "pos <ms>" on its stdin at most once a second (at once for a seek).
-// fedMax: the furthest point said since this fetch began; anifetch.py punches only below fedMax - streamBehindMs.
-Daemon.prototype.feedPos = function (ms, now) {
-    const f = this.fetcher, c = this.cur;
-    if (!f || !f.stdin || !c || !c.stream) return;
-    const t = Date.now();
-    if (!now && t - (this.posFedAt || 0) < 1000) return;
-    this.posFedAt = t;
-    ms = Math.max(0, Math.floor(ms));
-    c.fedMax = Math.max(c.fedMax || 0, ms);
-    try { f.stdin.write('pos ' + ms + '\n'); } catch (e) { /* it ended */ }
-};
 // 0.1.32: the picture or sound needs the chunk that holds ms, and it is not cut yet: the fetch moves there (its own
 // "seek <ms>" line; the fetch drops what it collected for the chunk before). The wait for it (waitFull) ends when it comes.
 Daemon.prototype.fetchSeek = function (ms) {
@@ -1547,7 +1204,6 @@ Daemon.prototype.proxySetting = function () {
     const raw = proxy.readSetting(this.opts.storeConf), s = this.proxyMode() === 'off' ? null : raw;
     const key = JSON.stringify(proxy.toEnv(s));   // a new password counts as a change too
     if (key !== this.proxyKey) {
-        if (this.proxyKey !== undefined) this.dropSpare();
         this.proxyKey = key;
         this.log('network: ' + (!s ? 'direct' : s.error ? s.error : 'through ' + s.proxy.kind + ' ' + s.proxy.label) + (s ? ' (the Store\'s proxy setting)'
             : this.proxyMode() === 'off' ? ' (the Store\'s proxy is off in RideAni)' : ''));
@@ -1566,110 +1222,7 @@ Daemon.prototype.ytc = function () {
     this.chownFetch(ytc);
     return ytc;
 };
-// ---- the account's history and resume point, as SmartTube keeps them: /player (signed in) gives the playbackTracking
-// URLs; a playback ping at the start, watchtime pings (st..et) every minute, on pause and at the stop (final when done)
-Daemon.prototype.trackStart = async function (c) {
-    if (this.account.status().state !== 'signed_in') return;
-    try {
-        const r = await this.account.json('POST', YT + '/youtubei/v1/player', { context: { client: TV_CLIENT }, videoId: c.id },
-            { Authorization: 'Bearer ' + await this.account.token(false) });
-        const pt = (r.j && r.j.playbackTracking) || {};
-        const pb = pt.videostatsPlaybackUrl && pt.videostatsPlaybackUrl.baseUrl, wt = pt.videostatsWatchtimeUrl && pt.videostatsWatchtimeUrl.baseUrl;
-        if (!/^https:\/\/s\.youtube\.com\//.test(pb) || !/^https:\/\/s\.youtube\.com\//.test(wt) || this.cur !== c) return;
-        const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-        c.track = { pb: pb, wt: wt, st: 0, at: Date.now(), cpn: Array.from(require('crypto').randomBytes(16), (b) => A[b & 63]).join('') };
-        await this.ping(c, false);
-    } catch (e) { if (!e.signedOut) this.log('history: ' + e.message); }
-};
-// watch: false = the playback ping (the start), true = a watchtime ping up to now
-Daemon.prototype.ping = async function (c, watch, final) {
-    const t = c.track;
-    if (!t) return;
-    const len = Math.round((c.durationMs || this.total || 0) / 1000), pos = Math.max(0, this.elapsed / 1000).toFixed(1);
-    const q = { ns: 'yt', ver: 2, cpn: t.cpn, len: len, cmt: pos };
-    if (watch) { q.st = t.st; q.et = pos; t.st = pos; }
-    if (final) { q.final = 1; if (watch) q.st = q.et = q.cmt = len; }
-    t.at = Date.now();
-    const url = (watch ? t.wt : t.pb) + '&' + Object.keys(q).map((k) => k + '=' + encodeURIComponent(q[k])).join('&');
-    try {
-        const r = await this.opts.ytRequest('GET', url, { Authorization: 'Bearer ' + await this.account.token(false), Referer: 'https://www.youtube.com/tv' }, null, 8000);
-        if (r.status >= 300) this.log('history ping ' + r.status);
-    } catch (e) { this.log('history ping: ' + e.message); }
-};
 
-// ---- where each video was left (positions.json, kept after its files go): resume, Continue watching, progress bars
-Daemon.prototype.positions = function () {
-    if (!this.pos) {
-        this.pos = readJson(path.join(this.opts.cacheDir, 'positions.json')) || {};
-        Object.keys(this.pos).forEach((k) => { if (isLib(k)) delete this.pos[k]; });   // the library keeps no position (an older build's entries)
-    }
-    return this.pos;
-};
-Daemon.prototype.savePos = function (force) {
-    const c = this.cur;
-    if (c && isLib(c.id)) return;   // the library's items keep no watch position (Continue watching, the history cap)
-    if (!c || !this.total || (this.head || this.headFile) && !c.durationMs) return;   // (the head's own ~60 s total is no length)
-    if (!force && Date.now() - (this.posAt || 0) < 15000) return;
-    this.posAt = Date.now();
-    const p = this.positions(), m = readMeta(c.dir, c.id);
-    p[c.id] = { ms: this.elapsed, total: this.total, done: this.total - this.elapsed < Math.max(5000, this.total * 0.05),
-        at: Date.now(), title: c.title || m.title, channel: m.channel, duration_s: Math.round(this.total / 1000) };
-    const ids = Object.keys(p).sort((a, b) => p[b].at - p[a].at);
-    ids.slice(300).forEach((id) => { delete p[id]; });
-    try {
-        const f = path.join(this.opts.cacheDir, 'positions.json');
-        fs.writeFileSync(f + '.tmp', JSON.stringify(p), { mode: 0o600 }); // the watch history: root only
-        fs.renameSync(f + '.tmp', f);
-    } catch (e) { this.log('positions: ' + e.message); }
-};
-Daemon.prototype.sendPositions = function () {
-    const p = this.positions();
-    this.emit({ ev: 'positions', items: Object.keys(p).sort((a, b) => p[b].at - p[a].at).map((id) => Object.assign({ id: id }, p[id])) });
-};
-// ---- chapters (anifetch's meta) and SponsorBlock segments of the playing video, sent as one 'extras' event
-Daemon.prototype.sendExtras = function () {
-    const c = this.cur;
-    if (c) this.emit({ ev: 'extras', id: c.id, chapters: c.chapters || [], segments: (c.segs || []).map((x) => [x.s, x.e, x.cat]) });
-};
-Daemon.prototype.loadSegments = async function (c) {
-    // root's own folder: a sb.json in the video's folder (0.3.x) is the fetch uid's to plant a symlink in, never read
-    const sb = path.join(this.opts.cacheDir, SB_DIR), f = path.join(sb, c.id + '.json');
-    let segs = readJson(f);
-    if (!Array.isArray(segs)) {
-        const pre = require('crypto').createHash('sha256').update(c.id).digest('hex').slice(0, 4);
-        const url = this.opts.sponsorBlock + pre + '?categories=' + encodeURIComponent(JSON.stringify(this.opts.sbCategories)) + '&actionTypes=' + encodeURIComponent('["skip"]');
-        let r;
-        try { r = await this.opts.ytRequest('GET', url, { 'User-Agent': 'rideani-d (BMW head unit)' }, null, 8000); } catch (e) { this.log('sponsorblock: ' + e.message); return; }
-        segs = [];
-        if (r.status === 200) {
-            let all = [];
-            try { all = JSON.parse(r.body); } catch (e) { /* none */ }
-            const v = Array.isArray(all) && all.find((x) => x && x.videoID === c.id);
-            ((v && v.segments) || []).forEach((g) => {
-                if (g && g.actionType === 'skip' && this.opts.sbCategories.indexOf(g.category) >= 0 && Array.isArray(g.segment))
-                    segs.push({ s: Math.round(g.segment[0] * 1000), e: Math.round(g.segment[1] * 1000), cat: g.category });
-            });
-        } else if (r.status !== 404) return; // 404: none for this video (cached as such); else asked again next play
-        try {
-            if (!fs.existsSync(sb)) fs.mkdirSync(sb, 0o700);
-            fs.writeFileSync(f, JSON.stringify(segs), { mode: 0o600 });
-        } catch (e) { this.log('sponsorblock cache: ' + e.message); }
-    }
-    if (this.cur !== c) return;
-    c.segs = segs.filter((x) => x && x.e - x.s >= 1000).sort((a, b) => a.s - b.s);
-    if (c.segs.length) this.sendExtras();
-};
-// a segment the clock entered: seek past it, once per play (a seek back into it plays it)
-Daemon.prototype.skipSegments = function () {
-    const skip = (this.cur && this.cur.skip) || this.opts.skip;   // the others: the app's (a Skip button, or nothing)
-    const seg = ((this.cur && this.cur.segs) || []).find((x) => !x.done && skip.indexOf(x.cat) >= 0 && this.elapsed >= x.s && this.elapsed < x.e - 1000);
-    if (!seg) return false;
-    seg.done = true;
-    this.log('skip ' + seg.cat + ' ' + seg.s + '-' + seg.e);
-    this.emit({ ev: 'skipped', category: seg.cat, ms: seg.e - seg.s });
-    this.seek(seg.e).catch((e) => this.log('skip: ' + e));
-    return true;
-};
 
 // ---- speed: a warm anifetch.py (yt-dlp loaded: ~1.2 s on the car) takes the next job, and the stream lookup
 // (~2.5 s) runs while the controller rests on a tile (prefetch), so a play skips both
@@ -1686,126 +1239,7 @@ Daemon.prototype.spawnJob = function (job, extraEnv) {
     if (s) { try { s.child.kill('SIGKILL'); } catch (e) { /* gone */ } }
     return this.spawnFetchUid(this.opts.fetcher, job, job.indexOf('--stream') >= 0, extraEnv);
 };
-// from tick: a spare while the app is in use and no fetch is starting; none past warmMs
-Daemon.prototype.keepWarm = function () {
-    const want = this.opts.spare && this.client && Date.now() < (this.usedAt || 0) + this.opts.warmMs;
-    if (!want) {
-        if (this.spare) { try { this.spare.child.kill('SIGKILL'); } catch (e) { /* gone */ } this.spare = null; }
-        return;
-    }
-    if (this.spare || (this.preparing && this.state === 'preparing')) return;
-    const px = this.proxySetting();
-    if (px && px.error) return;   // serve stops at once on a wrong proxy setting: no spare, or one would start every tick
-    let child;
-    try { child = this.spawnFetchUid(this.opts.fetcher, ['serve', '--cache-dir', this.ytc()].concat(this.pyzArgs()), true); } catch (e) { this.log('spare: ' + e.message); return; }
-    const s = this.spare = { child: child, warm: false };
-    child.stdin.on('error', () => { /* it died: close says */ });
-    readline.createInterface({ input: child.stdout }).on('line', (l) => { if (/"ev": ?"warm"/.test(l)) s.warm = true; });
-    child.on('error', (e) => this.log('spare: ' + e.message));
-    child.on('close', () => { if (this.spare === s) this.spare = null; });
-};
 
-// ---- yt-dlp updates: anifetch.py update (as the fetch uid) puts the newest yt-dlp release, checked and loaded once, in
-// <ytc>/pyz and names it in current.json; fetch, extract and serve load it (--pyz) instead of the service's anidlp.pyz
-// while updates are on (the app's setting, kept in state/anidlp.json; on by default). Looked for anidlpFirstMs after the
-// start, then daily, an hour after a failed look, and after a failed play (the usual sign of a YouTube change) once
-// anidlpRetryMs has passed; only with the uplink's lease (online) and not while a play is preparing.
-Daemon.prototype.anidlpDir = function () { return path.join(this.opts.cacheDir, 'anidlp', 'pyz'); };
-Daemon.prototype.anidlpAuto = function () {
-    if (this.anidlpOn === undefined) { const s = readJson(path.join(this.opts.stateDir, 'anidlp.json')); this.anidlpOn = !(s && s.auto === false); }
-    return this.anidlpOn;
-};
-// ['--pyz', the update] while on and there (only a file inside anidlpDir), else [] (anidlp.pyz)
-// current.json is the fetch uid's: read as readFetchFile reads (no symlink, a small regular file); the pyz is only
-// ever passed to a fetch-uid child (as --pyz), never read or run by root
-Daemon.prototype.anidlpCurrent = function () {
-    const b = readFetchFile(path.join(this.anidlpDir(), 'current.json'), (n) => n <= 4096);
-    try { const c = b && JSON.parse(b.toString('utf8')); return c && typeof c === 'object' ? c : null; } catch (e) { return null; }
-};
-Daemon.prototype.pyzArgs = function () {
-    if (!this.anidlpAuto()) return [];
-    const dir = this.anidlpDir(), cur = this.anidlpCurrent();
-    const p = cur && typeof cur.pyz === 'string' ? path.resolve(cur.pyz) : '';
-    return p.indexOf(dir + path.sep) === 0 && fs.existsSync(p) ? ['--pyz', p] : [];
-};
-Daemon.prototype.sendYtdlp = function () {
-    const args = this.pyzArgs(), cur = args.length ? this.anidlpCurrent() : null;
-    const v = cur && typeof cur.version === 'string' && /^\d{4}\.\d\d\.\d\d(\.\d+)?$/.test(cur.version) ? cur.version : null;
-    return this.emit({ ev: 'anidlp', auto: this.anidlpAuto(), version: v || this.anidlpBundled || null,
-        bundled: this.anidlpBundled || null, checking: !!this.anidlpRun });
-};
-Daemon.prototype.dropSpare = function () {
-    if (this.spare) { try { this.spare.child.kill('SIGKILL'); } catch (e) { /* gone */ } this.spare = null; }
-};
-Daemon.prototype.setYtdlpAuto = function (on) {
-    if (on !== this.anidlpAuto()) {
-        this.anidlpOn = on;
-        try { if (!fs.existsSync(this.opts.stateDir)) { mkdirp(path.dirname(this.opts.stateDir)); fs.mkdirSync(this.opts.stateDir, 0o700); } writeIfChanged(path.join(this.opts.stateDir, 'anidlp.json'), JSON.stringify({ auto: on }) + '\n', 0o644); } catch (e) { this.log('yt-dlp updates: ' + e.message); }
-        this.log('yt-dlp updates ' + (on ? 'on' : 'off'));
-        this.dropSpare();   // it loaded the other yt-dlp
-        if (on) this.anidlpNext = Math.min(this.anidlpNext || 0, Date.now() + this.opts.anidlpFirstMs);
-    }
-    return this.sendYtdlp();
-};
-// a play failed after its retries (not a refused video): look now, unless a look ran within anidlpRetryMs
-Daemon.prototype.anidlpSoon = function () {
-    if (Date.now() - (this.anidlpAt || 0) >= this.opts.anidlpRetryMs) this.anidlpNext = 0;
-};
-Daemon.prototype.anidlpTick = function () {
-    if (this.anidlpRun || Date.now() < this.anidlpNext || !this.anidlpAuto()) return;
-    if (this.state === 'preparing' || !fs.existsSync(this.opts.leaseFile)) return;   // a play is fetching, or offline
-    this.updateYtdlp();
-};
-Daemon.prototype.updateYtdlp = function () {
-    this.anidlpAt = Date.now();
-    this.anidlpNext = this.anidlpAt + this.opts.anidlpRetryMs;   // a failed look: again in an hour (one that answered: a day)
-    let child;
-    try { child = this.spawnFetchUid(this.opts.fetcher, ['update', '--cache-dir', this.ytc()]); } catch (e) { return this.log('yt-dlp update: ' + e.message); }
-    const run = this.anidlpRun = { child: child };
-    const kill = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }, this.opts.anidlpMaxMs);
-    let last = null;
-    readline.createInterface({ input: child.stdout }).on('line', (l) => { try { last = JSON.parse(l); } catch (e) { /* not an event */ } });
-    readline.createInterface({ input: child.stderr }).on('line', (l) => this.log('yt-dlp update: ' + l));
-    child.on('error', (e) => this.log('yt-dlp update: ' + e.message));
-    child.on('close', (code) => {
-        clearTimeout(kill);
-        if (this.anidlpRun !== run) return undefined;
-        this.anidlpRun = null;
-        // a release that fails its checks (sha256, does not load or compile) fails the same way in an hour: a day
-        if (last && last.ev === 'error' && /^yt-dlp \d/.test(last.msg || '')) this.anidlpNext = Date.now() + this.opts.anidlpEveryMs;
-        if (!last || last.ev !== 'anidlp') return this.log('yt-dlp update: ' + ((last && last.msg) || 'exit ' + code));
-        this.anidlpNext = Date.now() + this.opts.anidlpEveryMs;
-        const ver = (v) => (typeof v === 'string' && /^\d{4}\.\d\d\.\d\d(\.\d+)?$/.test(v) ? v : null);   // the fetch uid's words
-        this.anidlpBundled = ver(last.bundled);
-        this.log('yt-dlp update: ' + (last.state === 'updated' ? 'updated' : 'current') + ' ' + ver(last.version) + ' (the service has ' + this.anidlpBundled + ')');
-        if (last.state === 'updated') this.dropSpare();   // the next one loads the new yt-dlp
-        return this.sendYtdlp();
-    });
-    return this.sendYtdlp();
-};
-Daemon.prototype.infoFile = function (id) { return path.join(this.opts.cacheDir, 'anidlp', 'info', id + '.json'); };
-Daemon.prototype.freshInfo = function (id) {
-    try { return Date.now() - fs.statSync(this.infoFile(id)).mtime.getTime() < this.opts.infoMaxMs; } catch (e) { return false; }
-};
-Daemon.prototype.prefetch = function (id) {
-    if (!ID_RE.test(String(id)) || !this.opts.spare) return undefined;
-    if (this.extracting) { if (this.extracting.id !== id) this.nextPrefetch = id; return undefined; }
-    if (isPlayable(path.join(this.opts.cacheDir, id)) || this.preparing === id || this.freshInfo(id)) return undefined;
-    // info/ and its stale files: the fetcher makes and prunes them (extract), root never writes below anidlp/
-    const child = this.spawnJob(['extract', '--cache-dir', this.ytc()].concat(this.pyzArgs(), ['--', id, this.infoFile(id)]));
-    this.keepWarm(); // the play after this lookup finds a spare, not a cold start (the 5 s poll was too late)
-    const x = this.extracting = { id: id, child: child, done: null };
-    x.done = new Promise((r) => child.on('close', r)).then(() => {
-        if (this.extracting === x) this.extracting = null;
-        const n = this.nextPrefetch;
-        this.nextPrefetch = null;
-        if (n) this.prefetch(n);
-    });
-    child.on('error', (e) => this.log('prefetch: ' + e.message));
-    child.stdout.resume();
-    readline.createInterface({ input: child.stderr }).on('line', (l) => this.log('anifetch (prefetch): ' + l));
-    return undefined;
-};
 // hands a folder root just made to the fetch uid. chownSync follows symlinks, so only a direct child of root's
 // cache/ (nobody else can swap it); never a path below a fetch-owned folder (a symlink there: any file to the fetch uid)
 // (WP8: or a direct child of the RAM folder, which pickRam checked is root's own real folder, as checkCacheDir does cache/)
@@ -1880,16 +1314,11 @@ Daemon.prototype.start = async function () {
     this.ram = this.pickRam();
     this.log(this.ram ? 'video windows in RAM: ' + this.ram : 'video windows on flash: no tmpfs mounted at ' + this.opts.ramDir);
     this.listen();
-    this.rc.cleanup();   // a phone remote rule an earlier run left (a crash): removed; nothing listens until it is turned on
     // the uplink learns our fetch uid at start (its 5 s rescan), before anyone signs in
     if (this.childFetch && this.fetchUid === null) { try { this.fetchUid = pickFetchUid(this.opts); } catch (e) { this.log('internet uid: ' + e.message); } }
     this.timers.push(setInterval(() => this.guard(() => this.watchdog()), 1000));
-    this.timers.push(setInterval(() => this.guard(() => this.keepWarm()), this.opts.tickMs));
     this.timers.push(setInterval(() => this.guard(() => this.lockSocket()), this.opts.tickMs));   // a reinstall can change the app's uid
-    this.anidlpNext = Date.now() + this.opts.anidlpFirstMs;
-    this.timers.push(setInterval(() => this.guard(() => this.anidlpTick()), this.opts.tickMs));
-    this.timers.push(setInterval(() => this.guard(() => this.downloadTick()), this.opts.tickMs));
-    this.keepWarm();
+    
     this.prune();
     // The SOME/IP services may come up after us at boot: retry until the leftover check ran (logged when the reason changes)
     for (let last = null; ;) {
@@ -2036,8 +1465,6 @@ Daemon.prototype.lockSocket = function () {
         this.client.destroy();
     }
 };
-// true while any app on the unit can use the socket (health: "socket: shared with other apps")
-Daemon.prototype.sockShared = function () { return typeof this.sockUid !== 'number'; };
 Daemon.prototype.onClient = function (c) {
     if (this.client) {
         this.log('new client replaces the old one');
@@ -2069,19 +1496,18 @@ Daemon.prototype.onClient = function (c) {
         if (this.client !== c) return;
         this.client = null;
         this.log('client gone: stop');
-        this.rc.off('the app went away');
         this.stop('idle').catch((e) => this.log('stop: ' + e));
     });
 };
-// ---- RideAni library: the server's address and token (kept by library.js in stateDir); requests go out as ytRequest does
+// ---- RideAni library: the server's address and token (kept by library.js in stateDir); requests go out as httpFetch does
 Daemon.prototype.lib = function () {
     if (!this._lib) {
         const self = this;
         this._lib = new Library({
             stateDir: this.opts.stateDir,
-            // (0.1.4) as the fetch uid's child, like every YouTube request: the daemon itself (root) is not let out
+            // (0.1.4) as the fetch uid's child, like every outside request: the daemon itself (root) is not let out
             request: function (method, url, headers, body, opts) {
-                return self.fetch({ method: method, url: url, headers: headers || null, body: body || null,
+                return self.httpFetch({ method: method, url: url, headers: headers || null, body: body || null,
                     timeoutMs: 10000, binary: !!(opts && opts.binary) });
             }
         });
@@ -2160,12 +1586,12 @@ Daemon.prototype.onLine = function (line) {
     }
     if (typeof m.id === 'string') this.see(m.cmd === 'playlist' ? 'p' : m.cmd === 'channel' ? 'c' : 'v', m.id);
     switch (m.cmd) {
-    case 'prefetch': return this.prefetch(m.id);
-    case 'positions': return this.sendPositions();
-    case 'status': this.sendState(); if (this.total) this.emit({ ev: 'time', elapsed: this.elapsed, total: this.total }); this.sendExtras(); return undefined;   // (a restarted app: the playing video's chapters too)
-    case 'anidlp': return typeof m.auto === 'boolean' ? this.setYtdlpAuto(m.auto) : this.sendYtdlp();
-    case 'search': return this.search(m.q);
-    case 'thumb': return this.thumb(m.id);
+    
+    
+    case 'status': this.sendState(); if (this.total) this.emit({ ev: 'time', elapsed: this.elapsed, total: this.total });  return undefined;   // (a restarted app: the playing video's chapters too)
+    
+    
+    
     case 'play': return this.play(m.id, m.rect, !!m.fill, m.at, m.quality, m.skip, undefined, m.noUpscale === true, m.next);
     case 'pause': return this.pause();
     case 'resume': return this.resume();
@@ -2175,32 +1601,31 @@ Daemon.prototype.onLine = function (line) {
     case 'fill': return this.setFill(!!m.on);
     case 'loop': this.loop = !!m.on; this.log('loop ' + (this.loop ? 'on' : 'off')); return undefined;
     case 'quality': return this.requality(m.quality);
-    case 'auth': return this.account.start();
-    case 'auth_status': return this.emit(this.account.status());
-    case 'sign_out': return this.account.signOut();
-    case 'feed': return this.account.feed(m.which);
-    case 'channels': return this.account.channels();
-    case 'channel': return this.account.channel(m.id);
-    case 'playlists': return this.account.playlists();
-    case 'playlist': return this.account.playlist(m.id);
+    
+    
+    
+    
+    
+    
+    
+    
     case 'send_logs': return this.sendLogs(m.app);
     case 'hello': return this.hello(m);
     case 'health': return this.health();
-    case 'related': return this.related(m.id);
-    case 'comments': return this.comments(m.id, m.sort);
-    case 'replies': return this.replies(m.id, m.c, m.sort);
-    case 'avatar': return this.avatar(m.u);
-    case 'moments': return this.moments(m.id);
-    case 'summary': return this.summary(m.id);
-    case 'ask': return this.ask(m.id);
-    case 'ask_chip': return this.askChip(m.id, m.i);
-    case 'gemini_key': return m.key === null ? this.setGeminiKey(null) : this.emit({ ev: 'error', cmd: 'gemini_key', msg: 'only null (the phone page sets a key)' });
-    case 'remote': return this.remote(m.on, m.lang);   // 0.4.1
+    
+    
+    
+    
+    
+    
+    
+    
+    
+       // 0.4.1
     case 'proxy': return this.proxy(m.mode);
-    case 'library': return this.sendLibrary();   // 0.5.0
-    case 'download': return this.download(m.id, m.meta, m.quality);
-    case 'remove': return this.remove(m.id);
-    case 'auto_download': return this.setAutoMax(m.max);
+    
+    
+    
     case 'clear_cache': return this.clearCache();
     // RideAni library (library.js): the AniDownloader server's API
     case 'library_settings': return this.librarySettings(m);
@@ -2229,120 +1654,10 @@ Daemon.prototype.hello = function (m) {
     // WP8: `stream` only where the videos go to RAM (a car without a tmpfs keeps them on flash, as before)
     const caps = CAPS.slice().concat(this.ram ? ['stream'] : []);
     this.emit(Object.assign({ ev: 'hello', service: VERSION, caps: caps }, clk ? { clock: clk } : {}));
-    return this.emit({ ev: 'gemini', set: !!this.geminiKey() });
+    return undefined;
 };
-// commands of the frozen protocol whose package has not landed: each answers this until its package replaces the body
-Daemon.prototype.notImplemented = function (cmd) { return this.emit({ ev: 'error', cmd: cmd, msg: 'not implemented ' + cmd }); };
 Daemon.prototype.health = function () { return require('./health.js').run(this, VERSION, (o) => this.emit(o)); };   // WP4: health.js, never rejects
-// `related` {id} -> related{id, items} (what YouTube plays after it: the TVHTML5 watch-next answer's video tiles, the
-// video itself left out) or related{id, error}. Signed in when we can, anonymous otherwise (as search); kept 10 min
-// per video and language, dropped at sign-out. After marilykinson-glitch's fork (GPL-3.0)
-const RELATED_KEEP = 600000;
-Daemon.prototype.related = async function (id) {
-    if (!ID_RE.test(String(id))) return this.emit({ ev: 'related', id: String(id), error: 'bad id' });
-    const key = id + '/' + (this.hl || '') + '/' + (this.gl || ''), g = this.account.gen;
-    const c = this.relatedKept || (this.relatedKept = {}), k = c[key];
-    if (k && k.g === g && Date.now() - k.t < RELATED_KEEP) return this.emit({ ev: 'related', id: id, items: k.items });
-    const body = { context: { client: tvClient(this.hl, this.gl) }, videoId: id };
-    const ask = (tok) => this.account.json('POST', YT + '/youtubei/v1/next', body, tok ? { Authorization: 'Bearer ' + tok } : null);
-    let r;
-    try {
-        const tok = await this.account.token(false).catch(() => null);
-        r = await ask(tok);
-        if (r.status === 401 && tok) r = await ask(null);
-        if (r.status !== 200 || !r.j) throw new Error('next ' + r.status);
-    } catch (e) {
-        this.log('related: ' + e.message);
-        return this.emit({ ev: 'related', id: id, error: e.noUid ? e.message : 'related offline' });
-    }
-    const items = feedItems(r.j).filter((x) => x.id !== id).slice(0, FEED_MAX);
-    Object.keys(c).forEach((x) => { if (Date.now() - c[x].t >= RELATED_KEEP) delete c[x]; });   // old ones go: no unbounded map
-    c[key] = { t: Date.now(), g: g, items: items };
-    return this.emit({ ev: 'related', id: id, items: items });
-};
-// `comments` {id, sort} -> comments{id, sort, items:[{a: author, t: text, l: likes "1.2K", r: replies, w: when, i: its
-// id, p: its author's picture}], count} or comments{id, error}: the watch page's comments, as the WEB client reads
-// them (the TV client has none): top ones, or sort 'new' the newest (the sort menu's second item). Anonymous, in
-// hello's language; kept 10 min per video, language and sort, with each thread's replies continuation (`replies`).
-// Only lengths are logged (a report carries the log)
-const WEB_CLIENT = { clientName: 'WEB', clientVersion: '2.20261120.01.00' };
-const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const COMMENTS_MAX = 40, COMMENT_CHARS = 600, KEEP_MAX = 30, REPLIES_MAX = 20;
-const COMMENT_ID_RE = /^[\w-]{10,60}$/;
-// a commenter's picture as the comments answer gives it (YouTube's image hosts only: `avatar` fetches it)
-const AVATAR_RE = /^https:\/\/yt[34]\.(?:ggpht|googleusercontent)\.com\/[\w\-/.=~]{1,300}$/;
-// the comments' continuation token in a /next answer: the comment section's continuation item
-// the comment count the watch page shows ("556", "2,4 k"), in the comments panel's header; '' when none
-function commentsCount(j) {
-    let n = '';
-    (function walk(o, inPanel) {
-        if (n || !o || typeof o !== 'object') return;
-        const here = inPanel || o.panelIdentifier === 'engagement-panel-comments-section';
-        if (here && o.contextualInfo) { n = ((o.contextualInfo.runs || []).map((r) => (r && r.text) || '').join('') || String(o.contextualInfo.simpleText || '')).trim().slice(0, 12); return; }
-        Object.keys(o).forEach((k) => walk(o[k], here));
-    })(j, false);
-    return n;
-}
-function commentsToken(j) {
-    let tok = null;
-    const walk = (o, d) => {
-        if (tok || !o || typeof o !== 'object' || d > 40) return;
-        if (o.sectionIdentifier === 'comment-item-section' && Array.isArray(o.contents)) {
-            o.contents.forEach((c) => {
-                const t = c && c.continuationItemRenderer && c.continuationItemRenderer.continuationEndpoint;
-                const k = t && t.continuationCommand && t.continuationCommand.token;
-                if (!tok && typeof k === 'string') tok = k;
-            });
-        }
-        (Array.isArray(o) ? o : Object.keys(o).map((k) => o[k])).forEach((v) => walk(v, d + 1));
-    };
-    walk(j, 0);
-    return tok;
-}
-// the comments of a continuation answer (frameworkUpdates' commentEntityPayload, in YouTube's order)
-function commentItems(j) {
-    const ms = (((j || {}).frameworkUpdates || {}).entityBatchUpdate || {}).mutations;
-    const out = [];
-    (Array.isArray(ms) ? ms : []).forEach((m) => {
-        const p = m && m.payload && m.payload.commentEntityPayload;
-        if (!p || out.length >= COMMENTS_MAX) return;
-        const t = String(((p.properties || {}).content || {}).content || '').replace(/\r/g, '').trim().slice(0, COMMENT_CHARS);
-        if (!t) return;
-        const tb = p.toolbar || {}, cid = String((p.properties || {}).commentId || ''), av = String((p.author || {}).avatarThumbnailUrl || '');
-        out.push({ a: String((p.author || {}).displayName || '').slice(0, 60), t: t, l: String(tb.likeCountNotliked || '').trim().slice(0, 12),
-            r: String(tb.replyCount || '').trim().slice(0, 12), w: String((p.properties || {}).publishedTime || '').trim().slice(0, 40),
-            i: COMMENT_ID_RE.test(cid) ? cid : '', p: AVATAR_RE.test(av) ? av : '' });
-    });
-    return out;
-}
-// the sort menu's continuations in a comments answer (0: top, 1: newest); [] when it has none
-function commentsSorts(j) {
-    let out = null;
-    (function walk(o) {
-        if (out || !o || typeof o !== 'object') return;
-        const m = o.sortFilterSubMenuRenderer;
-        if (m && Array.isArray(m.subMenuItems)) { out = m.subMenuItems.map((x) => (((x || {}).serviceEndpoint || {}).continuationCommand || {}).token || null); return; }
-        Object.keys(o).forEach((k) => walk(o[k]));
-    })(j);
-    return out || [];
-}
-// each thread's replies continuation in a comments answer, by its comment's id
-function commentReplies(j) {
-    const out = Object.create(null);   // (keyed by ids the answer gives)
-    (function walk(o) {
-        if (!o || typeof o !== 'object') return;
-        const th = o.commentThreadRenderer;
-        if (th) {
-            const cid = ((th.commentViewModel || {}).commentViewModel || {}).commentId;
-            const tok = ((((th.replies || {}).commentRepliesRenderer || {}).contents) || [])
-                .map((x) => ((((x || {}).continuationItemRenderer || {}).continuationEndpoint || {}).continuationCommand || {}).token).filter((x) => typeof x === 'string')[0];
-            if (COMMENT_ID_RE.test(String(cid)) && tok) out[cid] = tok;
-            return;
-        }
-        Object.keys(o).forEach((k) => walk(o[k]));
-    })(j);
-    return out;
-}
 // a kept answer cache (comments, summary): at most KEEP_MAX, each for ms
 function kept(c, key, ms) { const k = c[key]; return k && Date.now() - k.t < ms ? k : null; }
 function keep(c, key, v, ms) {
@@ -2351,347 +1666,17 @@ function keep(c, key, v, ms) {
     if (ks.length >= KEEP_MAX) delete c[ks[0]];
     c[key] = Object.assign({ t: Date.now() }, v);
 }
-// the WEB client's /next, anonymous, in hello's language
-Daemon.prototype.webNext = function (b) {
-    const client = Object.assign({}, WEB_CLIENT, this.hl ? { hl: this.hl } : {}, this.gl ? { gl: this.gl } : {});
-    return this.account.json('POST', YT + '/youtubei/v1/next', Object.assign({ context: { client: client } }, b), { 'User-Agent': WEB_UA });
-};
-// id's comments in sort's order -> {items, count, reps: {comment id: replies continuation}, replies: {}} (kept so)
-Daemon.prototype.commentsFetch = async function (id, sort) {
-    const r = await this.webNext({ videoId: id });
-    if (r.status !== 200 || !r.j) throw new Error('next ' + r.status);
-    const count = commentsCount(r.j), tok = commentsToken(r.j);
-    if (!tok) return { items: [], count: count, reps: Object.create(null), replies: Object.create(null) };   // comments turned off, or none
-    let r2 = await this.webNext({ continuation: tok });
-    if (r2.status !== 200 || !r2.j) throw new Error('comments ' + r2.status);
-    const nt = sort === 'new' && commentsSorts(r2.j)[1];
-    if (sort === 'new' && !nt) this.log('comments: no newest order, the top ones');
-    if (nt) {
-        r2 = await this.webNext({ continuation: nt });
-        if (r2.status !== 200 || !r2.j) throw new Error('comments ' + r2.status);
-    }
-    return { items: commentItems(r2.j), count: count, reps: commentReplies(r2.j), replies: Object.create(null) };
-};
-const commentsSort = (s) => (s === 'new' ? 'new' : 'top');
-Daemon.prototype.commentsKey = function (id, sort) { return id + '/' + (this.hl || '') + '/' + (this.gl || '') + '/' + sort; };
-Daemon.prototype.comments = async function (id, sort) {
-    sort = commentsSort(sort);
-    if (!ID_RE.test(String(id))) return this.emit({ ev: 'comments', id: String(id), error: 'bad id' });
-    const key = this.commentsKey(id, sort), c = this.commentsKept || (this.commentsKept = {});
-    let k = kept(c, key, RELATED_KEEP);
-    if (!k) {
-        try { keep(c, key, await this.commentsFetch(id, sort), RELATED_KEEP); } catch (e) {
-            this.log('comments: ' + e.message);
-            return this.emit({ ev: 'comments', id: id, sort: sort, error: e.noUid ? e.message : 'comments offline' });
-        }
-        k = c[key];
-        this.log('comments: ' + k.items.length);
-    }
-    return this.emit({ ev: 'comments', id: id, sort: sort, items: k.items, count: k.count });
-};
-// `replies` {id, c, sort} -> replies{id, c, items} (comment c's first replies, ≤ REPLIES_MAX, the comments' item
-// shape) or replies{id, c, error: none|offline|bad id}: the continuation the kept comments (of that sort) hold for
-// it, the comments asked again when they are gone. Kept with them
-Daemon.prototype.replies = async function (id, cid, sort) {
-    sort = commentsSort(sort);
-    if (!ID_RE.test(String(id)) || !COMMENT_ID_RE.test(String(cid))) return this.emit({ ev: 'replies', id: String(id), c: String(cid).slice(0, 60), error: 'bad id' });
-    const key = this.commentsKey(id, sort), c = this.commentsKept || (this.commentsKept = {});
-    try {
-        let k = kept(c, key, RELATED_KEEP);
-        if (!k) { keep(c, key, await this.commentsFetch(id, sort), RELATED_KEEP); k = c[key]; }
-        if (!k.replies[cid]) {
-            const tok = k.reps[cid];
-            if (!tok) return this.emit({ ev: 'replies', id: id, c: cid, error: 'none' });
-            const r = await this.webNext({ continuation: tok });
-            if (r.status !== 200 || !r.j) throw new Error('replies ' + r.status);
-            k.replies[cid] = commentItems(r.j).slice(0, REPLIES_MAX);
-            this.log('replies: ' + k.replies[cid].length);
-        }
-        return this.emit({ ev: 'replies', id: id, c: cid, items: k.replies[cid] });
-    } catch (e) {
-        this.log('replies: ' + e.message);
-        return this.emit({ ev: 'replies', id: id, c: cid, error: e.noUid ? e.message : 'offline' });
-    }
-};
 // `avatar` {u} -> avatar{u, w: 64, h: 64, rgba} (a comment's `p`: thumb.js --avatar, as the fetch uid, kept in
 // avatars/, the newest AVATARS_MAX) or nothing (the app keeps the initial). Only YouTube's image hosts (AVATAR_RE):
 // another URL is logged and dropped (no error event: the app would show it as a playback error)
 const AVATAR_PX = 64, AVATAR_BYTES = AVATAR_PX * AVATAR_PX * 4, AVATARS_MAX = 300;
-Daemon.prototype.avatar = async function (u) {
-    if (typeof u !== 'string' || !AVATAR_RE.test(u)) { this.log('avatar: not a YouTube picture'); return undefined; }
-    const dir = path.join(this.opts.cacheDir, 'avatars'), f = path.join(dir, crypto.createHash('sha256').update(u).digest('hex').slice(0, 32) + '.rgba');
-    let data = null;
-    try { data = fs.readFileSync(f); if (data.length !== AVATAR_BYTES) data = null; } catch (e) { /* not kept */ }
-    if (!data) {
-        const i = this.thumbN++ % this.thumbQ.length;   // (the thumbs' queues: at most 3 helpers at once)
-        const p = this.thumbQ[i].then(() => this.thumbFetch(['--avatar', u], AVATAR_BYTES));
-        this.thumbQ[i] = p.catch(() => {});
-        try { data = await p; } catch (e) { this.log('avatar: ' + String(e.message).replace(/https?:\S+/g, '<url>').slice(0, 120)); return undefined; }
-        try {
-            mkdirp(dir); fs.chmodSync(dir, 0o700); fs.writeFileSync(f, data, { mode: 0o600 });
-            const names = list(dir);
-            if (names.length > AVATARS_MAX) {
-                names.map((n) => { try { return { n: n, t: fs.statSync(path.join(dir, n)).mtime.getTime() }; } catch (e) { return { n: n, t: 0 }; } })
-                    .sort((x, y) => y.t - x.t).slice(AVATARS_MAX).forEach((x) => { try { fs.unlinkSync(path.join(dir, x.n)); } catch (e) { /* gone */ } });
-            }
-        } catch (e) { this.log('avatar cache: ' + e.message); }
-    }
-    return this.emit({ ev: 'avatar', u: u, w: AVATAR_PX, h: AVATAR_PX, rgba: data.toString('base64') });
-};
-// `summary` {id} -> summary{id, text, from: youtube|gemini} or summary{id, error: nokey|noask|badkey|quota|failed|offline}:
-// YouTube's Ask on the signed-in account, else Gemini watches the video (its YouTube link) on the user's own Gemini API
-// key (state/gemini.json, 0600, pasted on the phone page: never in the app, a log line or a report). Hello's language;
-// one ask per video at a time, kept 1 h (a failure 5 min)
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent';
-const GEMINI_KEY_RE = /^AIza[0-9A-Za-z_-]{35}$/;
 const SUMMARY_KEEP = 3600000, SUMMARY_FAIL_KEEP = 300000, SUMMARY_MS = 120000, SUMMARY_CHARS = 4000;
-const LANG_NAMES = { en: 'English', fr: 'French', nl: 'Dutch', de: 'German', es: 'Spanish', it: 'Italian', pt: 'Portuguese', ru: 'Russian', zh: 'Simplified Chinese', ko: 'Korean' };
-Daemon.prototype.geminiKey = function () {
-    if (this.gkey === undefined) { const s = readJson(path.join(this.opts.stateDir, 'gemini.json')); this.gkey = s && GEMINI_KEY_RE.test(s.key) ? s.key : null; }
-    return this.gkey;
-};
-// a key from the phone page (remote.js checked its shape), or null (the app's Remove key): saved, told to the app
-Daemon.prototype.setGeminiKey = function (k) {
-    if (k !== null && !GEMINI_KEY_RE.test(String(k))) return false;
-    if (k === this.geminiKey()) return true;   // (pasted again: no rewrite, no new ask)
-    const f = path.join(this.opts.stateDir, 'gemini.json'), tmp = f + '.tmp';
-    try {
-        if (!fs.existsSync(this.opts.stateDir)) { mkdirp(path.dirname(this.opts.stateDir)); fs.mkdirSync(this.opts.stateDir, 0o700); }
-        if (k === null) { try { fs.unlinkSync(f); } catch (e) { /* none */ } } else {
-            try { fs.unlinkSync(tmp); } catch (e) { /* none */ }
-            const fd = fs.openSync(tmp, 'wx', 0o600);
-            try { fs.writeSync(fd, JSON.stringify({ key: k }) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-            fs.renameSync(tmp, f);
-        }
-    } catch (e) { this.log('gemini key: ' + e.message); return false; }
-    this.gkey = k;
-    this.summaryKept = {}; this.summaryBusy = {};   // (the old key's answers and asks are not the new one's: the app asks again)
-    this.log('gemini key ' + (k ? 'saved' : 'removed'));
-    this.emit({ ev: 'gemini', set: !!k });
-    return true;
-};
-// Gemini's text for a car screen: no markdown marks, bullets as "- ", at most SUMMARY_CHARS
-function plainSummary(t) {
-    return String(t).replace(/\r/g, '').split('\n').map((l) => l.replace(/^\s*#+\s*/, '').replace(/^\s*[*•]\s+/, '- ').replace(/\*\*|__|`/g, '').trimRight())
-        .join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, SUMMARY_CHARS);
-}
-// YouTube's own Ask (Gemini) on the signed-in account, as its TV app: /next carries the Ask panel's suggested chips
-// (the first sums the video up, in hello's language), get_panel on its continuation gives the answer's parts, each
-// with the moment it is about. -> {text} | {error: 'noask'} (not offered for this video or account) | null (signed out)
-function askChip(j) {
-    let chip = null;
-    (function walk(o) {
-        if (chip || !o || typeof o !== 'object') return;
-        const cs = o.suggestedChips && ((((o.suggestedChips.youChatItemViewModel || {}).chipsData) || {}).chipData);
-        if (Array.isArray(cs) && cs.length) { const c = cs.filter((x) => /^0/.test(String(x && x.id)))[0] || cs[0]; chip = c && typeof c.continuation === 'string' ? c.continuation : null; return; }
-        Object.keys(o).forEach((k) => walk(o[k]));
-    })(j);
-    return chip;
-}
-function askText(j) {
-    const parts = [];
-    (function walk(o) {
-        if (!o || typeof o !== 'object') return;
-        const t = o.transcriptSegmentViewModel && ((o.transcriptSegmentViewModel.attributedText || {}).content);
-        if (typeof t === 'string' && t.trim()) { parts.push(t.trim()); return; }
-        Object.keys(o).forEach((k) => walk(o[k]));
-    })(j.onResponseReceivedCommand);
-    return plainSummary(parts.map((t, i) => (i ? '- ' : '') + t).join('\n'));   // the first: what it is about, then points
-}
-Daemon.prototype.askSummary = async function (id) {
-    let tok;
-    try { tok = await this.account.token(false); } catch (e) { if (e.signedOut) return null; throw e; }
-    const H = { Authorization: 'Bearer ' + tok }, client = tvClient(this.hl, this.gl);
-    const n = await this.account.json('POST', YT + '/youtubei/v1/next', { context: { client: client }, videoId: id }, H);
-    if (n.status !== 200 || !n.j) throw new Error('ask next ' + n.status);
-    const chip = askChip(n.j);
-    if (!chip) return { error: 'noask' };
-    const r = await this.account.json('POST', YT + '/youtubei/v1/get_panel', { context: { client: client }, continuation: chip }, H);
-    if (r.status !== 200 || !r.j) throw new Error('ask panel ' + r.status);
-    const text = askText(r.j), moments = askMoments(r.j);
-    return text ? { text: text, moments: moments } : { error: 'failed' };
-};
-// the moments of an Ask answer, in time order: [{ms, text}] (≤ MOMENTS_MAX, ≤ 100 characters each)
-const MOMENTS_MAX = 30;
-function askMoments(j) {
-    return askBlocks(j).filter((b) => typeof b.ms === 'number').map((b) => ({ ms: b.ms, text: b.text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 100) }))
-        .filter((m) => m.text).sort((x, y) => x.ms - y.ms).slice(0, MOMENTS_MAX);
-}
-// `moments` {id} -> moments{id, items: [{ms, text}]} or moments{id, error: signin|noask|failed|offline|bad id}: the
-// moments of YouTube's Ask summary on the signed-in account (the app's chapters for a video that has none). Never the
-// user's Gemini key; kept with the summary (1 h), one ask per video at a time. Only counts are logged
-Daemon.prototype.moments = async function (id) {
-    if (!ID_RE.test(String(id))) return this.emit({ ev: 'moments', id: String(id), error: 'bad id' });
-    const key = id + '/' + (this.hl || '') + '/' + (this.gl || ''), c = this.summaryKept || (this.summaryKept = {});
-    const k = kept(c, key, SUMMARY_KEEP);
-    if (k && k.moments) return this.emit({ ev: 'moments', id: id, items: k.moments });
-    const busy = this.momentsBusy || (this.momentsBusy = {});
-    if (busy[key]) return undefined;   // its answer comes
-    busy[key] = true;
-    try {
-        const out = await this.askSummary(id);
-        if (!out || out.error) { this.log('moments: ' + (out ? out.error : 'signin')); return this.emit({ ev: 'moments', id: id, error: out ? out.error : 'signin' }); }
-        if (!kept(c, key, SUMMARY_KEEP)) keep(c, key, { text: out.text, from: 'youtube', moments: out.moments }, SUMMARY_KEEP);   // (a summary asked later is this one)
-        this.log('moments: ' + out.moments.length);
-        return this.emit({ ev: 'moments', id: id, items: out.moments });
-    } catch (e) {
-        this.log('moments: ' + String(e.message).slice(0, 80));
-        return this.emit({ ev: 'moments', id: id, error: e.noUid ? e.message : 'offline' });
-    } finally { delete busy[key]; }
-};
-// the user's own Gemini key (no account, or Ask not offered) -> {text} | {error: badkey|quota|failed} | undefined (the
-// key changed meanwhile: that answer is not for it)
-Daemon.prototype.geminiSummary = async function (id, lang, gk) {
-    const prompt = 'Summarise this YouTube video for someone in a car, in ' + lang + '. First one sentence saying what it is about, '
-        + 'then 4 to 8 short points, each on its own line starting with "- ". Plain text only: no markdown, no emoji, no title.';
-    const body = { contents: [{ parts: [{ fileData: { fileUri: 'https://www.youtube.com/watch?v=' + id } }, { text: prompt }] }],
-        generationConfig: { maxOutputTokens: 8192, mediaResolution: 'MEDIA_RESOLUTION_LOW' } };
-    const r = await this.opts.ytRequest('POST', this.opts.geminiUrl || GEMINI_URL, { 'x-goog-api-key': gk, 'User-Agent': 'rideani-d' }, body, SUMMARY_MS);
-    let j = null;
-    try { j = JSON.parse(r.body); } catch (e) { /* not JSON */ }
-    if (this.gkey !== gk) return undefined;
-    if (r.status !== 200) {
-        const why = r.status === 429 ? 'quota' : (r.status === 400 && /API_KEY_INVALID|API key not valid/.test(r.body)) || r.status === 401 || r.status === 403 ? 'badkey' : 'failed';
-        this.log('summary: HTTP ' + r.status + ' (' + why + ')');
-        return { error: why };
-    }
-    const parts = (((((j || {}).candidates || [])[0] || {}).content || {}).parts) || [];
-    const text = plainSummary(parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join(''));
-    if (!text) this.log('summary: empty answer');
-    return text ? { text: text } : { error: 'failed' };
-};
-// `summary`: YouTube's Ask on the account first (free, what its TV app shows); the Gemini key where that is not there
-Daemon.prototype.summary = async function (id) {
-    if (!ID_RE.test(String(id))) return this.emit({ ev: 'summary', id: String(id), error: 'bad id' });
-    const lang = LANG_NAMES[this.hl] || 'English', key = id + '/' + (this.hl || '') + '/' + (this.gl || ''), c = this.summaryKept || (this.summaryKept = {});
-    const k = kept(c, key, SUMMARY_KEEP);
-    if (k) return this.emit(k.error ? { ev: 'summary', id: id, error: k.error } : { ev: 'summary', id: id, text: k.text, from: k.from });
-    const busy = this.summaryBusy || (this.summaryBusy = {});
-    if (busy[key]) return undefined;   // its answer comes
-    busy[key] = true;
-    try {
-        let out = await this.askSummary(id), from = 'youtube';
-        if (out && out.text) this.log('summary: youtube ' + out.text.length + ' chars');
-        else if (out) this.log('summary: youtube ' + out.error);
-        const gk = this.geminiKey();
-        if ((!out || out.error) && gk) {
-            from = 'gemini';
-            out = await this.geminiSummary(id, lang, gk);
-            if (out === undefined) return undefined;   // the key changed meanwhile: the app asks again
-            if (out.text) this.log('summary: ' + out.text.length + ' chars');
-        }
-        if (!out) out = { error: 'nokey' };   // signed out and no key
-        if (out.error) {
-            if (out.error !== 'nokey') keep(c, key, { error: out.error, t: Date.now() - SUMMARY_KEEP + SUMMARY_FAIL_KEEP }, SUMMARY_KEEP);
-            return this.emit({ ev: 'summary', id: id, error: out.error });
-        }
-        keep(c, key, Object.assign({ text: out.text, from: from }, out.moments ? { moments: out.moments } : {}), SUMMARY_KEEP);
-        return this.emit({ ev: 'summary', id: id, text: out.text, from: from });
-    } catch (e) {
-        this.log('summary: ' + String(e.message).replace(/AIza[0-9A-Za-z_-]+/g, '<key>'));
-        return this.emit({ ev: 'summary', id: id, error: e.noUid ? e.message : 'offline' });
-    } finally { delete busy[key]; }
-};
 // ---- Ask (YouTube's own Gemini: the Ask button of its TV apps), on the signed-in account. `ask` {id} ->
 // ask{id, title, note, foot: [text, 'Gemini'], chips: [text]} (YouTube's own words, in hello's language) or ask{id,
 // error: signin|noask|offline}; `ask_chip` {id, i} -> ask_answer{id, q, blocks, chips} or ask_answer{id, q, error}.
 // blocks: {text} | {text, ts, ms} (a moment of the video) | {videos: [tiles]}. The chips' continuations stay here
 // (askNow {id, conts}); each answer's follow-up chips replace them. Logs counts only: no question, no answer
 const ASK_CHIPS = 8, ASK_BLOCKS = 40, ASK_CHARS = 1200;
-function askPanel(j) {
-    let panel = null;
-    const has = (o) => !!o && typeof o === 'object' && (Object.prototype.hasOwnProperty.call(o, 'suggestedChips') || Object.keys(o).some((k) => has(o[k])));   // (the key, never a text holding the word)
-    (function walk(o) {
-        if (panel || !o || typeof o !== 'object') return;
-        if (o.engagementPanelSectionListRenderer && has(o.engagementPanelSectionListRenderer)) { panel = o.engagementPanelSectionListRenderer; return; }
-        Object.keys(o).forEach((k) => walk(o[k]));
-    })(j);
-    return panel;
-}
-function askChips(o) {
-    const cs = [];
-    (function walk(x) {
-        if (cs.length || !x || typeof x !== 'object') return;
-        const d = x.chipsData && x.chipsData.chipData;
-        if (Array.isArray(d)) { d.forEach((c) => { if (c && typeof c.continuation === 'string' && c.text && typeof c.text.content === 'string' && cs.length < ASK_CHIPS) cs.push({ text: c.text.content.slice(0, 120), cont: c.continuation }); }); return; }
-        Object.keys(x).forEach((k) => walk(x[k]));
-    })(o);
-    return cs;
-}
-function askBlocks(j) {
-    const ops = ((((j || {}).onResponseReceivedCommand || {}).listMutationCommand || {}).operations || {}).operations;
-    const out = [], text = (t) => String(t).replace(/\r/g, '').trim().slice(0, ASK_CHARS);
-    (Array.isArray(ops) ? ops : []).forEach((op) => (((op || {}).insertItemSectionContent || {}).contents || []).forEach((c) => {
-        const v = c && c.youChatItemViewModel;
-        if (!v || out.length >= ASK_BLOCKS) return;
-        if (v.text && typeof v.text.content === 'string' && v.text.content.trim()) out.push({ text: text(v.text.content) });
-        (((v.videoMomentsData || {}).videoMoments) || []).forEach((m) => {
-            const t = m && m.transcriptSegmentViewModel, at = t && t.attributedText && t.attributedText.content;
-            if (typeof at !== 'string' || !at.trim() || out.length >= ASK_BLOCKS) return;
-            const sk = ((((t.rendererContext || {}).commandContext || {}).onTap || {}).innertubeCommand || {}).seekToVideoTimestampCommand || {};
-            const ms = Number(sk.offsetFromVideoStartMilliseconds);
-            out.push(Object.assign({ text: text(at) }, ms >= 0 ? { ms: ms, ts: String(t.timestamp || '').slice(0, 10) } : {}));
-        });
-        if (v.videoResultsData) {
-            const vs = videoTiles(v.videoResultsData).map((x) => Object.assign({ id: x.id, title: String(x.title || '').slice(0, 200), channel: String(x.channel || '').slice(0, 100), duration_s: x.duration_s,
-                meta: (Array.isArray(x.meta) ? x.meta : []).slice(0, 3).map((s) => String(s).slice(0, 40)) }, x.live ? { live: true } : {}));   // (meta: views, age; YouTube gives these no duration)
-            const last = out[out.length - 1];
-            if (last && last.videos) last.videos = last.videos.concat(vs.filter((x) => !last.videos.some((y) => y.id === x.id))).slice(0, 10);
-            else if (vs.length) out.push({ videos: vs.slice(0, 10) });
-        }
-    }));
-    return out;
-}
-Daemon.prototype.ask = async function (id) {
-    if (!ID_RE.test(String(id))) return this.emit({ ev: 'ask', id: String(id), error: 'bad id' });
-    let tok;
-    try { tok = await this.account.token(false); } catch (e) { return this.emit({ ev: 'ask', id: id, error: e.signedOut ? 'signin' : 'offline' }); }
-    try {
-        const n = await this.account.json('POST', YT + '/youtubei/v1/next', { context: { client: tvClient(this.hl, this.gl) }, videoId: id }, { Authorization: 'Bearer ' + tok });
-        if (n.status !== 200 || !n.j) throw new Error('ask next ' + n.status);
-        const p = askPanel(n.j), cs = p ? askChips(p.footer || p) : [];
-        if (!cs.length) { this.log('ask: not offered'); return this.emit({ ev: 'ask', id: id, error: 'noask' }); }
-        const strs = (o) => { const out = []; (function walk(x, k) { if (typeof x === 'string' && k === 'content') out.push(x); else if (x && typeof x === 'object') Object.keys(x).forEach((kk) => walk(x[kk], kk)); })(o); return out; };
-        const sec = ((p.content || {}).sectionListRenderer || {}).contents || [];
-        const said = strs(sec);   // its title, then the AI warning
-        const line = (((((p.footer || {}).chatInputViewModel || {}).promoButton || {}).lineRenderer || {}).items || [])
-            .map((x) => ((((x || {}).lineItemRenderer || {}).text || {}).runs || []).map((r) => (r && r.text) || '').join('')).filter(Boolean);
-        this.askNow = { id: id, conts: cs.map((c) => c.cont) };
-        this.log('ask: ' + cs.length + ' chips');
-        return this.emit({ ev: 'ask', id: id, title: String(said[0] || '').slice(0, 120), note: String(said[1] || '').slice(0, 200), foot: line.slice(0, 2).map((x) => x.slice(0, 40)), chips: cs.map((c) => c.text) });
-    } catch (e) {
-        this.log('ask: ' + e.message);
-        return this.emit({ ev: 'ask', id: id, error: e.noUid ? e.message : 'offline' });
-    }
-};
-Daemon.prototype.askChip = async function (id, i) {
-    const a = this.askNow, cont = a && a.id === id && Number.isInteger(i) ? a.conts[i] : null;
-    if (!cont) return this.emit({ ev: 'ask_answer', id: String(id), error: 'stale' });   // (the app asks `ask` again)
-    if (this.askBusy) return this.emit({ ev: 'ask_answer', id: String(id), i: i, error: 'busy' });   // one question at a time (the app asks it again)
-    this.askBusy = true;
-    try {
-        const tok = await this.account.token(false);
-        const r = await this.account.json('POST', YT + '/youtubei/v1/get_panel', { context: { client: tvClient(this.hl, this.gl) }, continuation: cont }, { Authorization: 'Bearer ' + tok });
-        if (r.status !== 200 || !r.j) throw new Error('ask panel ' + r.status);
-        const blocks = askBlocks(r.j), cs = askChips(r.j.continuationContents || {});
-        this.log('ask: answer ' + blocks.length + ' blocks, ' + cs.length + ' chips');
-        if (!blocks.length) return this.emit({ ev: 'ask_answer', id: id, i: i, error: 'failed' });   // (the questions shown stay the ones asked)
-        if (this.askNow === a) a.conts = cs.map((c) => c.cont);
-        return this.emit({ ev: 'ask_answer', id: id, i: i, blocks: blocks, chips: cs.map((c) => c.text) });
-    } catch (e) {
-        this.log('ask: ' + String(e.message).slice(0, 80));
-        return this.emit({ ev: 'ask_answer', id: id, i: i, error: e.signedOut ? 'signin' : e.noUid ? e.message : 'offline' });
-    } finally { this.askBusy = false; }
-};
-// `remote` {on} -> remote{on, url, expires} (remote.js; on not a bool: only the state). WP9, 0.4.1
-Daemon.prototype.remote = function (on, lang) { return this.rc.set(on, lang); };
-// the web uid (remote.js's server): its own, never the fetch uid nor an app's; throws when there is none
-Daemon.prototype.remoteUid = function () {
-    if (this.opts.noSetuid) return process.getuid() || 1;   // (tests, not root: the child runs as ourselves)
-    if (this.webUid === null) this.webUid = pickUid(this.opts, 'web');
-    if (this.webUid === null || this.webUid === this.fetchUid) throw new Error('no web uid on the car (see the log)');
-    return this.webUid;
-};
 // The app's "Use the MGU Store's proxy" setting: store (the default) or off (direct, the Store's proxy left to the
 // Store). Only on or off: the address is the Store's alone. Kept in state/proxy.json, told back as {ev:'proxy', mode}
 Daemon.prototype.proxy = function (mode) {
@@ -2758,8 +1743,6 @@ Daemon.prototype.prune = function () {
     const protect = [];
     if (this.cur) protect.push(this.cur.id);
     if (this.preparing) protect.push(this.preparing);
-    if (this.dl) protect.push(this.dl.id);
-    if (this.dlStopping) protect.push(this.dlStopping.id);   // stopped, its fetcher not gone yet: still writing there
     const saved = savedIds(this.opts.cacheDir);
     if (!saved) { this.log('lru: the downloads cannot be read, nothing removed'); return []; }
     this.pruneRam(protect);
@@ -2774,271 +1757,18 @@ Daemon.prototype.prune = function () {
 // plays from its files (play() fetches nothing for a playable folder), so with no network too.
 // nothing kept in RAM past its play
 Daemon.prototype.pruneRam = function (protect) { if (this.ram) pruneCache(this.ram, 0, protect, this.log, (p) => this.rmTree(p)); };
-Daemon.prototype.savedFile = function (id) { return path.join(this.opts.cacheDir, SAVED_DIR, id); };
-Daemon.prototype.savedMeta = function (id) { const m = readJson(this.savedFile(id)); return m && typeof m === 'object' ? m : null; };
-// a download: its marker is there (one that cannot be read too: its files are kept, its failures counted)
-Daemon.prototype.isSaved = function (id) { return fs.existsSync(this.savedFile(id)); };
-Daemon.prototype.writeSaved = function (id, m) {
-    const sd = path.join(this.opts.cacheDir, SAVED_DIR), f = this.savedFile(id);
-    if (!fs.existsSync(sd)) fs.mkdirSync(sd, 0o700);   // root's, in root's cache/: the fetch uid never reaches a marker
-    fs.writeFileSync(f + '.tmp', JSON.stringify(m), { mode: 0o600 });
-    fs.renameSync(f + '.tmp', f);
-};
-// the markers as {id, ...}, newest asked first
-Daemon.prototype.saved = function () {
-    return (savedIds(this.opts.cacheDir) || []).map((id) => Object.assign({}, this.savedMeta(id), { id: id })).sort((a, b) => (b.at || 0) - (a.at || 0));
-};
-Daemon.prototype.libraryItems = function () {
-    return this.saved().map((m) => {
-        // (the one downloading: not ready until its fetcher is gone, which names it from its meta.json)
-        const busy = this.dl || this.dlStopping, ready = !(busy && busy.id === m.id) && isReady(path.join(this.opts.cacheDir, m.id));
-        const o = { id: m.id, title: String(m.title || m.id), channel: String(m.channel || ''), duration_s: m.duration_s > 0 ? m.duration_s : null, ready: ready };
-        if (m.auto) o.auto = true;
-        if (!ready && m.failed) o.error = 'download failed';
-        else if (!ready && this.dl && this.dl.id === m.id) o.pct = this.dl.pct;
-        else if (!ready && this.dlFull) o.error = 'not enough space';
-        return o;
-    });
-};
-Daemon.prototype.sendLibrary = function () {
-    const items = this.libraryItems();
-    this.libSig = JSON.stringify(items);
-    return this.emit({ ev: 'library', items: items });
-};
-// the tick: the auto-downloads, the queue, and the library again when it changed (a play's own fetch completing one)
-Daemon.prototype.downloadTick = function () {
-    this.autoExpire();
-    if (this.dl) {   // the space while one downloads: under dlStopFreeMb it stops (an unreadable df lets it go on)
-        const free = this.opts.freeMb ? this.opts.freeMb(this.opts.cacheDir) : freeMb(this.opts.cacheDir);
-        if (free !== null && free < this.opts.dlStopFreeMb) {
-            this.log('download ' + this.dl.id + ': ' + free + ' MB free, under ' + this.opts.dlStopFreeMb + ' - stopped');
-            this.dlFull = true;
-            this.dlFullAt = Date.now();
-            this.stopDownload();   // (its close handler removes the cut files and says not enough space)
-        }
-    }
-    this.autoTick().catch((e) => { this.autoBusy = false; this.log('auto-download: ' + e.message); });
-    this.pumpDownload();
-    if (this.client && JSON.stringify(this.libraryItems()) !== this.libSig) this.sendLibrary();
-};
-Daemon.prototype.download = function (id, meta, quality) {
-    if (!isVid(id)) return this.emit({ ev: 'error', msg: 'bad id' });
-    const m = meta && typeof meta === 'object' ? meta : {}, was = this.savedMeta(id) || {}, f = readMeta(path.join(this.opts.cacheDir, id), id);
-    const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
-    try {   // asked by hand: no longer an auto one, nor a failed one
-        this.writeSaved(id, { title: (f.title !== id && f.title) || str(m.title, 300) || was.title || id, channel: f.channel || str(m.channel, 200) || was.channel || '',
-            duration_s: f.duration_s || (Number(m.duration_s) > 0 ? Math.round(Number(m.duration_s)) : null) || was.duration_s || null,
-            height: qualityHeight(quality, readJson(this.opts.leaseFile)), at: Date.now() });
-    } catch (e) { this.log('download ' + id + ': ' + e.message); return this.sendLibrary(); }
-    (this.dlFails || (this.dlFails = {}))[id] = 0;
-    this.log('download asked: ' + id);
-    this.thumbData(id).catch((e) => this.log('thumb ' + id + ': ' + e.message));   // kept for the library, offline
-    this.sendLibrary();
-    this.pumpDownload();
-    return undefined;
-};
-Daemon.prototype.remove = async function (id) {
-    if (!isVid(id)) return this.emit({ ev: 'error', msg: 'bad id' });
-    const was = this.savedMeta(id);
-    if (was && was.auto) (this.autoBad || (this.autoBad = {}))[id] = true;   // not brought back by the next Subscriptions look
-    try { fs.unlinkSync(this.savedFile(id)); } catch (e) { /* not saved */ }
-    try { fs.unlinkSync(path.join(this.opts.cacheDir, 'thumbs', id + '.rgba')); } catch (e) { /* none */ }
-    this.log('download removed: ' + id);
-    if (this.dl && this.dl.id === id) await this.stopDownload();
-    if (!(this.cur && this.cur.id === id) && this.preparing !== id && !this.isSaved(id)) {   // its files go (the one playing: once it stops)
-        try { this.rmTree(path.join(this.opts.cacheDir, id)); } catch (e) { this.log('download ' + id + ': ' + e.message); }
-    }
-    this.prune();
-    this.sendLibrary();
-    this.pumpDownload();
-    return undefined;
-};
-// the oldest asked download not on the car yet, when nothing plays or starts and there is room
-Daemon.prototype.pumpDownload = function () {
-    if (this.closed || this.dl || this.dlStopping || this.fetcher || this.preparing || this.restart || ['preparing', 'playing', 'paused'].indexOf(this.state) >= 0) return undefined;
-    // (dlStopping: its close handler pumps once the fetcher is gone, never an rm -rf under it)
-    // offline (no lease) none starts: every one would fail for the network; after a network failure, a minute's wait
-    const lease = readJson(this.opts.leaseFile);
-    if (!lease || Date.now() < (this.dlNetAt || 0)) return undefined;
-    const wifi = /^wlan/.test(String(lease.interface));   // the auto ones on Wi-Fi only, as autoTick picks them
-    const fails = this.dlFails || (this.dlFails = {}), cache = this.opts.cacheDir;
-    const next = this.saved().reverse().find((m) => !m.failed && (wifi || !m.auto) && (fails[m.id] || 0) < this.opts.dlTries && !isReady(path.join(cache, m.id)));
-    if (!next) { this.dlFull = false; return undefined; }
-    const id = next.id, dir = path.join(cache, id);
-    const failed = (e) => {
-        fails[id] = (fails[id] || 0) + 1;
-        this.log('download ' + id + ': ' + e.message + ' (' + fails[id] + '/' + this.opts.dlTries + ')');
-        return this.sendLibrary();
-    };
-    // a cut download's leftovers go first (also while waiting for space: they take it): from scratch, anifetch.py cannot
-    // go on from a .part
-    try { this.rmTree(dir); } catch (e) { return failed(e); }
-    if (this.dlFull && Date.now() - this.dlFullAt < 60000) return undefined;   // (df once a minute while full)
-    const free = this.opts.freeMb ? this.opts.freeMb(cache) : freeMb(cache);
-    if (!(free >= this.opts.minFreeMb)) {   // unreadable: no start either (the eMMC is shared with the Store and the car's tools)
-        this.dlFullAt = Date.now();
-        if (!this.dlFull) { this.dlFull = true; this.log('download ' + next.id + ': ' + free + ' MB free, under ' + this.opts.minFreeMb + ' - waiting'); this.sendLibrary(); }
-        return undefined;
-    }
-    this.dlFull = false;
-    let child;
-    try {
-        mkdirp(dir);
-        fs.chmodSync(dir, VIDEO_DIR_MODE);
-        this.chownFetch(dir);
-        child = this.spawnJob(['fetch', '--cache-dir', this.ytc(), '--height', String(next.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], this.pyzArgs(), ['--', id, dir]));
-    } catch (e) {
-        return failed(e);
-    }
-    const d = this.dl = { id: id, child: child, pct: 0, stopped: false };
-    this.log('download ' + id + ': started');
-    let err = null, sentPct = 0;
-    readline.createInterface({ input: child.stdout }).on('line', (l) => this.guard(() => {
-        let e;
-        try { e = JSON.parse(l); } catch (x) { return; }
-        if (e.ev === 'error') {
-            err = String(e.msg);
-            if (/^vp9:/.test(err) && !this.avc1Only) { this.setAvc1(); this.log('download: ' + err + ' - H.264 only from now on'); }
-        } else if (e.ev === 'video' && Number(e.pct) >= 0 && this.dl === d) {
-            d.pct = Math.min(99, Math.round(Number(e.pct)));
-            if (d.pct - sentPct >= 5) { sentPct = d.pct; this.sendLibrary(); }
-        }
-    }));
-    readline.createInterface({ input: child.stderr }).on('line', (l) => this.log('anifetch (download): ' + l));
-    child.on('error', (e) => { err = err || e.message; });
-    child.on('close', (code, sig) => this.guard(() => {
-        if (this.dl === d) this.dl = null;
-        const saved = this.isSaved(id), m = this.savedMeta(id) || {};
-        if (isReady(dir)) {
-            this.log('download ' + id + ': done');
-            const f = readMeta(dir, id);
-            if (saved) { try { this.writeSaved(id, Object.assign(m, { title: f.title !== id ? f.title : m.title, channel: f.channel || m.channel, duration_s: f.duration_s || m.duration_s })); } catch (e) { this.log('download ' + id + ': ' + e.message); } }
-            this.thumbData(id).catch((e) => this.log('thumb ' + id + ': ' + e.message));
-        } else if (!d.stopped && saved && NET_RE.test(err || '')) {   // the network, not the video: not counted
-            this.dlNetAt = Date.now() + this.opts.dlNetWaitMs;
-            this.log('download ' + id + ': ' + err + ' - the network, again in ' + Math.round(this.opts.dlNetWaitMs / 1000) + ' s');
-        } else if (!d.stopped && saved) {
-            fails[id] = (fails[id] || 0) + 1;
-            const why = err || (sig ? 'killed ' + sig : 'exit ' + code), last = PERMANENT_RE.test(why) || fails[id] >= this.opts.dlTries;
-            this.log('download ' + id + ': ' + why + ' (' + fails[id] + '/' + this.opts.dlTries + ')' + (last ? ', given up' : ''));
-            if (last) {   // kept as failed (asked again by hand: tried again), so a reboot does not retry it; an auto one goes
-                try {
-                    if (m.auto) { (this.autoBad || (this.autoBad = {}))[id] = true; fs.unlinkSync(this.savedFile(id)); } else this.writeSaved(id, Object.assign(m, { failed: true }));
-                } catch (e) { this.log('download ' + id + ': ' + e.message); }
-                if (!(this.cur && this.cur.id === id) && this.preparing !== id) { try { this.rmTree(dir); } catch (e) { this.log('download ' + id + ': ' + e.message); } }
-            }
-        }
-        if (!saved) this.prune();   // no longer asked (an auto one gone meanwhile): its files go, now that the fetcher has
-        this.sendLibrary();
-        this.pumpDownload();
-    }));
-    this.sendLibrary();
-    return undefined;
-};
-// a play starts, or the download was removed: the fetcher goes (SIGTERM, SIGKILL after 3 s); resolves once it is gone
-Daemon.prototype.stopDownload = function () {
-    const d = this.dl;
-    if (!d) return Promise.resolve();
-    this.dl = null;
-    d.stopped = true;
-    this.dlStopping = d;   // prune keeps its folder until the fetcher is gone
-    this.log('download ' + d.id + ': stopped');
-    return new Promise((resolve) => {
-        const gone = () => { clearTimeout(t); if (this.dlStopping === d) this.dlStopping = null; resolve(); };
-        const t = setTimeout(() => { try { d.child.kill('SIGKILL'); } catch (e) { /* gone */ } }, 3000);
-        d.child.on('exit', gone);
-        if (d.child.exitCode !== null || d.child.signalCode !== null) gone();
-        try { d.child.kill('SIGTERM'); } catch (e) { /* gone */ }
-    });
-};
-// ---- auto-downloads (the app's setting `auto_download` {max}, kept in state/autodl.json; absent: off): the max newest
-// Subscriptions videos not watched to the end (no Shorts, live or members-only, up to autoMaxS long), looked for every
-// autoEveryMs while signed in and on Wi-Fi (the uplink's wlan*: never on phone data, never with no lease). Their markers
-// carry auto: true; one goes once watched, or when newer videos push it out, or when the setting goes down
-Daemon.prototype.autoMax = function () {
-    if (this.autoN === undefined) { const s = readJson(path.join(this.opts.stateDir, 'autodl.json')); this.autoN = s && s.max > 0 && s.max <= 10 ? Math.floor(s.max) : 0; }
-    return this.autoN;
-};
 // ---- clear the cache (the app's button "Delete all downloaded videos"): every video's folder that is not saved as a
 // download, and not playing, preparing or downloading now, goes (the LRU cleanup with nothing kept). Answers cache_cleared.
 Daemon.prototype.clearCache = function () {
     const protect = [];
     if (this.cur) protect.push(this.cur.id);
     if (this.preparing) protect.push(this.preparing);
-    if (this.dl) protect.push(this.dl.id);
-    if (this.dlStopping) protect.push(this.dlStopping.id);
     const saved = savedIds(this.opts.cacheDir);
     if (!saved) { this.log('clear cache: the downloads cannot be read, nothing removed'); return this.emit({ ev: 'cache_cleared', ok: false, n: 0 }); }
     this.pruneRam(protect);
     const removed = pruneCache(this.opts.cacheDir, 0, protect, this.log, (p) => this.rmTree(p), saved);
     this.log('clear cache: ' + removed.length + ' video(s) removed');
     return this.emit({ ev: 'cache_cleared', ok: true, n: removed.length });
-};
-Daemon.prototype.setAutoMax = function (n) {
-    n = Number(n) > 0 && Number(n) <= 10 ? Math.floor(Number(n)) : 0;
-    if (n !== this.autoMax()) {
-        this.autoN = n;
-        this.autoAt = 0;   // looked for at the next tick
-        try {
-            if (!fs.existsSync(this.opts.stateDir)) { mkdirp(path.dirname(this.opts.stateDir)); fs.mkdirSync(this.opts.stateDir, 0o700); }
-            writeIfChanged(path.join(this.opts.stateDir, 'autodl.json'), JSON.stringify({ max: n }) + '\n', 0o644);
-        } catch (e) { this.log('auto-downloads: ' + e.message); }
-        this.log('auto-downloads: ' + (n ? 'the ' + n + ' newest' : 'off'));
-        if (this.autoExpire()) this.sendLibrary();
-    }
-    return this.emit({ ev: 'auto_download', max: n });
-};
-// the auto ones past the count (the newest kept) or watched to the end go, never the one playing; true when one went
-Daemon.prototype.autoExpire = function () {
-    const n = this.autoMax(), pos = this.positions();
-    let gone = 0;
-    this.saved().filter((m) => m.auto).forEach((m, i) => {
-        if ((i < n && !(pos[m.id] && pos[m.id].done)) || (this.cur && this.cur.id === m.id)) return;
-        try { fs.unlinkSync(this.savedFile(m.id)); gone++; } catch (e) { return; }
-        this.log('auto-download ' + m.id + ': ' + (i < n ? 'watched' : 'over the count'));
-        if (this.dl && this.dl.id === m.id) this.stopDownload();
-    });
-    if (gone) this.prune();
-    return gone > 0;
-};
-Daemon.prototype.autoTick = async function () {
-    const n = this.autoMax();
-    if (!n || this.autoBusy || Date.now() - (this.autoAt || 0) < this.opts.autoEveryMs) return;
-    const lease = readJson(this.opts.leaseFile);
-    if (!lease || !/^wlan/.test(String(lease.interface)) || this.account.status().state !== 'signed_in') return;
-    this.autoAt = Date.now();
-    this.autoBusy = true;
-    try {
-        const tok = await this.account.token(false);
-        let r = await this.account.browse(FEEDS.subs, tok);
-        if (r.status === 401) r = await this.account.browse(FEEDS.subs, await this.account.token(true));
-        if (r.status !== 200 || !r.j) { this.log('auto-download: Subscriptions ' + r.status); return; }
-        const items = feedItems(r.j);
-        if (!items.length) { this.log('auto-download: Subscriptions empty, nothing changed'); return; }   // (a bad answer must not drop them all)
-        const pos = this.positions(), bad = this.autoBad || {}, now = Date.now();
-        const want = items.filter((x) => !x.short && !x.live && !x.members && x.duration_s > 0 && x.duration_s <= this.opts.autoMaxS
-            && !(pos[x.id] && pos[x.id].done) && !bad[x.id]).slice(0, n);
-        const had = this.saved();
-        let changed = 0;
-        want.forEach((x, k) => {
-            const m = had.find((h) => h.id === x.id);
-            if (m && !m.auto) return;   // asked by hand: stays that
-            if (!m) changed++;
-            this.writeSaved(x.id, Object.assign(m || { title: x.title, channel: x.channel, duration_s: x.duration_s, height: qualityHeight(null, lease) },
-                { at: now - k, auto: true }));   // in the feed's order, newest first
-        });
-        const stops = [];
-        had.filter((m) => m.auto && !want.some((x) => x.id === m.id) && !(this.cur && this.cur.id === m.id)).forEach((m) => {
-            try { fs.unlinkSync(this.savedFile(m.id)); changed++; this.log('auto-download ' + m.id + ': no longer among the newest'); } catch (e) { /* gone */ }
-            if (this.dl && this.dl.id === m.id) stops.push(this.stopDownload());
-        });
-        await Promise.all(stops);   // its fetcher gone before the prune
-        if (!changed) return;
-        this.log('auto-download: ' + want.map((x) => x.id).join(' '));
-        this.prune();
-        this.sendLibrary();
-        this.pumpDownload();
-    } finally { this.autoBusy = false; }
 };
 // ---- send_logs {app}: the ring and anidec.log's tail, redacted (redactLog), to the log relay as the fetch uid
 // -> logs_sent{id} (the code the user quotes) or logs_error{msg: closed|busy|offline|failed}. One at a time.
@@ -3056,9 +1786,6 @@ Daemon.prototype.known = function () {
         else if (o && typeof o === 'object') Object.keys(o).forEach((key) => { if (key !== 'timer') walk(o[key]); });
     };
     walk(readJson(this.opts.accountFile));
-    walk(this.account.cred);
-    walk(this.account.pending);
-    if (this.geminiKey()) secrets.push(this.gkey);
     // the Store's proxy: its host, user name and password (raw and as written in a URL) stay out of reports
     const px = proxy.readSetting(this.opts.storeConf);
     const quoted = (x) => encodeURIComponent(x).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());   // Python's quote(safe='')
@@ -3066,12 +1793,9 @@ Daemon.prototype.known = function () {
     const vid = (id) => { if (ID_RE.test(String(id))) ids[id] = 'v'; };
     const meta = (m) => { [m.title, m.channel].forEach((x) => { if (typeof x === 'string' && x !== m.id) titles.push(x); }); };
     if (this.cur) { vid(this.cur.id); meta(this.cur); }
-    [this.preparing, this.nextPrefetch, this.extracting && this.extracting.id].forEach(vid);
+    [this.preparing].forEach(vid);
     listCache(this.opts.cacheDir).forEach((it) => { vid(it.id); meta(it); });
-    (savedIds(this.opts.cacheDir) || []).forEach((id) => { vid(id); meta(Object.assign({}, this.savedMeta(id), { id: id })); });   // auto-downloads never passed see()
-    const pos = this.positions();
-    Object.keys(pos).forEach((id) => { vid(id); meta(Object.assign({ id: id }, pos[id])); });
-    list(path.join(this.opts.cacheDir, 'thumbs')).concat(list(path.join(this.opts.cacheDir, 'anidlp', 'info'))).forEach((n) => vid(n.split('.')[0]));
+    list(path.join(this.opts.cacheDir, 'thumbs')).forEach((n) => vid(n.split('.')[0]));
     return { secrets: secrets, titles: titles, ids: ids };
 };
 // health: health.js's lines, last in the log (lastBytes keeps the newest), through the same redaction as the rest
@@ -3101,7 +1825,7 @@ Daemon.prototype.sendLogs = async function (app) {
         // the health page's lines ride in the report (no clipboard in the car): up to healthMs (8 s) before the POST
         const body = this.report(app, await require('./health.js').run(this, VERSION));
         this.log('logs: sending ' + body.log.length + ' characters');
-        const r = await this.opts.ytRequest('POST', String(reportBase).replace(/\/+$/, '') + '/v1/report',
+        const r = await this.opts.httpRequest('POST', String(reportBase).replace(/\/+$/, '') + '/v1/report',
             Object.assign({ 'User-Agent': 'rideani-d/' + VERSION }, reportToken ? { 'X-Api-Token': reportToken } : {}), body, this.opts.reportTimeoutMs);
         let id = null;
         try { id = JSON.parse(r.body).id; } catch (e) { /* not JSON */ }
@@ -3119,75 +1843,6 @@ Daemon.prototype.sendLogs = async function (app) {
         this.reporting = false;
     }
 };
-// ---- search / thumbs
-// TVHTML5 search: signed in when we can (as feed), anonymous otherwise (it answers lockupViewModels)
-Daemon.prototype.search = async function (q) {
-    q = typeof q === 'string' ? q.trim() : '';
-    if (!q) return this.emit({ ev: 'error', msg: 'empty search' });
-    const ask = (tok) => this.account.json('POST', YT + '/youtubei/v1/search', { context: { client: tvClient(this.hl, this.gl) }, query: q },
-        tok ? { Authorization: 'Bearer ' + tok } : null);
-    let r;
-    try {
-        const tok = await this.account.token(false).catch(() => null);
-        r = await ask(tok);
-        if (r.status === 401 && tok) r = await ask(null);
-        if (r.status !== 200 || !r.j) throw new Error('search ' + r.status);
-    } catch (e) {
-        this.log('search: ' + e.message);
-        return this.emit({ ev: 'error', msg: e.noUid ? e.message : 'search offline' });
-    }
-    return this.emit({ ev: 'results', q: q, items: feedItems(r.j).slice(0, FEED_MAX) });
-};
-Daemon.prototype.thumb = async function (id) {
-    if (!isVid(id)) return this.emit({ ev: 'error', msg: 'bad id' });
-    let data;
-    try { data = await this.thumbData(id); } catch (e) {
-        this.log('thumb ' + id + ': ' + e.message);
-        return undefined; // no thumb: the app keeps its placeholder
-    }
-    const wh = THUMB_SIZES[data.length];
-    if (!wh) { this.log('thumb ' + id + ': ' + data.length + ' bytes, not 160x90 or 320x180 RGBA'); return undefined; }
-    return this.emit({ ev: 'thumb', id: id, w: wh[0], h: wh[1], rgba: data.toString('base64') });
-};
-// id's thumb: the cached one, else fetched (thumb.js) and kept in thumbs/ (a download's stays there, offline too)
-Daemon.prototype.thumbData = async function (id) {
-    const tdir = path.join(this.opts.cacheDir, 'thumbs'), tf = path.join(tdir, id + '.rgba');
-    const read = (f) => readFetchFile(f, (n) => !!THUMB_SIZES[n]);   // the video folder's is the fetch uid's
-    let data = read(path.join(this.opts.cacheDir, id, 'thumb.rgba')) || read(tf);
-    if (data) return data;
-    // at most 3 helpers at once: each is a Node 22 process, and a page asks for 20 thumbs
-    const i = this.thumbN++ % this.thumbQ.length;
-    const p = this.thumbQ[i].then(() => this.thumbFetch([id], 230400));
-    this.thumbQ[i] = p.catch(() => {});
-    data = await p;
-    try { mkdirp(tdir); fs.chmodSync(tdir, 0o700); fs.writeFileSync(tf, data, { mode: 0o600 }); this.pruneThumbs(tdir); } catch (e) { this.log('thumb cache: ' + e.message); }
-    return data;
-};
-// thumb.js <args> as the fetch uid: exactly bytes of RGBA on stdout (a thumb: 320x180), exit 0; killed after 10 s
-Daemon.prototype.thumbFetch = function (args, bytes) {
-    return new Promise((resolve, reject) => {
-        const child = this.spawnFetchUid(this.opts.thumbCmd, args);
-        const out = [], err = [];
-        let size = 0;
-        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) { /* gone */ } }, 10000);
-        child.stdout.on('data', (c) => { size += c.length; if (size <= bytes) out.push(c); });
-        child.stderr.on('data', (c) => err.push(c));
-        child.on('error', (e) => { clearTimeout(timer); reject(e); });
-        child.on('close', (code, sig) => {
-            clearTimeout(timer);
-            if (code === 0 && size === bytes) return resolve(Buffer.concat(out));
-            return reject(new Error('thumb helper ' + (sig || 'exit ' + code) + ', ' + size + ' bytes: ' + Buffer.concat(err).toString('utf8', 0, 200).trim()));
-        });
-    });
-};
-// thumbs/ keeps the newest thumbMax (mtime), the downloads' besides
-Daemon.prototype.pruneThumbs = function (tdir) {
-    const saved = savedIds(this.opts.cacheDir), names = saved ? list(tdir).filter((n) => saved.indexOf(n.replace(/\.rgba$/, '')) < 0) : [];
-    if (names.length <= this.opts.thumbMax) return;
-    names.map((n) => { try { return { n: n, t: fs.statSync(path.join(tdir, n)).mtime.getTime() }; } catch (e) { return { n: n, t: 0 }; } })
-        .sort((x, y) => y.t - x.t).slice(this.opts.thumbMax)
-        .forEach((x) => { try { fs.unlinkSync(path.join(tdir, x.n)); } catch (e) { /* gone */ } });
-};
 
 // ---- playback
 // restore: {ms, paused, fill, height}, a quality restart of the same video: back to ms (even under 10 s), paused if it was.
@@ -3198,16 +1853,12 @@ Daemon.prototype.pruneThumbs = function (tdir) {
 // Every play keeps its start in this.restart until its first tick puts it there; a pause, resume, seek (or fill) sent
 // meanwhile changes it (the last word counts), a stop or another play replaces it.
 Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, restore, noUpscale, next) {
-    if (!isVid(id) && !isLib(id)) return this.emit({ ev: 'error', msg: 'bad id' });
+    if (!isLib(id)) return this.emit({ ev: 'error', msg: 'bad id' });   // (YouTube videos are not played: only the library's)
     if (!/^\d{2,4}x\d{2,4}$/.test(String(rect))) rect = '1280x720';
     const own = restore || { ms: 0, paused: false, height: qualityHeight(quality, readJson(this.opts.leaseFile)) };
     this.restart = own;
-    // no YouTube position on the tile (Continue watching): ask the account's History, 2.5 s at most, meanwhile the stop
-    const ask = !restore && !isLib(id) && this.opts.resume && !(Number(at) > 10000) && this.account.load()
-        ? withTimeout(this.account.resumeAt(id), 2500, 'history').catch((e) => { this.log('resume: ' + e.message); return 0; }) : null;
-    await Promise.all([this.stop(null), this.stopDownload()]);   // playing always wins: a download starts again later
+    await this.stop(null);   // playing always wins
     if (this.restart !== own) return undefined;   // stopped, or replaced, while the one before stopped
-    if (ask) at = await ask;
     if (this.restart !== own) return undefined;
     if (own.fill !== undefined) fill = own.fill;
     const gen = ++this.gen;
@@ -3220,9 +1871,8 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     try { chapters = mb ? JSON.parse(mb.toString('utf8')).chapters : undefined; } catch (e) { /* none */ }
     this.cur = { id: id, title: meta0.title, durationMs: meta0.duration_s > 0 ? meta0.duration_s * 1000 : undefined, dir: dir, rect: rect, fill: fill, noUpscale: !!noUpscale, gen: gen, height: qualityHeight(quality, readJson(this.opts.leaseFile)),
         skip: Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : null, chapters: chapters, next: hudNext(next) };
-    const was = this.positions()[id];
-    // the furthest of where it was left here and YouTube's own position (at: another device's): seek there on the first tick
-    if (!restore && !own.sought) own.ms = isLib(id) || !this.opts.resume ? 0 : Math.max(was && !was.done && was.ms > 10000 ? was.ms : 0, Number(at) > 10000 ? Math.floor(Number(at)) : 0);
+    // a library video starts at 0 (its own resume point is not kept)
+    if (!restore && !own.sought) own.ms = 0;
     this.posAt = Date.now();
     this.pct = 0;
     this.fetchedMs = Infinity;
@@ -3266,7 +1916,6 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
                 if (/^vp9:/.test(e.message) && !vp9Again) { vp9Again = true; k--; continue; } // again at once, as H.264
                 // the video itself refused (gone, private, members, age): no retry; else the network, maybe back soon
                 if (k >= waits.length || PERMANENT_RE.test(e.message)) {
-                    if (!PERMANENT_RE.test(e.message)) this.anidlpSoon();   // after the retries: maybe a YouTube change
                     return this.failPlayback('fetch: ' + e.message);
                 }
                 // the retry extracts again (its stream URLs may be what failed: another uplink), without --info. Root never
@@ -3280,11 +1929,6 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
         if (gen !== this.gen) return undefined;
     }
     try { const now = new Date(); fs.utimesSync(dir, now, now); } catch (e) { /* LRU recency only */ }
-    this.sendExtras();
-    if (!isLib(id)) {   // YouTube only: SponsorBlock and the account's history
-        this.loadSegments(this.cur).catch((e) => this.log('sponsorblock: ' + e));
-        this.trackStart(this.cur).catch((e) => this.log('history: ' + e));
-    }
     this.prune();
     this.deaths = 0;
     this.paused = false;
@@ -3668,6 +2312,39 @@ Daemon.prototype.libraryReady = async function (id) {
 Daemon.prototype.libToken = function () { const c = this.lib().cfg; return c && c.token ? String(c.token) : ''; };
 // 0.1.9: the library server origin; the token is sent only there
 Daemon.prototype.libOrigin = function () { const c = this.lib().cfg; return c && c.server ? String(c.server) : ''; };
+// 0.1.57: the fetcher asks for a chunk's 480p transcode; rideani-aniscaler runs here as root (the GPU, like anidec) on the
+// chunk's own files in RAM and answers on the fetcher's stdin: "scaled <n> <frames>" or "scale_fail <n> <msg>".
+// The paths come from the fetcher: only video/NNNNNN.h264 and .idx in this video's chunk folder are taken.
+Daemon.prototype.onScale = function (c, child, m) {
+    const n = Number(m.n), root = path.resolve(String(this.chunkDirFor(c) || ''));
+    const answer = (line) => { try { child.stdin.write(line + '\n'); } catch (e) { /* the fetcher ended */ } };
+    const good = (p, ext) => typeof p === 'string' && path.dirname(path.dirname(path.resolve(p))) === root &&
+        path.basename(path.dirname(path.resolve(p))) === 'video' && /^\d{6}\.(h264|idx)$/.test(path.basename(p)) && path.extname(p) === ext;
+    if (!this.scalerBin || !Number.isInteger(n) || !good(m.vpath, '.h264') || !good(m.ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
+    const vpath = path.resolve(m.vpath), ipath = path.resolve(m.ipath), vo = vpath + '.s', io = ipath + '.s';
+    if (path.basename(vpath, '.h264') !== path.basename(ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
+    let err = '';
+    const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '800'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
+    const sc = this.scaling = { n: n, proc: proc, cancelled: false };
+    proc.stderr.on('data', (d) => { err = (err + d).slice(-300); });
+    const drop = () => { for (const f of [vo, io]) { try { fs.unlinkSync(f); } catch (e) { /* none */ } } };
+    const fail = (why) => { drop(); answer('scale_fail ' + n + ' ' + String(why).replace(/\s+/g, ' ').slice(0, 300)); };
+    proc.on('error', (e) => { if (this.scaling === sc) this.scaling = null; fail(e.message); });
+    proc.on('close', (code) => {
+        if (this.scaling === sc) this.scaling = null;
+        if (sc.cancelled) { drop(); return; }
+        if (code !== 0) { fail(err.trim() || 'exit ' + code); return; }
+        let frames = 0;
+        try {
+            const fd = fs.openSync(io, 'r'), b = Buffer.alloc(32);
+            fs.readSync(fd, b, 0, 32, 0); fs.closeSync(fd);
+            if (b.slice(0, 4).toString() !== 'MGYI') throw new Error('no index');
+            frames = b.readUInt32LE(16);
+            fs.renameSync(vo, vpath); fs.renameSync(io, ipath);
+        } catch (e) { fail(e.message); return; }
+        answer('scaled ' + n + ' ' + frames);
+    });
+};
 Daemon.prototype.hlsJob = function (id, dir) {
     const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
     // 0.1.15: --stream: fetched as the playback position asks (pos on stdin), in chunks of sound (audio/)
@@ -3677,14 +2354,16 @@ Daemon.prototype.hlsJob = function (id, dir) {
 // 0.1.49: the 480p helper (rideani-aniscaler, packed beside anidec: component.json files) transcodes each chunk; without it the chunks stay full size
 Daemon.prototype.scalerArgs = function () {
     const sc = path.join(__dirname, 'rideani-aniscaler');
-    if (fs.existsSync(sc)) return ['--scaler', sc];
+    this.scalerBin = fs.existsSync(sc) ? sc : null;   // 0.1.57: run by the daemon (root), never by the fetcher
+    if (this.scalerBin) return ['--scaler', 'daemon'];
     if (!this.warnedNoScaler) { this.warnedNoScaler = true; this.log('chunks: rideani-aniscaler missing (' + sc + '): full size'); }
     return [];
 };
 Daemon.prototype.fetchVideo = function (id, dir, how, at) {
     return new Promise((resolve, reject) => {
+        if (!isLib(id)) return reject(new Error('not a library video'));
         const again = how === 'again', c = this.cur;
-        const stream = isLib(id) ? true : at ? true : again ? !!c.stream : !this.isSaved(id);
+        const stream = true;
         const vram = !isLib(id) && stream && this.ram ? path.join(this.ram, id) : null, win = path.join(dir, 'win');
         const startMs = at ? at.ms : (!again && this.restart ? Math.floor(this.restart.ms) || 0 : (again ? this.elapsed : 0));
         if (!again) {
@@ -3710,12 +2389,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             fs.chmodSync(vram, VIDEO_DIR_MODE);
             this.chownFetch(vram);
         }
-        let info = !how && this.freshInfo(id) ? ['--info', this.infoFile(id)] : [];
-        if (at) info = ['--info', path.join(dir, 'stream-info.json')];   // the first fetch's lookup (it looks up again when stale)
-        const sargs = !stream ? [] : ['--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs]
-            .concat(vram ? ['--video-dir', vram, '--budget', String(this.opts.ramBudget)] : [], startMs > 0 ? ['--start-ms', String(startMs)] : [],
-                at && at.videoOnly ? ['--video-only'] : []);
-        const child = isLib(id) ? this.spawnJob(this.hlsJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin() }) : this.spawnJob(['fetch', '--cache-dir', this.ytc(), '--height', String(this.cur.height || 720)].concat(this.avc1Only ? ['--avc1'] : [], info, sargs, this.pyzArgs(), ['--', id, dir]));
+        const child = this.spawnJob(this.hlsJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin() });
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
         this.preparing = id;
@@ -3774,6 +2448,10 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 this.log('fetch ' + id + ': the whole video on flash: ' + m.why);
             } else if (m.ev === 'note') {   // 0.1.54: the fetcher's timing (seek, segments, chunk scaling), for the log
                 this.log('fetch: ' + String(m.msg).slice(0, 200));
+            } else if (m.ev === 'scale') {   // 0.1.57: a chunk's 480p transcode, done here (root, the GPU)
+                this.onScale(c, child, m);
+            } else if (m.ev === 'scale_cancel') {   // a seek to a chunk not fetched yet: the transcode goes
+                if (this.scaling && this.scaling.n === Number(m.n)) { this.scaling.cancelled = true; try { this.scaling.proc.kill(); } catch (e) { /* done */ } }
             } else if (m.ev === 'plan') {   // 0.1.32: every chunk of the library video, planned from the playlist
                 this.onPlan(c, m);
             } else if (m.ev === 'chunk') {   // 0.1.15: a sound chunk of a library video is ready
@@ -3927,7 +2605,7 @@ Daemon.prototype.failPlayback = async function (msg) {
     // offline: no uplink lease, or the network's own words (the app then points to the downloads)
     const offline = !fs.existsSync(this.opts.leaseFile) || NET_RE.test(msg);
     this.emit(Object.assign({ ev: 'error', msg: msg }, offline ? { offline: true } : {}));
-    this.pumpDownload();
+    
 };
 // reason: 'idle' | 'ended' | null (internal, before a new play: no state event)
 Daemon.prototype.stop = async function (reason) {
@@ -3937,10 +2615,7 @@ Daemon.prototype.stop = async function (reason) {
         if (this.cur) this.cur.stopped = true;
     }
     if (this.ticking) {
-        this.savePos(true);
-        if (reason === 'ended' && this.pos && this.cur && this.pos[this.cur.id]) this.pos[this.cur.id].done = true;
-        const p = this.cur && this.pos && this.pos[this.cur.id];
-        if (this.cur && this.cur.track) this.ping(this.cur, true, !!(p && p.done));
+        
     }
     const g = ++this.gen;
     if (reason && this.loop === 'carried') this.loop = false;   // a loop carried over a reconnect: that video's only
@@ -3955,16 +2630,15 @@ Daemon.prototype.stop = async function (reason) {
     // 0.1.26: a real stop (a reason: the end, idle) always goes; only a stop before the same video plays again (no reason:
     // quality change, loop) keeps them. The old test (cur still the same video here) kept them on every stop.
     const again = !reason && !!this.cur && !!was && this.cur.id === was.id;
-    if (was && isLib(was.id) && !this.isSaved(was.id) && this.preparing !== was.id && !again) {
+    if (was && isLib(was.id) && this.preparing !== was.id && !again) {
         try { this.rmTree(was.dir); } catch (e) { this.log('library files: ' + e.message); }
     }
     if (g !== this.gen) return;   // another stop or a play came in while this one waited: the late tail would wipe it
     if (reason) {
         this.setState(reason);
-        if (this.pos) this.sendPositions();
         this.cur = null;
         this.prune();          // a played video goes (not a download)
-        this.pumpDownload();
+        
     }
 };
 // a start under way that pause, resume and seek leave to this.restart (its first tick applies it): a play not at the
@@ -3979,8 +2653,7 @@ Daemon.prototype.pause = async function () {
     this.setState('paused'); // at once: the button's reply can take seconds, and a second tap must not send it twice
     // the MediaPlayer answers OK to PAUSE (and PLAY) and plays on (car, 2026-11-03); STOP does stop it, and resume()
     // starts the file again where it stopped
-    this.savePos(true);
-    if (this.cur && this.cur.track) this.ping(this.cur, true);
+    
     if (this.headWait) { this.firstTime(this.elapsed); return; } // already stopped, waiting for audio.m4a
     let at = this.elapsed; // (the last tick: at most a fraction of a second back)
     if (this.restart && !this.restart.restore) { // before the play's first tick: resume() starts at its place
@@ -4111,8 +2784,8 @@ Daemon.prototype.loopAgain = function () {
     this.log('loop ' + c.id + ': again from 0');
     // the pass watched to its end: kept (done) and told to the History before the clock goes back; the next watchtime
     // range starts at 0 (left at the end, it would run backwards: st past et)
-    this.savePos(true);
-    if (c.track) { this.ping(c, true); c.track.st = 0; }
+    
+    if (c.track) {  c.track.st = 0; }
     (c.segs || []).forEach((x) => { x.done = false; });
     this.stoppedAt = this.elapsed;   // (held: seek moves it to 0 and leaves the stopped player alone)
     this.heldAt = null;
@@ -4137,7 +2810,6 @@ Daemon.prototype.seek = async function (ms) {
         if (this.outsideRam(ms)) this.restream(ms, 'seek');
         // a far seek before audio.m4a: not fed, the fetcher would fetch toward ms (punching it all) beside the audio it
         // still writes; its window stays full where it was, and the first tick on the full file restreams (catchUp)
-        else if (this.fullReady || ms <= this.fetchedMs + this.opts.streamJumpMs) this.feedPos(ms, true);
     }
     // shortcut: once waiting, a seek back into the head still waits for audio.m4a (a few s), simpler than replaying the head
     if (this.headWait) return this.checkBuffering();
@@ -4166,7 +2838,6 @@ Daemon.prototype.setFill = function (on) {
 Daemon.prototype.requality = async function (quality) {
     const c = this.cur, h = qualityHeight(quality, readJson(this.opts.leaseFile)), was = this.restart;
     if (!c || c.stopped || h === (was ? was.height : c.height)) return undefined;
-    if (this.isSaved(c.id) && isReady(c.dir)) return undefined;   // a download keeps its file (and plays offline)
     return this.refetch(quality, h);
 };
 // the same video fetched again at quality (height h) from where it is, paused if it was (a restart under way: its place)
@@ -4219,16 +2890,9 @@ Daemon.prototype.onTime = function (v) {
             return;
         }
     }
-    if (this.skipSegments()) {
-        // a play from the start landing in a segment: its first `time` is still this tick's, not the segment's end
-        // (past 10 s, the app would read the play as resumed there)
-        if (!this.timeSent) { this.timeSent = true; this.emit({ ev: 'time', elapsed: v.elapsed, total: this.total }); }
-        return;
-    }
-    this.savePos(false);
-    if (this.cur.track && Date.now() - this.cur.track.at > 60000) this.ping(this.cur, true);
+    
     this.toYtdec('clock ' + v.elapsed + ' ' + monoMs());
-    this.feedPos(v.elapsed, false);
+    
     this.catchUp(v.elapsed);
     this.checkBuffering();
     const now = Date.now();
@@ -4546,7 +3210,7 @@ Daemon.prototype.anidecCodec = function (child) {
     this.log('anidec: cannot decode ' + c.id + ' here (VP9), H.264 from now on');
     // a download offline is not fetched again: its files are all there is, so audio only, as a retry. Online it is, as
     // H.264 (its marker stays: an H.264 download once that fetch completes)
-    if (this.codecRetry === c.id || this.isSaved(c.id) && isReady(c.dir) && !fs.existsSync(this.opts.leaseFile)) { this.emit({ ev: 'error', msg: 'video failed, audio only' }); return undefined; }
+    if (this.codecRetry === c.id) { this.emit({ ev: 'error', msg: 'video failed, audio only' }); return undefined; }
     this.codecRetry = c.id;
     return this.refetch(c.height, c.height).catch((e) => this.log('h264 again: ' + e));
 };
@@ -4570,16 +3234,12 @@ Daemon.prototype.close = async function () {
     this.timers.forEach(clearInterval);
     [this.spare, this.extracting, this.anidlpRun].forEach((x) => { if (x) { try { x.child.kill('SIGKILL'); } catch (e) { /* gone */ } } });
     this.spare = this.extracting = this.anidlpRun = null;
-    this.account.close();
-    const rc = this.rc.close();   // the phone remote off and its rule removed, alongside the audio release (4 s exit)
-    await Promise.all([this.stop(null), this.stopDownload()]);   // (a cut download starts again from scratch at the next start)
-    await rc;
+    await this.stop(null);   // playing always wins
     if (this.client) this.client.destroy();
     if (this.server) this.server.close();
 };
 
-module.exports = { chunkAt: chunkAt, isLib: isLib, BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, Account: Account, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, ytRequest: ytRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
-
+module.exports = { chunkAt: chunkAt, isLib: isLib, BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, httpRequest: httpRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
 // the head unit's date (YYYY-MM-DD) when its clock is provably wrong (before BUILT), else null. A clock ahead of real
 // time cannot be proven wrong: it gets nothing
 function clockBehind(now) { return now < Date.parse(BUILT) ? new Date(now).toISOString().slice(0, 10) : null; }
@@ -4609,7 +3269,7 @@ if (require.main === module && process.argv[2] === '--someip-gen') {
         let q;
         try { q = JSON.parse(input); } catch (e) { return out({ error: 'bad request' }); }
         const bin = !!q.binary;   // a thumb: the body goes back base64 (JSON cannot carry bytes)
-        return ytRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, uplinkLookup(), proxy.fromEnv(), bin).then(function (r) {
+        return httpRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, uplinkLookup(), proxy.fromEnv(), bin).then(function (r) {
             return out(bin ? { status: r.status, body: Buffer.from(r.body).toString('base64') } : r);
         }, (e) => out({ error: e.message }));
     });
