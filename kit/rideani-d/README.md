@@ -1074,3 +1074,10 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - rideani-aniscaler 0.1.60을 묶었습니다: 인코더 초기화의 양수 상태(MFX 경고, status 4)를 실패로 보지 않습니다. 차 로그에서 `lib-3` 13번 조각과 `lib-1` 31번 조각이 같은 이유로 실패했습니다.
 - 빌드: `kit/rideani-aniscaler/build/rideani-aniscaler`를 다시 만들었고(glibc 최대 GLIBC_2.14), 이 파일을 `build/`에 복사했습니다.
 - 확인: `make check` 통과, 바이너리에 새 경고 문구가 들어 있음을 확인했습니다. 차에서는 아직 실행하지 않았습니다.
+
+## 0.1.61
+
+- 청크 변환 응답이 60초 동안 없으면 같은 변환 요청을 다시 보냅니다. 데몬은 같은 청크의 이전 변환을 끊고 새로 시작합니다.
+- 확인: anifetch.py 문법 검사, anid.js 문법 검사 통과. 차에서는 아직 실행하지 않았습니다.
+- 원인 미확정: 영상 끄기(video off)가 가져오기를 멈추는 코드는 없었지만, 두 번째 청크 변환 응답이 오지 않는 이유는 로그로 확인하지 못했습니다.
+- 로그 추가: 패처가 변환을 요청할 때, 기다리는 중 60초마다, 취소될 때(seek 대상 포함), 데몬이 답할 때마다 로그를 남깁니다. 데몬 쪽은 `scale N: request`, `scale N: answer to the fetcher` 줄이 찍힙니다.

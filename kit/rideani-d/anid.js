@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.60';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.61';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -2317,13 +2317,16 @@ Daemon.prototype.libOrigin = function () { const c = this.lib().cfg; return c &&
 // The paths come from the fetcher: only video/NNNNNN.h264 and .idx in this video's chunk folder are taken.
 Daemon.prototype.onScale = function (c, child, m) {
     const n = Number(m.n), root = path.resolve(String(this.chunkDirFor(c) || ''));
-    const answer = (line) => { try { child.stdin.write(line + '\n'); } catch (e) { /* the fetcher ended */ } };
+    const answer = (line) => { this.log('scale ' + n + ': answer to the fetcher: ' + line); try { child.stdin.write(line + '\n'); } catch (e) { /* the fetcher ended */ } };
+    this.log('scale ' + n + ': request from the fetcher (' + (this.scaling && this.scaling.n === n ? 'replacing a transcode under way' : 'new') + ')');
     const good = (p, ext) => typeof p === 'string' && path.dirname(path.dirname(path.resolve(p))) === root &&
         path.basename(path.dirname(path.resolve(p))) === 'video' && /^\d{6}\.(h264|idx)$/.test(path.basename(p)) && path.extname(p) === ext;
     if (!this.scalerBin || !Number.isInteger(n) || !good(m.vpath, '.h264') || !good(m.ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
     const vpath = path.resolve(m.vpath), ipath = path.resolve(m.ipath), vo = vpath + '.s', io = ipath + '.s';
     if (path.basename(vpath, '.h264') !== path.basename(ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
     let err = '';
+    // 0.1.61: a request for the same chunk again replaces the transcode under way (never two on the same files)
+    if (this.scaling && this.scaling.n === n) { this.scaling.cancelled = true; try { this.scaling.proc.kill(); } catch (e) { /* done */ } }
     const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '800'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
     const sc = this.scaling = { n: n, proc: proc, cancelled: false };
     proc.stderr.on('data', (d) => { err = (err + d).slice(-300); });

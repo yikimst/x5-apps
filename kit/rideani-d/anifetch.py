@@ -1935,15 +1935,24 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
         if window is None:
             raise RuntimeError('no window: the daemon cannot be asked to scale')
         emit(ev='scale', n=n, vpath=vpath, ipath=ipath)
+        t0 = asked = time.time()
+        emit(ev='note', msg=f'chunk {n} scale: asked the daemon ({vpath})')
         with window.cv:
             while n not in window.scaled:
                 if window.gone:
+                    emit(ev='note', msg=f'chunk {n} scale: the position feed closed after {time.time() - t0:.1f} s, stopping')
                     raise OSError('anid.js closed the position feed')
                 if seek_target() is not None:
+                    emit(ev='note', msg=f'chunk {n} scale: cancelled after {time.time() - t0:.1f} s, seek target {seek_target()} (jump {window.jump}, play {window.play})')
                     emit(ev='scale_cancel', n=n)
                     raise SeekMoved()
+                if time.time() - asked > 60:   # 0.1.61: no answer in 60 s: the request is sent again (the daemon replaces it)
+                    asked = time.time()
+                    emit(ev='note', msg=f'chunk {n} scale: no answer in 60 s (play {window.play}, jump {window.jump}), asking again')
+                    emit(ev='scale', n=n, vpath=vpath, ipath=ipath)
                 window.cv.wait(0.2)
             kind, val = window.scaled.pop(n)
+        emit(ev='note', msg=f'chunk {n} scale: {kind} after {time.time() - t0:.1f} s ({val})')
         if kind == 'fail':
             raise RuntimeError('rideani-aniscaler: ' + val)
         return val
