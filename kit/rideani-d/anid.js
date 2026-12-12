@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.48';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.52';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -3244,6 +3244,10 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
         }
         if (gen !== this.gen) return undefined;
     }
+    if (isLib(id) && this.opts.chunkFiles) {   // 0.1.50: the chunks are in RAM only: no RAM folder, no playback
+        if (!this.ram) return this.failPlayback('library: no RAM folder (' + this.opts.ramDir + ') for the video chunks');
+        this.clearChunkRoots();
+    }
     if (!isPlayable(dir)) {
         this.fullReady = false;
         this.setState('preparing');
@@ -3349,7 +3353,7 @@ Daemon.prototype.audioPathFor = function (ms, head) {
     const c = this.cur;
     if (!c || !isLib(c.id)) return path.join(c.dir, head ? 'audio.head.m4a' : 'audio.m4a');
     const list = c.chunks || [];
-    if (!list.length) return path.join(c.dir, 'audio', 'none.m4a');   // (play waits for the first chunk: never here)
+    if (!list.length) return path.join(this.chunkDirFor(c), 'audio', 'none.m4a');   // (play waits for the first chunk: never here)
     const k = chunkAt(list, Math.max(0, ms));
     const at = list[k.i];
     if (ms >= k.endMs && !this.fullReady) this.log('chunk: ' + ms + ' ms is past the fetched sound (' + k.endMs + ' ms)');
@@ -3359,7 +3363,7 @@ Daemon.prototype.audioPathFor = function (ms, head) {
     this.audioIdx = k.i;   // 0.1.26: the sound chunk now playing (its video is the same chunk, or the next one)
     this.headFile = true;
     this.head = null;
-    this.playingFile = path.join(c.dir, 'audio', at.file);
+    this.playingFile = path.join(this.chunkDirFor(c), 'audio', at.file);
     return this.playingFile;
 };
 // the video time the file to play next starts from (the stop's, else the clock's)
@@ -3400,13 +3404,35 @@ Daemon.prototype.dueBoundary = function () {
 
 // 0.1.26: chunk files. The video of a library is one chunk at a time: anidec's `open <id> <video> <index>` switches it
 // (chunks.json's entries: video, index, the chunk's n). chunkMode: the option is on and this video's chunks have files.
+// 0.1.49: a library video's chunk files (video/, audio/, chunks.json) live in the RAM folder ramDir/<id> (the fetcher writes
+// them there, anidec and the player read them there), never on flash. No RAM folder mounted: the cache folder, logged once.
+Daemon.prototype.chunkRootFor = function (id, dir) {
+    if (!this.ram) {
+        if (!this.warnedNoRam) { this.warnedNoRam = true; this.log('chunks on flash: no RAM folder at ' + this.opts.ramDir); }
+        return dir;
+    }
+    return path.join(this.ram, id);
+};
+// 0.1.50: every library chunk folder in RAM goes when a library video starts (the earlier video's chunks, all of them)
+Daemon.prototype.clearChunkRoots = function () {
+    if (!this.ram) return;
+    let names;
+    try { names = fs.readdirSync(this.ram); } catch (e) { return; }
+    const gone = [];
+    names.forEach((n) => {
+        if (!isLib(n)) return;
+        try { this.rmTree(path.join(this.ram, n)); gone.push(n); } catch (e) { this.log('chunks: ' + n + ': ' + e.message); }
+    });
+    if (gone.length) this.log('chunks: cleared ' + gone.join(',') + ' from RAM');
+};
+Daemon.prototype.chunkDirFor = function (c) { return (c && c.cdir) || (c && c.dir); };
 Daemon.prototype.chunkMode = function () {
     const c = this.cur;
     if (!this.opts.chunkFiles || !c || !isLib(c.id)) return false;
     // a finished video (saved, or fetched before): its table is the one on disk (chunks.json, complete)
     if (!(c.chunks || []).length && !c.tableRead) {
         c.tableRead = true;
-        const t = readJson(path.join(c.dir, 'chunks.json'));
+        const t = readJson(path.join(this.chunkDirFor(c), 'chunks.json'));
         if (t && t.complete === true && Array.isArray(t.chunks)) c.chunks = t.chunks.map((k) => ({ file: k.file, start_ms: k.start_ms, dur_ms: k.dur_ms, rec_end: k.rec_end || 0, video: k.video, index: k.index, n: k.n, done: true }));
     }
     return !!((c.chunks || []).length && c.chunks[0].video);
@@ -3422,7 +3448,7 @@ Daemon.prototype.openVideo = function (i, force) {
     if (i === null || i === undefined || !(i >= 0 && i < list.length) || !list[i].video || !list[i].done) return false;
     if (!force && this.videoChunk === i) return true;
     const k = list[i];
-    this.toYtdec('open ' + i + ' ' + path.join(this.cur.dir, k.video) + ' ' + path.join(this.cur.dir, k.index));
+    this.toYtdec('open ' + i + ' ' + path.join(this.chunkDirFor(this.cur), k.video) + ' ' + path.join(this.chunkDirFor(this.cur), k.index));
     this.videoChunk = i;
     this.log('video: chunk ' + i + ' open');
     return true;
@@ -3646,7 +3672,14 @@ Daemon.prototype.hlsJob = function (id, dir) {
     const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
     // 0.1.15: --stream: fetched as the playback position asks (pos on stdin), in chunks of sound (audio/)
     return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || ''),
-        '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs].concat(this.opts.chunkFiles ? ['--chunks'] : []);
+        '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs].concat(this.opts.chunkFiles ? ['--chunks', '--chunk-dir', this.chunkRootFor(id, dir)].concat(this.scalerArgs()) : []);
+};
+// 0.1.49: the 480p helper (rideani-aniscaler, built beside this daemon) transcodes each chunk; without it the chunks stay full size
+Daemon.prototype.scalerArgs = function () {
+    const sc = path.join(__dirname, 'build', 'rideani-aniscaler');
+    if (fs.existsSync(sc)) return ['--scaler', sc];
+    if (!this.warnedNoScaler) { this.warnedNoScaler = true; this.log('chunks: rideani-aniscaler missing (' + sc + '): full size'); }
+    return [];
 };
 Daemon.prototype.fetchVideo = function (id, dir, how, at) {
     return new Promise((resolve, reject) => {
@@ -3660,6 +3693,16 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             fs.chmodSync(dir, VIDEO_DIR_MODE);
             this.chownFetch(dir);
             c.vdir = dir;
+        }
+        if (isLib(id) && this.opts.chunkFiles) {   // 0.1.49: the chunks' folder (RAM), made like vram below
+            const root = this.chunkRootFor(id, dir);
+            c.cdir = root;
+            if (root !== dir && (!again || !fs.existsSync(root))) {
+                this.rmTree(root);
+                mkdirp(root);
+                fs.chmodSync(root, VIDEO_DIR_MODE);
+                this.chownFetch(root);
+            }
         }
         if (vram && (!again || !fs.existsSync(vram))) {   // (a restream after a window on flash: RAM may fit now)
             this.rmTree(vram);

@@ -2390,7 +2390,8 @@ def hls(a):
             def plan_event(chunks):   # 0.1.32: the whole plan before the first segment (done false until each is cut)
                 emit(ev='plan', chunks=[{'n': c['n'], 'file': c['file'], 'video': c['video'], 'index': c['index'],
                                          'start_ms': c['start_ms'], 'dur_ms': c['dur_ms'], 'done': c['done']} for c in chunks])
-            _, ms, frames = hls_chunks(plist, a.dir, hls_get, progress, cut_chunk, window, plan_event)
+            _, ms, frames = hls_chunks(plist, a.chunk_dir or a.dir, hls_get, progress, cut_chunk, window, plan_event,
+                                       scaler=a.scaler)
             nbytes = 0
         else:
             frames, nbytes, ms = hls_video(plist, a.dir, hls_get, progress, window, cut, length)
@@ -2423,7 +2424,7 @@ def hls(a):
 # the first PES of either kind, so the video and the sound start at the same ms.
 
 TS_SIZE = 188
-CHUNK_MS = 12000         # 0.1.20: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound (was 6000)
+CHUNK_MS = 60000         # 0.2.0 (was 12000): one minute; # 0.1.20: a sound chunk file (audio/NNNNNN.m4a) is cut about every this many ms of sound (was 6000)
 TS_WAIT_MAX = 32 << 20   # video held while no sound has come (bytes): past it the stream has no sound we read
 TS_CLOCK = 90000
 TS_VIDEO, TS_AAC = 0x1B, 0x0F
@@ -2954,7 +2955,22 @@ def plan_index_at(plan, ms):
     return plan[-1]['n']
 
 
-def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None):
+def scale_chunk(scaler, vpath, ipath):
+    """0.2.0: rideani-aniscaler (MSDK decode, 480p, 800 kbit/s encode) replaces the chunk's picture and index in place. Both
+    files are in the chunk's folder (the RAM disk). Returns the new picture's record count (the index's)."""
+    vo, io_ = vpath + '.s', ipath + '.s'
+    r = subprocess.run([scaler, vpath, ipath, vo, io_, '--h', '480', '--kbps', '800'],
+                       capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        raise RuntimeError('rideani-aniscaler: ' + (r.stderr or '').strip()[-300:])
+    os.replace(vo, vpath)
+    os.replace(io_, ipath)
+    with open(ipath, 'rb') as f:
+        head = f.read(32)
+    return struct.unpack_from('<I', head, 16)[0]
+
+
+def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, scaler=None):
     """the playlist's MPEG-TS segments into chunk files under d; on_cut(entry) per chunk, as it is cut.
     0.1.32: the whole plan (plan_chunks: every chunk's files and planned times, done false) is written to chunks.json and
     passed to on_plan before the first segment; a chunk is cut at its planned segment's first keyframe and marked done
@@ -3054,6 +3070,9 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None):
                 xf.write(r)
         os.replace(vpath + '.part', vpath)
         os.replace(ipath + '.part', ipath)
+        frames_out = len(v)
+        if scaler:   # 0.2.0: the picture at 480p, 800 kbit/s (the chunk's sound is not touched)
+            frames_out = scale_chunk(scaler, vpath, ipath)
         sizes = [len(b) for _, b in a]
         durs = [AAC_FRAME] * len(a)
         raw = os.path.join(d, 'audio', name + '.raw')
@@ -3069,7 +3088,7 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None):
         except OSError:
             pass
         e = chunks[n]
-        e.update({'start_ms': start, 'end_ms': end, 'dur_ms': end - start, 'frames': len(v), 'rec_end': 0, 'done': True})
+        e.update({'start_ms': start, 'end_ms': end, 'dur_ms': end - start, 'frames': frames_out, 'rec_end': 0, 'done': True})
         recount()
         # the planned times of the chunks after this one follow the real length so far (EXTINF runs about 5 % long)
         orig_end = plan[n]['p_start'] + plan[n]['p_dur']
@@ -3634,6 +3653,8 @@ def main(argv=None):
     ap.add_argument('--m3u8', help='hls: the saved playlist (VOD fMP4)')
     ap.add_argument('--title', help='hls: the title for meta.json')
     ap.add_argument('--chunks', action='store_true', help='hls: chunk files (video/, audio/, chunks.json)')
+    ap.add_argument('--chunk-dir', help='hls --chunks: the chunk files go here (the RAM disk), not the video folder')
+    ap.add_argument('--scaler', help='hls --chunks: rideani-aniscaler binary: each chunk picture is made 480p, 800 kbit/s')
     a = ap.parse_args(argv)
     if (a.start_ms or a.video_only or a.video_dir) and not a.stream:
         fail('--start-ms, --video-only and --video-dir go with --stream')

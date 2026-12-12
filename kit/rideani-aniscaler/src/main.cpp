@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// rideani-aniscaler: one chunk of Annex-B H.264 (its MGYI index says where each access unit is and its time) -> the same
+// picture at 480p, 800 kbit/s, Annex-B, with its own MGYI index (the new records' times are the source's).
+// Usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev /dev/dri/renderD128]
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "decoder_msdk.h"
+#include "encoder.h"
+
+using woc::Decoder;
+using woc::VideoFrame;
+
+namespace {
+
+struct Rec {
+    uint32_t pts_ms;
+    uint64_t pos;
+    uint32_t size;
+    uint8_t key;
+};
+
+bool read_file(const char *path, std::vector<uint8_t> &out)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    out.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return true;
+}
+
+uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+void put16(std::vector<uint8_t> &b, uint16_t v) { b.push_back(v & 0xff); b.push_back(v >> 8); }
+void put32(std::vector<uint8_t> &b, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) b.push_back((v >> (8 * i)) & 0xff);
+}
+
+// MGYI (yt/proxy/mgyi.py): 32-byte header ("MGYI", u16 version 1, u16 w, h, fps_num, fps_den, pad, u32 count at 16,
+// u32 codec at 20 (0 = H.264 Annex-B), pad), then 17-byte records: u32 pts_ms, u64 pos, u32 size, u8 key.
+bool read_index(const char *path, uint16_t &fps_num, uint16_t &fps_den, std::vector<Rec> &recs, std::string &err)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(path, b) || b.size() < 32) { err = std::string("index: cannot read ") + path; return false; }
+    if (memcmp(b.data(), "MGYI", 4) != 0 || le16(b.data() + 4) != 1) { err = "index: not an MGYI v1 file"; return false; }
+    if (le32(b.data() + 20) != 0) { err = "index: not H.264"; return false; }
+    fps_num = le16(b.data() + 10);   // header: magic 0, version 4, w 6, h 8, fps_num 10, fps_den 12, count 16, codec 20
+    fps_den = le16(b.data() + 12);
+    const uint32_t n = le32(b.data() + 16);
+    if (b.size() < 32 + (size_t)n * 17) { err = "index: truncated"; return false; }
+    recs.clear();
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *r = b.data() + 32 + (size_t)i * 17;
+        recs.push_back(Rec{le32(r), (uint64_t)le32(r + 4) | ((uint64_t)le32(r + 8) << 32), le32(r + 12), r[16]});
+    }
+    return true;
+}
+
+bool write_index(const char *path, uint16_t w, uint16_t h, uint16_t fps_num, uint16_t fps_den,
+                 const std::vector<Rec> &recs, std::string &err)
+{
+    std::vector<uint8_t> b;
+    b.insert(b.end(), {'M', 'G', 'Y', 'I'});
+    put16(b, 1);
+    put16(b, w);
+    put16(b, h);
+    put16(b, fps_num);
+    put16(b, fps_den);
+    b.push_back(0);
+    b.push_back(0);
+    put32(b, (uint32_t)recs.size());
+    b.insert(b.end(), {0, 0, 0, 0});   // codec 0: H.264 Annex-B
+    b.insert(b.end(), 8, 0);
+    for (const Rec &r : recs) {
+        put32(b, r.pts_ms);
+        put32(b, (uint32_t)(r.pos & 0xffffffffu));
+        put32(b, (uint32_t)(r.pos >> 32));
+        put32(b, r.size);
+        b.push_back(r.key);
+    }
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) { err = std::string("index: cannot write ") + path; return false; }
+    f.write((const char *)b.data(), (std::streamsize)b.size());
+    return (bool)f;
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 5) {
+        fprintf(stderr, "usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev D]\n");
+        return 2;
+    }
+    const char *in_path = argv[1], *in_idx = argv[2], *out_path = argv[3], *out_idx = argv[4];
+    uint32_t out_h = 480, kbps = 800;
+    const char *dev = "/dev/dri/renderD128";
+    for (int i = 5; i + 1 < argc; i += 2) {
+        if (!strcmp(argv[i], "--h")) out_h = (uint32_t)atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--kbps")) kbps = (uint32_t)atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--dev")) dev = argv[i + 1];
+        else { fprintf(stderr, "rideani-aniscaler: unknown option %s\n", argv[i]); return 2; }
+    }
+    const uint32_t out_w = (out_h * 16 / 9) & ~1u;   // 16:9 at 480: 854 x 480 (fit, bars when the shape differs)
+
+    std::string err;
+    std::vector<uint8_t> data;
+    std::vector<Rec> recs;
+    uint16_t fps_num = 0, fps_den = 0;
+    if (!read_file(in_path, data)) { fprintf(stderr, "rideani-aniscaler: cannot read %s\n", in_path); return 1; }
+    if (!read_index(in_idx, fps_num, fps_den, recs, err)) { fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str()); return 1; }
+    for (const Rec &r : recs)
+        if (r.pos + r.size > data.size()) { fprintf(stderr, "rideani-aniscaler: index past the end of %s\n", in_path); return 1; }
+
+    Decoder dec;
+    if (!dec.init(dev, out_w, out_h, false, false, &err)) { fprintf(stderr, "rideani-aniscaler: decoder: %s\n", err.c_str()); return 1; }
+
+    Encoder enc;
+    bool opened = false, ok = true;
+    std::vector<uint8_t> chunk;
+    std::vector<EncFrame> efs;
+    std::deque<uint32_t> pending;   // the time of each frame submitted to the encoder, in order (its output's time)
+    std::vector<Rec> out_recs;
+    std::ofstream fout(out_path, std::ios::binary | std::ios::trunc);
+    if (!fout) { fprintf(stderr, "rideani-aniscaler: cannot write %s\n", out_path); return 1; }
+    uint64_t out_pos = 0;
+
+    // the frames the encoder has finished: each one's time is the next pending one (the order is kept)
+    auto take = [&]() {
+        size_t off = 0;
+        for (const EncFrame &e : efs) {
+            if (pending.empty()) { ok = false; err = "encoder gave a frame with no time"; break; }
+            out_recs.push_back(Rec{pending.front(), out_pos, e.size, e.key});
+            pending.pop_front();
+            out_pos += e.size;
+            off += e.size;
+        }
+        fout.write((const char *)chunk.data(), (std::streamsize)chunk.size());
+        chunk.clear();
+        efs.clear();
+    };
+
+    auto sink = [&](const VideoFrame &f) {
+        if (!ok || !f.y) return;   // a frame without a picture is not encoded
+        std::string e;
+        if (!opened) {
+            if (!enc.open(f.w, f.h, kbps, &e)) { err = "encoder: " + e; ok = false; return; }
+            opened = true;
+        }
+        pending.push_back(f.pts_ms < 0 ? 0 : (uint32_t)f.pts_ms);
+        if (!enc.encode(f.y, f.uv, f.pitch, chunk, efs, &e)) { err = "encode: " + e; ok = false; return; }
+        take();
+    };
+
+    for (const Rec &r : recs) {
+        if (!ok) break;
+        if (!dec.feed(data.data() + r.pos, r.size, sink, &err, /*end_of_au*/ true, /*picture*/ true, r.pts_ms)) {
+            err = "decode: " + err;
+            ok = false;
+        }
+    }
+    if (ok) dec.flush(sink);
+    if (ok && opened) {
+        std::string e;
+        if (!enc.flush(chunk, efs, &e)) { err = "flush: " + e; ok = false; }
+        else take();
+    }
+    fout.close();
+    enc.close();
+    dec.shutdown();
+    if (!ok) { fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str()); return 1; }
+    if (!opened) { fprintf(stderr, "rideani-aniscaler: no picture decoded\n"); return 1; }
+    if (!write_index(out_idx, (uint16_t)out_w, (uint16_t)out_h, fps_num, fps_den, out_recs, err)) {
+        fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str());
+        return 1;
+    }
+    fprintf(stderr, "rideani-aniscaler: %zu frames, %ux%u, %u kbit/s\n", out_recs.size(), out_w, out_h, kbps);
+    return 0;
+}

@@ -997,3 +997,25 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 조각 모드 밖(옛 경로)은 바뀌지 않았다.
 - 검증: 스텁 테스트와 실제 fetcher 테스트(test_chunk_real) 결과는 아래 확인.
 
+
+## 0.1.49
+
+- 라이브러리 영상의 청크 파일(video/, audio/, chunks.json)을 RAM 폴더 `ramDir/<id>`(기본 `/run/rideani-media`)에 둔다. 플래시(SSD)에는 쓰지 않는다. RAM 폴더가 없으면 캐시 폴더로 대신하고 로그에 한 번 남긴다.
+- 청크 읽기 경로(chunks.json, anidec `open`, 소리 파일 재생)를 모두 청크 폴더로 맞춘다 (`chunkDirFor`).
+- `hlsJob`: `--chunks --chunk-dir <RAM 폴더>` 와 `--scaler build/rideani-aniscaler`(480p, 800 kbit/s 재인코딩 헬퍼)를 넘긴다. rideani-aniscaler 가 없으면 원본 크기로 두고 로그를 남긴다.
+- 확인 안 된 것: 차에서의 재생, rideani-aniscaler 실행 (kit/rideani-aniscaler 는 아직 링크/실행 안 함), 첫 청크 60초 때문의 시작 지연.
+
+## 0.1.50
+
+- 0.1.49의 "RAM 폴더가 없으면 캐시 폴더로 대신"은 바뀌었다: 조각 모드의 라이브러리 영상은 RAM 폴더가 없으면 재생하지 않고 `library: no RAM folder ...` 오류로 멈춘다(플래시에는 쓰지 않는다).
+- 라이브러리 영상이 시작될 때 RAM 폴더의 라이브러리 조각 폴더(`lib-N`)를 모두 지운다(`clearChunkRoots`). 이전 영상의 조각은 남기지 않는다.
+- 확인 안 된 것: 차에서의 재생, 재생 중 교체할 때 이전 조각을 읽고 있던 anidec 정리 순서.
+
+## 0.1.51
+
+- 480p 조각 변환 헬퍼의 이름을 `aniscaler`에서 `rideani-aniscaler`로 바꿨다: 폴더 `kit/rideani-aniscaler`, 실행 파일 `build/rideani-aniscaler`. 동작은 같다.
+
+## 0.1.52
+
+- 검증 테스트 추가: `test/test_scale_chunk.py`(가짜 스케일러로 `scale_chunk`의 교체, 프레임 수, 실패 시 원본 유지 검사)와 `test/test_chunk_ram.js`(RAM 조각 폴더: `chunkRootFor`, `clearChunkRoots`, `scalerArgs`).
+- 코드 동작은 0.1.51과 같다. MSDK 인코딩 자체는 차에서만 확인할 수 있다.

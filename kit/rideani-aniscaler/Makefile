@@ -1,0 +1,40 @@
+# rideani-aniscaler: decode one chunk (Annex-B H.264, MSDK), scale to 480p, encode 800 kbit/s (MSDK). Phase 1.
+# The MSDK runtime comes from anidec's stub libraries (../rideani-anidec/build/target/stub, made by its Makefile).
+CXX ?= g++
+CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Werror -pthread
+ANIDEC = ../rideani-anidec
+STUBS = $(ANIDEC)/build/target/stub
+T = build
+
+all: $(T)/rideani-aniscaler
+
+$(T):
+	mkdir -p $(T)
+
+$(T)/main.o: src/main.cpp src/encoder.h | $(T)
+	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -Isrc -c $< -o $@
+
+$(T)/encoder.o: src/encoder.cpp src/encoder.h | $(T)
+	$(CXX) $(CXXFLAGS) -Iinclude -Isrc -c $< -o $@
+
+# the decoder is anidec's own file, built against its own MSDK header copy (abi/include)
+$(T)/decoder_msdk.o: $(ANIDEC)/src/decoder_msdk.cpp | $(T)
+	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -I$(ANIDEC)/abi/include -c $< -o $@
+
+$(T)/nal_reader.o: $(ANIDEC)/src/nal_reader.cpp | $(T)
+	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -c $< -o $@
+
+$(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/decoder_msdk.o $(T)/nal_reader.o
+
+	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/decoder_msdk.o $(T)/nal_reader.o \
+		-Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $(STUBS)/libmfxhw64.so $(STUBS)/libva.so.1 $(STUBS)/libva-drm.so.1 -ldl
+
+# syntax only, for a machine without the MSDK stubs
+check:
+	$(CXX) $(CXXFLAGS) -Iinclude -Isrc -fsyntax-only src/encoder.cpp
+	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -Isrc -fsyntax-only src/main.cpp
+
+clean:
+	rm -rf $(T)
+
+.PHONY: all check clean
