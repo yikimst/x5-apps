@@ -52,8 +52,9 @@ async function main() {
     d.calls = [];
     d.elapsed = 11500;
     await P.libBoundary.call(d);
-    assert.deepStrictEqual(d.calls, [['waitFull', 11500]], 'waits for the chunk: ' + JSON.stringify(d.calls));
-    assert.strictEqual(d.headWait, true);
+    assert.deepStrictEqual(d.calls, [], '0.1.48: no pause for the chunk (no waitFull): ' + JSON.stringify(d.calls));
+    assert.strictEqual(d.nextWait, true, '0.1.48: the boundary waits for the chunk');
+    assert.strictEqual(d.headWait, false, '0.1.48: the video is not paused for the sound');
 
     // 4. chunk 1 arrives: the wait ends and the switch plays it (its real times replace the plan's)
     d.calls = [];

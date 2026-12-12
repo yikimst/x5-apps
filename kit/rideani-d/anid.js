@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.46';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.48';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1453,6 +1453,7 @@ function Daemon(o) {
     this.chunkBase = 0; this.chunkEnd = null; this.playingFile = null;   // 0.1.15: a library video's current sound chunk
     this.fullReady = false; // audio.m4a complete
     this.headWait = false; // past the head, waiting for audio.m4a: the player is paused, the state buffering
+    this.nextWait = false; // 0.1.47: a chunk boundary waits for the next chunk (the sound is stopped, the picture is not paused by it)
     this.switching = false; // head -> full: the player's events until the seek are the restart's, not ours
     this.replaying = null; // {gen} of the replayAt under way (onTime drops the restarting file's times)
     this.settle = null;    // {ms, until}: after the switch, ignore the player's stale times below ms
@@ -2739,7 +2740,7 @@ Daemon.prototype.isBuffering = function () {
     // 0.1.36: a position inside a chunk already cut (done) is played, not loading: fetchedMs is where the fetch is now, which a
     // seek back (inside what was fetched before a forward seek) does not match
     const cut = !!this.chunkMode() && this.chunkCovers(this.elapsed + 1000);
-    return this.state === 'playing' && (this.headWait || seekWait || (short && !cut && this.elapsed + 1000 > this.fetchedMs));
+    return this.state === 'playing' && (this.headWait || this.nextWait || seekWait || (short && !cut && this.elapsed + 1000 > this.fetchedMs));
 };
 Daemon.prototype.checkBuffering = function () {
     if (this.isBuffering() !== this.buffering) this.sendState();
@@ -3231,6 +3232,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     this.lastTimeEv = 0;   // its first `time` goes out even right after the last play's
     this.recovering = false;
     this.headWait = false;
+    this.nextWait = false;
     this.switching = false;
     this.settle = null;
     this.fullReady = true;
@@ -3473,7 +3475,7 @@ Daemon.prototype.onChunk = function (c, m) {
     }
     if (this.cur === c && isLib(c.id) && k.rec_end) this.toYtdec('chunk ' + k.rec_end);   // anidec reports this boundary
     // 0.1.18: the wait is for the next chunk (at the current chunk's end), not for the current one's time
-    if (this.cur === c && this.headWait && this.chunkCovers(this.chunkEnd)) this.libBoundary().catch((e) => this.log('chunk: ' + e));
+    if (this.cur === c && (this.headWait || this.nextWait) && this.chunkCovers(this.chunkEnd)) { this.nextWait = false; this.libBoundary().catch((e) => this.log('chunk: ' + e)); }
 };
 // the end of the current chunk: the next one plays from here when it is there, else the picture waits for it
 // 0.1.18: no next chunk and all of them are there = the video's end: nothing to switch to (the player runs out).
@@ -3484,6 +3486,9 @@ Daemon.prototype.libBoundary = async function () {
     if (!this.cur) return undefined;
     if (!this.chunkCovers(this.chunkEnd)) {
         if (this.fullReady) return undefined;
+        // 0.1.47: a chunk video: the next chunk (its picture and sound together) is awaited without pausing the sound
+        // path's own pause; onChunk resumes the boundary when it is cut. The fetch is not asked to seek here.
+        if (this.chunkMode()) { this.nextWait = true; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.checkBuffering(); return undefined; }
         // 0.1.43: no seek at a chunk boundary: the fetch runs on through the chunks in order (the boundary's seek to the
         // chunk's end landed in a finished chunk and stalled the picture). Only a user's seek asks the fetch for a place
         return this.waitFull(this.elapsed);
@@ -3798,6 +3803,7 @@ Daemon.prototype.resumeFetch = function (id, dir, why) {
 Daemon.prototype.outsideRam = function (ms) {
     const c = this.cur;
     if (!c || !c.stream || !this.fullReady || this.head) return false;
+    if (this.chunkMode()) return false;   // 0.1.47: a chunk video is fetched by the seek line (fetchSeek), never restreamed
     const low = Math.max(c.lowMs || 0, (c.fedMax || 0) - (c.behindMs || this.opts.streamBehindMs) + 2000);
     return ms < low || (this.fetchedMs !== Infinity && ms > this.fetchedMs + this.opts.streamJumpMs);
 };

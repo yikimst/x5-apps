@@ -986,3 +986,14 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - anidec 바이너리는 `open`, `chunk`, `chunk_done`을 처리합니다(`kit/rideani-anidec/src/player.cpp`).
 - 검증: 스텁 테스트만 통과했습니다. 차에서 재생은 아직 안 했습니다.
 
+## 0.1.47
+
+- 조각 모드에서는 seek가 restream(fetch 중단 후 처음부터 다시 받기)을 하지 않는다 (`outsideRam`이 chunkMode에서 false). 조각 모드 fetch는 `seek <ms>` 줄로 옮긴다. 0.1.46 점검에서 발견: 조각 모드에서도 seek마다 restream이 돌아 fetch가 0부터 다시 받고 anidec이 재시작됐다.
+- 검증: 스텁 테스트와 실제 fetcher 테스트(test_chunk_real)는 아래에 기록.
+
+## 0.1.48
+
+- 조각 모드에서 다음 조각이 아직 없으면 `waitFull`(소리를 기다리며 영상과 소리를 함께 멈춤)을 쓰지 않는다. `nextWait`를 세우고 로딩으로 보이며, 조각이 잘리면(`onChunk`) 경계를 다시 실행한다. 소리는 그 조각을 받을 때까지 멈춘 상태로 둔다.
+- 조각 모드 밖(옛 경로)은 바뀌지 않았다.
+- 검증: 스텁 테스트와 실제 fetcher 테스트(test_chunk_real) 결과는 아래 확인.
+

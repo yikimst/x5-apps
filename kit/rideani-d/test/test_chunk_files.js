@@ -93,7 +93,8 @@ async function main() {
     d.fullReady = false;   // chunk 4 may still come: the player waits for it
     await P.dueBoundary.call(d);
     assert.strictEqual(d.doneDue, null);
-    assert.ok(d.calls.some((c) => c[0] === 'waitFull'), 'no chunk 4 yet: the wait starts');
+    assert.strictEqual(d.nextWait, true, 'no chunk 4 yet: the boundary waits (0.1.48)');
+    assert.ok(!d.calls.some((c) => c[0] === 'waitFull'), 'no waitFull: the video is not paused for the sound');
 
     console.log('test_chunk_files: ALL PASS');
 }
