@@ -1128,3 +1128,9 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 가져오기가 없어서 탐색을 보내지 못하면 `fetch: seek N not sent (no fetcher)`를 남깁니다. 이전에는 조용히 넘어가서 로딩만 계속 보였습니다.
 - 확인: 문법 검사 통과. 차에서는 아직 실행하지 않았습니다. 이 로그로 건너뛰기가 어디서 멈추는지 확인합니다.
 - 0.1.68 추가: 가져오기가 없는 상태에서 건너뛰기하면 그 위치에서 가져오기를 새로 시작합니다(이전에는 조용히 무시되어 로딩만 남았습니다). 새 가져오기의 첫 줄로 seek을 보냅니다.
+
+## 0.1.69
+
+- 청크 전환 중 건너뛰기(seek)가 뒤 청크를 가리키면 같은 청크 스케일 요청을 0.0초 만에 취소하고 다시 보내는 무한 루프를 고쳤습니다. 원인: `anifetch.py`의 `emit_chunk` 안 내부 `while`에서 `except SeekMoved: continue`가 바깥 루프가 아니라 내부 루프를 다시 돌았습니다. 이제 `break`로 나가서 바깥 루프 맨 위에서 건너뛰기를 처리합니다.
+- 로그: 루프가 생기면 `scale N: request from the fetcher`와 `cancelled after 0.0 s`가 반복됩니다. 이 줄이 다시 보이면 이 버전이 아닙니다.
+- 확인: `anifetch.py` 문법 검사 통과. 차에서는 아직 실행하지 않았습니다.

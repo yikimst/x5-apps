@@ -2053,7 +2053,9 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                 try:
                     emit_chunk(c, cur_v[:i], a_part, chunk_start, k_ms)
                 except SeekMoved:
-                    continue   # the top of the loop takes the seek (the chunk is not done)
+                    # 0.1.69: break (not continue): continue re-ran this inner while, asking the daemon for the same
+                    # chunk again in a tight loop. break leaves it; the outer loop's top takes the seek.
+                    break
                 cur_v, cur_s = cur_v[i:], cur_s[i:]
                 chunk_start = k_ms
                 c += 1
