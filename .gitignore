@@ -46,3 +46,9 @@ kit/tools/.font-cache/
 /kit/renderd/core
 /apps/zf8hp/data/
 egs-snapshot*.json
+# local leftovers (not part of the repo)
+/apps/lane_change_alert/*.tmp_restore
+/get_segments.cmd
+/kit/lane-camera-sidecar/ncnn_bench
+/kit/lane-camera-sidecar/tools/finite_shim.cpp
+/segments_test/
