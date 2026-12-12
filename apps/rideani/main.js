@@ -1426,7 +1426,7 @@ mgu.run({
             const send = () => model.sendLogs(APP_VERSION), back = () => { model.dropLogs(); goBack(logsFrom); };
             if (l.state === 'sending') return say(cv, whole('Sending...'));
             if (l.state === 'sent') {
-                say(cv, whole('Sent. Add this code to your GitHub issue:'));
+                say(cv, whole('Sent. Report code:'));
                 cv.text(l.code, MID, 360, 54, '#ffffff', { literal: true, font: 'bold', spacing: 6, align: 'center' });
                 if (cv.own) btn(MID, 'Close', 'logs:close', back);
                 return undefined;
