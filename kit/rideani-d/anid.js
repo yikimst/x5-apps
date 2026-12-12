@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.44';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.46';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -93,7 +93,7 @@ function defaults() {
         skip: ['sponsor', 'selfpromo', 'interaction', 'intro'], // SponsorBlock categories skipped (the play's own `skip` wins)
         sbCategories: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], // looked up, sent in extras  // a prefetched stream lookup is used this long (anifetch: 30 min, URLs: ~6 h)
         headMarginMs: 1500,  // on the head file: wait for audio.m4a this close to the head's end
-        chunkFiles: false,   // 0.1.26: a library video plays from its own chunk files (anifetch --chunks, anidec `open`): on after the anidec binary with `open` is built
+        chunkFiles: true,    // 0.1.46 (was false): the anidec binary handles open/chunk/chunk_done (kit/rideani-anidec/src/player.cpp). 0.1.26: a library video plays from its own chunk files (anifetch --chunks, anidec `open`): on after the anidec binary with `open` is built
         libSwitchMs: 300,    // 0.1.21: a library sound chunk's switch starts this close to its end (the next one from its start)
         tickGapMaxMs: 2000,  // no player time for longer = the car holds our sound: the clock stays where the times stopped
         audioRetryMs: 1000,  // the audio start (connect + playFile) failed: tried once more after this
@@ -3447,6 +3447,7 @@ Daemon.prototype.onPlan = function (c, m) {
     c.chunks = (Array.isArray(m.chunks) ? m.chunks : []).map((k) => have[Number(k.n)] || {
         n: Number(k.n), file: String(k.file), video: String(k.video), index: String(k.index),
         start_ms: Number(k.start_ms) || 0, dur_ms: Number(k.dur_ms) || 0, rec_end: 0, done: false });
+    c.planN = c.chunks.length;   // 0.1.45: the whole plan's count (the split check waits for all of it)
     this.log('plan: ' + c.chunks.length + ' chunks (' + c.chunks.filter((k) => k.done).length + ' done)');
 };
 Daemon.prototype.onChunk = function (c, m) {
@@ -3459,7 +3460,7 @@ Daemon.prototype.onChunk = function (c, m) {
     else list.push(k);
     // 0.1.42: every chunk of the video is cut (its sound is split): the sound is the chunks from here on. The player
     // gets the chunk files at once (onFullAudio: a head playing switches now), not after the whole audio is fetched
-    if (isLib(c.id) && list.length && list.every((x) => x.done) && !c.allSplit) {
+    if (isLib(c.id) && c.planN && list.length === c.planN && list.every((x) => x.done) && !c.allSplit) {
         c.allSplit = true;
         this.log('chunks: all ' + list.length + ' split, the sound is the chunks');
         if (this.cur === c && !this.fullReady) Promise.resolve(this.onFullAudio()).catch((e) => this.log('chunk: ' + e));

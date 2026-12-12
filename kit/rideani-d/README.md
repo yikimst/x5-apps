@@ -975,3 +975,14 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 변경 없음(코드). anidec 바이너리를 다시 빌드해 `build/anidec`을 새로 넣었다 (0.1.43 소스와 같은 C++).
 - 검증: 차에서 아직 안 함.
 
+## 0.1.45
+
+- 0.1.42의 "조각 전부 잘림" 검사가 계획 전체가 아니라 그때까지 받은 조각 수로 판단했다. 01:12:12 로그에서 `chunks: all 1 split`이 떴고, 그 결과 fullReady가 일찍 true가 되어 `libBoundary`가 다음 조각을 기다리지도 않고 return했다 (01:13:17 이후 소리가 64383에서 멈춤). 이제 계획의 조각 수(`planN`)와 같아야 한다.
+- 검증: 차에서 아직 안 함.
+
+## 0.1.46
+
+- `chunkFiles`를 기본 켜짐으로 바꿨습니다. 0.1.45까지는 꺼져 있어서 fetcher가 `--chunks` 없이 돌았고, `plan` 이벤트가 없었고, 조각별 영상/인덱스 파일을 쓰지 않았습니다. 그래서 0.1.26 이후의 조각 재생 코드가 차에서 실행되지 않았습니다.
+- anidec 바이너리는 `open`, `chunk`, `chunk_done`을 처리합니다(`kit/rideani-anidec/src/player.cpp`).
+- 검증: 스텁 테스트만 통과했습니다. 차에서 재생은 아직 안 했습니다.
+
