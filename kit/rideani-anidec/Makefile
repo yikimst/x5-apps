@@ -26,7 +26,7 @@ HOST_SRC = src/player.cpp src/index.cpp src/mgvf.cpp
 SRC = src/main.cpp src/decoder_msdk.cpp src/nal_reader.cpp $(HOST_SRC)
 HDR = $(wildcard src/*.h)
 
-.PHONY: all test target target-in-docker clean
+.PHONY: all test target target-in-docker clean FORCE
 all: test
 
 test: $(BUILD)/host/nal_reader_test $(BUILD)/host/player_test
@@ -65,8 +65,15 @@ $(T)/stub/libva-drm.so.1: abi/libva-drm.symbols
 
 STUBS = $(T)/stub/libmfxhw64.so $(T)/stub/libva.so.1 $(T)/stub/libva-drm.so.1
 
+# the version goes into the binary: a new VERSION (a new commit) relinks it, even when no source changed
+$(T)/version: FORCE
+	mkdir -p $(@D)
+	@echo '$(VERSION)' | cmp -s - $@ || echo '$(VERSION)' > $@
+
+FORCE:
+
 # -DNDEBUG: no assert may abort (and dump) on the unit
-$(T)/anidec: $(SRC) $(HDR) $(STUBS)
+$(T)/anidec: $(SRC) $(HDR) $(STUBS) $(T)/version
 	mkdir -p $(@D)
 	g++ $(CXXFLAGS) $(CPPFLAGS) -DNDEBUG -DANIDEC_VERSION='"$(VERSION)"' -pthread \
 		-Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -o $@ $(SRC) $(STUBS) -ldl
