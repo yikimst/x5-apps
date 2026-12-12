@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.75';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.76';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-12';
@@ -1191,6 +1191,9 @@ Daemon.prototype.certTime = function () {
 Daemon.prototype.sendFetchPos = function (at) {
     const f = this.fetcher;
     if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) return;
+    // 0.1.76: while a seek waits for its chunk, the play position is the seek's target: the player's clock still shows the
+    // old place (26799 ms after a seek to 903828 ms), and sending that made the fetch wait forever
+    if (at === undefined && this.videoSeekPending !== null && this.videoSeekPending !== undefined) at = this.videoSeekPending;
     const live = this.state === 'playing' && !this.paused && !this.headWait && !this.nextWait;
     const ms = at !== undefined ? Math.max(0, Math.round(at)) : Math.max(0, Math.round(this.elapsed + (live ? Date.now() - this.lastTickAt : (this.nextWait ? this.chunkEnd - this.elapsed : 0))));
     this.posSent = ms;
@@ -2917,7 +2920,7 @@ Daemon.prototype.onTime = function (v) {
     if (!(v.total > 1)) return; // {elapsed:0,total:1} right after playFile
     if (this.cur && isLib(this.cur.id)) v = Object.assign({}, v, { elapsed: v.elapsed + (this.chunkBase || 0) });   // 0.1.15: the chunk's own clock, on the video's
     // 0.1.66: the fetch's play position follows the player's clock every 5 s, video on or off (no timer: the clock's own ticks)
-    if (this.cur && isLib(this.cur.id) && Math.abs(v.elapsed - (this.posSent || 0)) >= 5000) this.sendFetchPos(v.elapsed);
+    if (this.cur && isLib(this.cur.id) && (this.videoSeekPending === null || this.videoSeekPending === undefined) && Math.abs(v.elapsed - (this.posSent || 0)) >= 5000) this.sendFetchPos(v.elapsed);
     if (this.tickWaiter) { this.tickWaiter(); return; } // resume(): the restarted file plays, its setTime can follow
     if (this.replayingNow()) return; // replayAt: the file restarts at 0, our setTime is still to come
     if (this.switching) return; // the restart's times
