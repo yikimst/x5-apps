@@ -28,3 +28,10 @@
 ## 빌드
 
 `sh build.sh` 한 번이면 된다. 이전 산출물(이 폴더의 `build/`와 anidec의 스텁 `build/target/stub`)을 지우고 새로 만든다. 결과는 `build/rideani-aniscaler`.
+
+## 빌드 (0.1.56)
+
+- `sh build.sh`는 이제 Docker의 빌드 이미지(anidec과 같은 Ubuntu 18.04, glibc 2.27)에서 빌드한다. WSL 호스트 툴체인으로 빌드하면 차에서 `GLIBC_2.34 not found`로 실패한다(0.1.55 차 로그).
+- libstdc++는 정적으로 링크한다(`-static-libstdc++ -static-libgcc`).
+- 빌드 후 glibc 심볼 검사: 2.27보다 새 심볼이 있으면 실패한다.
+- 빌드 결과는 `../rideani-d/build/rideani-aniscaler`로 복사된다. 이 파일을 커밋해야 Store가 차로 보낸다.

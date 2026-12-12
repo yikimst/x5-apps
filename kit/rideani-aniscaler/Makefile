@@ -27,9 +27,9 @@ $(T)/nal_reader.o: $(ANIDEC)/src/nal_reader.cpp | $(T)
 $(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/decoder_msdk.o $(T)/nal_reader.o
 
 	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/decoder_msdk.o $(T)/nal_reader.o \
-		-Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $(STUBS)/libmfxhw64.so $(STUBS)/libva.so.1 $(STUBS)/libva-drm.so.1 -ldl
+		-static-libstdc++ -static-libgcc -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $(STUBS)/libmfxhw64.so $(STUBS)/libva.so.1 $(STUBS)/libva-drm.so.1 -ldl
 
-# syntax only, for a machine without the MSDK stubs
+# syntax only, for a machine without the MSDK stubs (build.sh builds in the car's toolchain image)
 check:
 	$(CXX) $(CXXFLAGS) -Iinclude -Isrc -fsyntax-only src/encoder.cpp
 	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -Isrc -fsyntax-only src/main.cpp

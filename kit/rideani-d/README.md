@@ -1037,3 +1037,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - seek 규칙(fetcher): 목표 청크가 이미 완료되었으면 아무것도 바꾸지 않는다(데몬이 디스크에서 보낸다). 목표가 지금 받고 있는 청크면 계속한다. 아직 안 받은 청크면 진행 중인 작업을 멈추고 그 청크로 간다.
 - 480p 변환(`scale_chunk`)은 `Popen`으로 바꿔 seek 판단을 주기적으로 본다. 목표가 아직 안 받은 청크면 변환 프로세스를 죽이고 임시 파일을 지운 뒤 목표 청크로 간다(`SeekMoved`).
 - 세그먼트 다운로드는 한 세그먼트가 끝난 뒤에 seek를 본다(소켓 중간 취소는 아님, 수 초 이내).
+
+## 0.1.56
+
+- rideani-aniscaler를 glibc 2.27 툴체인(anidec과 같은 Docker 이미지)으로 다시 빌드하도록 `kit/rideani-aniscaler/build.sh`를 바꿨다. 0.1.55 차에서 aniscaler가 `GLIBC_2.34`/`GLIBCXX_3.4.29 not found`로 죽어서 모든 조각 변환이 실패했다(fetch exit 1, 재시도 반복). 인터넷과 다운로드는 정상이었다.
+- 주의: `build/rideani-aniscaler`(Git 추적 파일)는 아직 이전 빌드다. 새 `build.sh`로 빌드해 커밋해야 차에서 고쳐진다.
