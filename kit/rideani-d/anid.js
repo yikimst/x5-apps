@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 const VIDEO_DIR_MODE = 0o711;
 // thumb.rgba length -> [w, h]: 160x90 in caches from older proxies, 320x180 since 0.1.6
 const THUMB_SIZES = { 57600: [160, 90], 230400: [320, 180] };
-const VERSION = '0.1.53';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.55';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-11';
@@ -1532,7 +1532,7 @@ Daemon.prototype.feedPos = function (ms, now) {
 Daemon.prototype.fetchSeek = function (ms) {
     const f = this.fetcher;
     if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) return;
-    this.log('fetch: seek ' + Math.max(0, Math.floor(ms)));   // 0.1.40
+    { const cl = (this.cur && this.cur.chunks) || [], kk = cl.length ? chunkAt(cl, Math.max(0, ms)) : null; this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + (kk ? ' -> chunk ' + kk.i + ' done ' + !!cl[kk.i].done : '')); }   // 0.1.54   // 0.1.40
     try { f.stdin.write('seek ' + Math.max(0, Math.floor(ms)) + '\n'); } catch (e) { /* it ended */ }
 };
 Daemon.prototype.spawnFetchUid = function (cmd, args, stdin, extraEnv) {
@@ -3772,6 +3772,8 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 this.fetchedMs = 0;
                 if (vram) this.rmTree(vram);
                 this.log('fetch ' + id + ': the whole video on flash: ' + m.why);
+            } else if (m.ev === 'note') {   // 0.1.54: the fetcher's timing (seek, segments, chunk scaling), for the log
+                this.log('fetch: ' + String(m.msg).slice(0, 200));
             } else if (m.ev === 'plan') {   // 0.1.32: every chunk of the library video, planned from the playlist
                 this.onPlan(c, m);
             } else if (m.ev === 'chunk') {   // 0.1.15: a sound chunk of a library video is ready

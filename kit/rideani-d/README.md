@@ -1027,3 +1027,13 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - build.sh: rideani-aniscaler(build/rideani-aniscaler)을 패키지에 넣는다. 0.1.52 차 로그에서 `rideani-aniscaler missing`이 났다: 저장소의 build/ 복사본만 있고 패키지에는 빠져 있었다. 없으면 build.sh가 실패한다.
 - 원인: Store는 `component.json`의 `files`에 적힌 파일만 차로 보낸다. aniscaler가 거기 없어서 차의 버전 폴더에 빠졌다. `files`에 `rideani-aniscaler`(from `build/rideani-aniscaler`, 0755)를 추가했다.
 - 위치: anid.js는 aniscaler를 데몬 옆(버전 폴더 루트, anidec과 같은 위치)에서 찾는다. `build/` 아래가 아니다.
+
+## 0.1.54
+
+- 건너뛰기 로그: 데몬은 `fetch: seek <ms> -> chunk <n> done <bool>`을 남긴다. fetcher는 `note` 이벤트로 seek 목표 조각(완료 여부, 이전 위치), 세그먼트별 다운로드 시간, 조각 480p 변환 시간을 보내고, 데몬이 `fetch: ...`로 로그에 쓴다.
+
+## 0.1.55
+
+- seek 규칙(fetcher): 목표 청크가 이미 완료되었으면 아무것도 바꾸지 않는다(데몬이 디스크에서 보낸다). 목표가 지금 받고 있는 청크면 계속한다. 아직 안 받은 청크면 진행 중인 작업을 멈추고 그 청크로 간다.
+- 480p 변환(`scale_chunk`)은 `Popen`으로 바꿔 seek 판단을 주기적으로 본다. 목표가 아직 안 받은 청크면 변환 프로세스를 죽이고 임시 파일을 지운 뒤 목표 청크로 간다(`SeekMoved`).
+- 세그먼트 다운로드는 한 세그먼트가 끝난 뒤에 seek를 본다(소켓 중간 취소는 아님, 수 초 이내).

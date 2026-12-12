@@ -2955,14 +2955,37 @@ def plan_index_at(plan, ms):
     return plan[-1]['n']
 
 
-def scale_chunk(scaler, vpath, ipath):
+class SeekMoved(Exception):
+    """0.1.55: a seek to a chunk not yet fetched came while a chunk was being transcoded: that work is dropped"""
+
+
+def scale_chunk(scaler, vpath, ipath, cancel=None):
     """0.2.0: rideani-aniscaler (MSDK decode, 480p, 800 kbit/s encode) replaces the chunk's picture and index in place. Both
     files are in the chunk's folder (the RAM disk). Returns the new picture's record count (the index's)."""
     vo, io_ = vpath + '.s', ipath + '.s'
-    r = subprocess.run([scaler, vpath, ipath, vo, io_, '--h', '480', '--kbps', '800'],
-                       capture_output=True, text=True, timeout=900)
-    if r.returncode != 0:
-        raise RuntimeError('rideani-aniscaler: ' + (r.stderr or '').strip()[-300:])
+    p = subprocess.Popen([scaler, vpath, ipath, vo, io_, '--h', '480', '--kbps', '800'],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    t0 = time.monotonic()
+    while True:
+        try:
+            _, err = p.communicate(timeout=0.2)
+            break
+        except subprocess.TimeoutExpired:
+            if cancel is not None and cancel():   # 0.1.55: the seek's chunk is not this one: stop here
+                p.kill()
+                p.communicate()
+                for x in (vo, io_):
+                    try:
+                        os.remove(x)
+                    except OSError:
+                        pass
+                raise SeekMoved()
+            if time.monotonic() - t0 > 900:
+                p.kill()
+                p.communicate()
+                raise RuntimeError('rideani-aniscaler: timed out')
+    if p.returncode != 0:
+        raise RuntimeError('rideani-aniscaler: ' + (err or '').strip()[-300:])
     os.replace(vo, vpath)
     os.replace(io_, ipath)
     with open(ipath, 'rb') as f:
@@ -3072,7 +3095,9 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
         os.replace(ipath + '.part', ipath)
         frames_out = len(v)
         if scaler:   # 0.2.0: the picture at 480p, 800 kbit/s (the chunk's sound is not touched)
-            frames_out = scale_chunk(scaler, vpath, ipath)
+            _t0 = time.time()
+            frames_out = scale_chunk(scaler, vpath, ipath, cancel=lambda: seek_target() is not None)
+            emit(ev='note', msg=f'chunk {n} scaled 480p in {time.time() - _t0:.1f} s, {frames_out} frames')   # 0.1.54
         sizes = [len(b) for _, b in a]
         durs = [AAC_FRAME] * len(a)
         raw = os.path.join(d, 'audio', name + '.raw')
@@ -3118,6 +3143,18 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
         if window is not None:
             window.fetched = plan[t]['p_start']
 
+    def seek_target():
+        """0.1.55: the chunk a pending seek needs fetched, or None. Done: nothing moves (the daemon plays it from the
+        disk). The chunk in progress: nothing moves. Not fetched yet: the current work stops and that chunk is fetched."""
+        if window is None or not window.jump_ok or window.jump is None or base is None:
+            return None
+        t = plan_index_at(plan, window.jump)
+        if t != c and chunks[t]['done'] and t + 1 < len(plan):
+            t += 1
+        if t != c and not chunks[t]['done']:
+            return t
+        return None
+
     try:
         urls = [u for u, _ in plist['segments']]
         nseg = len(urls)
@@ -3132,7 +3169,16 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                     pend_s = []
                     fps = vid.fps()
                     end = cur_v[-1][0] + round(1000 * fps.denominator / fps.numerator)
-                    emit_chunk(c, cur_v, cur_a, chunk_start if chunk_start is not None else cur_v[0][0], end)
+                    try:
+                        emit_chunk(c, cur_v, cur_a, chunk_start if chunk_start is not None else cur_v[0][0], end)
+                    except SeekMoved:
+                        t = seek_target()
+                        if t is None:
+                            continue
+                        window.take_jump()
+                        reset_to(t)
+                        k = plan[t]['seg_start']
+                        continue
                     cur_v, cur_s, cur_a = [], [], []
                 holes = [p['n'] for p in plan if not chunks[p['n']]['done']]
                 if not holes or base is None:
@@ -3145,6 +3191,7 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                 j = window.take_jump()
                 if j is not None:
                     t = plan_index_at(plan, j)
+                    emit(ev='note', msg=f'seek {j} ms -> chunk {t} (done {chunks[t]["done"]}), was at chunk {c}')   # 0.1.54
                     # 0.1.41: the daemon asks for the chunk after one it has played (its end, one ms short of the next start):
                     # that point is in the finished chunk, so the next one is the one to fetch
                     if t != c and chunks[t]['done'] and t + 1 < len(plan):
@@ -3158,7 +3205,9 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                 if window.jump is not None and base is not None:
                     continue   # a seek came while waiting for room: handled at the top
             split.seg = k
+            _t0 = time.time()
             split.feed(get(urls[k]))
+            emit(ev='note', msg=f'segment {k} of {nseg} in {time.time() - _t0:.1f} s')   # 0.1.54
             if last:
                 split.flush()
             items = list(zip(split.take(), split.take_seg()))
@@ -3197,7 +3246,10 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                 k_ms = cur_v[i][0]
                 a_part = [x for x in cur_a if x[0] < k_ms]
                 cur_a = [x for x in cur_a if x[0] >= k_ms]
-                emit_chunk(c, cur_v[:i], a_part, chunk_start, k_ms)
+                try:
+                    emit_chunk(c, cur_v[:i], a_part, chunk_start, k_ms)
+                except SeekMoved:
+                    continue   # the top of the loop takes the seek (the chunk is not done)
                 cur_v, cur_s = cur_v[i:], cur_s[i:]
                 chunk_start = k_ms
                 c += 1
