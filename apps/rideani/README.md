@@ -165,3 +165,7 @@
 
 - 보고서 전송 후 화면 문구를 "Sent. Report code:"로 바꿨습니다(ridetube의 GitHub issue 문구 제거).
 
+
+## 0.1.31
+
+- 재생 화면 상단의 Gemini(Ask) 버튼과 댓글(Comments) 버튼을 껐다. `main.js`의 `PANE_BUTTONS = false`로 막았고, 다시 켜려면 `true`로 바꾸면 된다. 댓글과 요약 기능 코드는 그대로 남아 있다.

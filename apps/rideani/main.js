@@ -795,7 +795,9 @@ mgu.run({
         // place in the last frame (overlay px), paneDrag: a finger scrolling it. Nothing paid is asked by itself: a
         // summary on the user's Gemini key only when its question is tapped
         let paneMode = null, paneTop = 0, paneBody = null, paneDrag = null;
-        const canPane = (m) => (m === 'ask' ? model.can('ask') || model.can('summary') : model.can('comments'));
+        // 0.1.31: the Comments and Ask buttons on the player's top bar are off (no pane opens from them; false turns them back on)
+        const PANE_BUTTONS = false;
+        const canPane = (m) => PANE_BUTTONS && (m === 'ask' ? model.can('ask') || model.can('summary') : model.can('comments'));
         const paneShown = () => !!paneMode && mode === 'player' && !!model.id && canPane(paneMode) && !noVideo();
         function togglePane(m) { paneMode = paneMode === m ? null : m; paneTop = 0; }
         let ovUntil = 0, qrUntil = 0, qrAt = 0;   // qrUntil: the On phone QR card shows until then; qrAt: the time it links to
