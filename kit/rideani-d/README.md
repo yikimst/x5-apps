@@ -1307,3 +1307,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 스케일러 종료 로그에 신호 이름(`signal SIGSEGV` 등)을 넣고, 실패 이유는 `killed by SIGSEGV: <마지막 stderr 줄>`로 남깁니다. 이전에는 `exit null`만 찍히고 실패 이유가 경고 줄이었습니다.
 - 확인: 문법 검사만 했습니다. 커밋하지 않았습니다.
+
+## 0.1.99: 스케일러/anidec 재빌드 반영
+
+- 스케일러(`rideani-aniscaler`)와 anidec을 다시 빌드해 `build/`를 갱신했습니다(0.1.98 소스 기준, 빌드 결과 cmp로 같은 파일 확인).
+- 차에서는 아직 실행하지 않았습니다. 다음 재생 로그에서 스케일러가 죽으면 `killed by SIG…`와 백트레이스가 남아야 합니다.
