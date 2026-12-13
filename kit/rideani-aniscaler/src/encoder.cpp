@@ -5,6 +5,7 @@
 #include "encoder.h"
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -43,11 +44,22 @@ struct Encoder::State {
     int slot = -1;     // slot acquire() handed out and submit() has not taken yet
     int64_t pts = 0;
     bool eof = false;
+    const char *dev_node = "";
+    uint64_t n_in = 0, n_out = 0, n_key = 0, n_bytes = 0;
     std::vector<uint8_t> pend;           // encoded bytes not yet handed to the caller
     std::vector<EncFrame> pend_frames;   // their frame records
 
     bool fail(std::string *err, const std::string &what, int rc) {
-        if (err) *err = what + ": " + av_err(rc);
+        std::string m = what + " failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        if (err) *err = m;
+        fprintf(stderr, "rideani-aniscaler: encoder error: %s [frame in %llu, out %llu, device %s]\n", m.c_str(),
+                (unsigned long long)n_in, (unsigned long long)n_out, dev_node);
+        return false;
+    }
+    bool note(std::string *err, const std::string &m) {
+        if (err) *err = m;
+        fprintf(stderr, "rideani-aniscaler: encoder error: %s [frame in %llu, out %llu, device %s]\n", m.c_str(),
+                (unsigned long long)n_in, (unsigned long long)n_out, dev_node);
         return false;
     }
     // takes every packet the encoder has ready (until EAGAIN or the end)
@@ -60,6 +72,9 @@ struct Encoder::State {
             if (rc == AVERROR_EOF) { eof = true; break; }
             if (rc < 0) { ok = fail(err, "avcodec_receive_packet", rc); break; }
             pend.insert(pend.end(), pkt->data, pkt->data + pkt->size);
+            n_out++;
+            n_bytes += (uint64_t)pkt->size;
+            if (pkt->flags & AV_PKT_FLAG_KEY) n_key++;
             EncFrame ef;
             ef.size = (uint32_t)pkt->size;
             ef.key = (pkt->flags & AV_PKT_FLAG_KEY) ? 1 : 0;
@@ -88,22 +103,25 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
     const char *nodes[] = {"/dev/dri/renderD128", "/dev/dri/card0"};
     for (const char *n : nodes) {
         s.fd = ::open(n, O_RDWR);
-        if (s.fd >= 0) break;
+        if (s.fd >= 0) { s.dev_node = n; break; }
     }
     if (s.fd < 0) {
-        if (err) *err = std::string("no DRM node (renderD128, card0): ") + strerror(errno);
-        return false;
+        std::string m = std::string("no DRM node (/dev/dri/renderD128, card0): ") + strerror(errno);
+        return s.note(err, m);
     }
+    fprintf(stderr, "rideani-aniscaler: encoder: DRM node %s opened (fd %d), %ux%u, %s %u kbit/s\n", s.dev_node, s.fd, w, h,
+            kbps > 0 ? "CBR" : "CQP qp28", kbps);
     void *va = vaGetDisplayDRM(s.fd);
-    if (!va) { if (err) *err = "vaGetDisplayDRM failed"; return false; }
+    if (!va) return s.note(err, "vaGetDisplayDRM returned NULL (fd " + std::to_string(s.fd) + ")");
 
     s.dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VAAPI);
-    if (!s.dev) { if (err) *err = "av_hwdevice_ctx_alloc (VA-API) failed"; return false; }
+    if (!s.dev) return s.note(err, "av_hwdevice_ctx_alloc (VA-API) returned NULL");
     AVHWDeviceContext *dc = (AVHWDeviceContext *)s.dev->data;
     AVVAAPIDeviceContext *hc = (AVVAAPIDeviceContext *)dc->hwctx;
     hc->display = va;
     int rc = av_hwdevice_ctx_init(s.dev);
-    if (rc < 0) return s.fail(err, "av_hwdevice_ctx_init (VA-API)", rc);
+    if (rc < 0) return s.fail(err, "av_hwdevice_ctx_init (VA-API, libva 0.39.4 headers)", rc);
+    fprintf(stderr, "rideani-aniscaler: encoder: VA-API device initialized\n");
 
     s.frames = av_hwframe_ctx_alloc(s.dev);
     if (!s.frames) { if (err) *err = "av_hwframe_ctx_alloc failed"; return false; }
@@ -127,7 +145,7 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
     }
 
     const AVCodec *codec = avcodec_find_encoder_by_name("h264_vaapi");
-    if (!codec) { if (err) *err = "FFmpeg has no h264_vaapi encoder"; return false; }
+    if (!codec) return s.note(err, "FFmpeg has no h264_vaapi encoder (ffmpeg-root built without it?)");
     s.ctx = avcodec_alloc_context3(codec);
     if (!s.ctx) { if (err) *err = "avcodec_alloc_context3 failed"; return false; }
     s.ctx->width = (int)w;
@@ -149,6 +167,7 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
     }
     rc = avcodec_open2(s.ctx, codec, nullptr);
     if (rc < 0) return s.fail(err, "avcodec_open2 (h264_vaapi)", rc);
+    fprintf(stderr, "rideani-aniscaler: encoder: h264_vaapi opened, gop %d, %s\n", kGop, codec->long_name ? codec->long_name : "");
     return true;
 }
 
@@ -183,6 +202,7 @@ bool Encoder::submit(std::string *err) {
     rc = av_hwframe_transfer_data(hw, sw, 0);
     if (rc < 0) { av_frame_free(&hw); return s.fail(err, "av_hwframe_transfer_data (NV12 -> VA surface)", rc); }
     hw->pts = s.pts++;
+    s.n_in++;
 
     for (;;) {
         rc = avcodec_send_frame(s.ctx, hw);
@@ -190,7 +210,7 @@ bool Encoder::submit(std::string *err) {
         if (!s.drain(err)) { av_frame_free(&hw); return false; }
     }
     av_frame_free(&hw);
-    if (rc < 0) return s.fail(err, "avcodec_send_frame", rc);
+    if (rc < 0) return s.fail(err, "avcodec_send_frame (frame " + std::to_string(s.n_in) + ")", rc);
     return s.drain(err);
 }
 
@@ -204,6 +224,9 @@ bool Encoder::flush(std::vector<uint8_t> &out, std::vector<EncFrame> &frames, st
         if (!s.drain(err)) return false;
     }
     s.hand_over(out, frames);
+    fprintf(stderr, "rideani-aniscaler: encoder: done, %llu frames in, %llu out (%llu IDR), %llu bytes\n",
+            (unsigned long long)s.n_in, (unsigned long long)s.n_out, (unsigned long long)s.n_key,
+            (unsigned long long)s.n_bytes);
     return true;
 }
 

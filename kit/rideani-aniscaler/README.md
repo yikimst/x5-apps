@@ -128,3 +128,10 @@
 - 링크: `build/ffmpeg-root`의 `libavcodec.a`, `libavutil.a`를 정적으로 붙입니다. libva 심볼은 차량 `libva.so.1`을 씁니다.
 - 확인: 빌드와 문법 검사는 PC에서 통과했습니다. 차량에서 VA 초기화, 인코딩, 출력 바이트는 아직 확인하지 않았습니다.
 - 차에서 볼 것: 로그에 `encoder:` 오류가 없는지, 출력 크기와 `timing` 로그, 그리고 `vainfo`로 `VAEntrypointEncSlice`가 H.264에 있는지입니다.
+
+## 0.1.104: 인코더 에러 로그를 단계별로 자세히 남김
+
+- 에러 한 줄: `encoder error: <단계> failed: rc <번호> (<FFmpeg 설명>) [frame in N, out M, device 노드]`. 어느 단계(VA 디바이스, 프레임 컨텍스트, h264_vaapi 열기, 프레임 올리기, send, receive)에서 실패했는지 나옵니다.
+- 시작 로그: 연 DRM 노드(renderD128 또는 card0), fd, 해상도, CBR/CQP와 kbit/s.
+- 끝 로그: `done, N frames in, M out (K IDR), B bytes`.
+- 확인: PC에서 빌드와 문법 검사만 했습니다. 차량에서 로그를 보고 원인을 찾습니다.
