@@ -22,7 +22,8 @@ public:
     Encoder &operator=(const Encoder &) = delete;
 
     // w x h: even, the frames' size. kbps: the video bitrate (CBR, 800 for 480p).
-    bool open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err);
+    // shared_session: an mfxSession (as void *) to encode in, e.g. the decoder's; null opens a session of its own.
+    bool open(uint32_t w, uint32_t h, uint32_t kbps, void *shared_session, std::string *err);
 
     // The next frame's NV12 buffers (pitch in bytes, w x h at the encoder's 16-aligned size): the encoder's own input, which
     // the caller fills (VPP writes here) before submit(). Frames already in flight are drained first when all are busy;

@@ -102,3 +102,10 @@
 - 차에서 디코드 중 SIGSEGV(libmfxhw64)가 났습니다. 원인을 좁히려고 `kAsyncDepth`를 4에서 1로 바꿨습니다(VPP 링도 1개).
 - 이 빌드는 실험용입니다. 크래시가 사라지면 파이프라인 깊이가 원인이고, 계속 나면 디코더 쪽 다른 원인입니다.
 - 이 환경에는 MSDK 실행 환경이 없어서 빌드와 실행은 하지 않았습니다. PC에서 build.sh로 빌드해야 합니다.
+
+## 0.1.101: 인코더가 디코더와 MSDK 세션을 같이 씀 (실험)
+
+- 전에는 스케일러 프로세스 안에서 디코더(`scale_decoder.cpp`)와 인코더(`encoder.cpp`)가 각각 `MFXInitEx`로 세션을 따로 열었습니다.
+- 이제 인코더는 디코더의 세션을 받아 씁니다(`Encoder::open(..., dec.msdk_session(), ...)`). 세션은 한 개입니다. 인코더는 세션을 닫지 않습니다(`owns`=false).
+- 로그: `encoder shares the decoder's MSDK session`이 찍히면 공유 경로입니다.
+- 확인: 문법 검사(`-fsyntax-only`)만 했습니다. 실행은 차에서 해야 합니다. 빌드는 PC에서 `build.sh`로 합니다.

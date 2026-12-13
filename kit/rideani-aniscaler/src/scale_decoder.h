@@ -114,6 +114,8 @@ public:
     void flush(const FrameSink &cb);
 
     void shutdown();
+    /* The MSDK session the decoder and VPP run in (an mfxSession, as void *), for the encoder to share. Null until init. */
+    void *msdk_session() const;
 
     /* Where VPP writes each picture: called once per picture, before its VPP task is submitted, and returns the NV12
      * buffers (pitch in bytes). They must stay valid until the frame has been handed on (the FrameSink call), and

@@ -722,6 +722,11 @@ void Decoder::flush(const FrameSink &cb)
     s.error.clear();
 }
 
+void *Decoder::msdk_session() const
+{
+    return s_ ? (void *)s_->session : nullptr;
+}
+
 void Decoder::shutdown()
 {
     if (s_ && s_->n_frames)

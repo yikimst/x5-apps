@@ -1316,3 +1316,7 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.100: 실험 빌드 (스케일러 kAsyncDepth 1)
 
 - 스케일러 소스의 kAsyncDepth를 1로 바꿨습니다. 차 크래시 원인 분리용입니다. 바이너리는 아직 다시 빌드하지 않았습니다.
+
+## 0.1.101: 스케일러 세션 공유 (실험)
+
+- 스케일러 인코더가 디코더의 MSDK 세션을 같이 씁니다. 바이너리는 아직 다시 빌드하지 않았습니다.
