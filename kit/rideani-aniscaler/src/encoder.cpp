@@ -36,6 +36,49 @@ static std::string av_err(int rc) {
     return std::string(b);
 }
 
+// One-time diagnostics of what the driver accepts for H.264 encode (logged only, nothing is kept): the RT formats of
+// the encode entrypoint, a config, and YUV420 surfaces at the sizes the scaler uses.
+static void probe_va(VADisplay va) {
+    static const VAProfile kProfiles[] = {VAProfileH264Baseline, VAProfileH264Main, VAProfileH264High};
+    for (VAProfile p : kProfiles) {
+        VAEntrypoint eps[16];
+        int ne = 0;
+        VAStatus st = vaQueryConfigEntrypoints(va, p, eps, &ne);
+        if (st != VA_STATUS_SUCCESS) {
+            fprintf(stderr, "rideani-aniscaler: va probe: profile %d entrypoints: status %d (%s)\n", (int)p, (int)st,
+                    vaErrorStr(st));
+            continue;
+        }
+        bool enc = false;
+        for (int i = 0; i < ne && i < 16; i++)
+            if (eps[i] == VAEntrypointEncSlice) enc = true;
+        fprintf(stderr, "rideani-aniscaler: va probe: profile %d: %d entrypoints, EncSlice %s\n", (int)p, ne,
+                enc ? "yes" : "no");
+        if (!enc) continue;
+
+        VAConfigAttrib ca;
+        ca.type = VAConfigAttribRTFormat;
+        ca.value = 0;
+        st = vaGetConfigAttributes(va, p, VAEntrypointEncSlice, &ca, 1);
+        fprintf(stderr, "rideani-aniscaler: va probe: profile %d EncSlice RTFormat attribute: status %d (%s), mask 0x%x\n",
+                (int)p, (int)st, vaErrorStr(st), (unsigned)ca.value);
+
+        VAConfigID cfg = VA_INVALID_ID;
+        st = vaCreateConfig(va, p, VAEntrypointEncSlice, nullptr, 0, &cfg);
+        fprintf(stderr, "rideani-aniscaler: va probe: profile %d EncSlice vaCreateConfig: status %d (%s)\n", (int)p,
+                (int)st, vaErrorStr(st));
+        if (st == VA_STATUS_SUCCESS) vaDestroyConfig(va, cfg);
+    }
+    const unsigned sizes[2][2] = {{852, 480}, {864, 480}};
+    for (const auto &sz : sizes) {
+        VASurfaceID sid = VA_INVALID_SURFACE;
+        VAStatus st = vaCreateSurfaces(va, VA_RT_FORMAT_YUV420, sz[0], sz[1], &sid, 1, nullptr, 0);
+        fprintf(stderr, "rideani-aniscaler: va probe: YUV420 surface %ux%u: status %d (%s)\n", sz[0], sz[1], (int)st,
+                vaErrorStr(st));
+        if (st == VA_STATUS_SUCCESS) vaDestroySurfaces(va, &sid, 1);
+    }
+}
+
 struct Encoder::State {
     AVCodecContext *ctx = nullptr;
     AVBufferRef *dev = nullptr;
@@ -97,6 +140,7 @@ struct Encoder::State {
         }
         fprintf(stderr, "rideani-aniscaler: encoder: driver %s: vaInitialize ok on %s, VA-API %d.%d, vendor \"%s\"\n",
                 name, dev_node, vmaj, vmin, vaQueryVendorString(va) ? vaQueryVendorString(va) : "(none)");
+        probe_va(va);
         dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VAAPI);
         if (!dev) {
             *err = "av_hwdevice_ctx_alloc (VA-API) returned NULL";

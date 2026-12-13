@@ -148,3 +148,9 @@
 - 0.1.105 차 로그: i965, iHD, libva 기본 세 가지 모두 `rc -5 (Input/output error)`. FFmpeg은 vaInitialize 실패를 전부 EIO로 바꿔 돌려주므로, 실제 VA 상태가 가려져 있었습니다.
 - 이번 빌드: FFmpeg을 부르기 전에 드라이버마다 `vaInitialize`를 직접 호출합니다. 실패하면 `vaInitialize status <번호> (<vaErrorStr>)`를 찍고, 성공하면 `vaInitialize ok, VA-API <major>.<minor>, vendor "..."`를 찍습니다.
 - 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.
+
+## 0.1.107: VA 진단(probe) 로그 추가 (차에서 미검증)
+
+- 0.1.106 차 로그: i965로 vaInitialize 성공(VA-API 0.99, vendor 16.7.4). 이후 `av_hwframe_ctx_init`에서 `Failed to create surface: 14 (the requested RT Format is not supported)`.
+- 이번 빌드: vaInitialize 직후 한 번만 `va probe:` 로그를 찍습니다. H.264 Baseline/Main/High의 EncSlice 진입점 유무, RTFormat 속성 마스크, config 생성 결과, YUV420 서피스 생성(852x480, 864x480) 결과입니다. 진단용이라 결과는 쓰지 않습니다.
+- 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.
