@@ -1,6 +1,6 @@
 'use strict';
 // 0.1.32: the chunk plan. The fetcher's plan (ev plan) lists every chunk before any is cut; a planned chunk is not played
-// until it is done (ev chunk). At a chunk's end with the next one not done, the picture waits (waitFull); when that chunk
+// until it is done (ev chunk). At a chunk's end with the next one not done, the picture waits (waitChunk); when that chunk
 // comes, the wait ends and the switch plays it. Stubs only (no anidec, no car).
 const assert = require('assert');
 const A = require('../anid.js');
@@ -20,8 +20,8 @@ function fake(over) {
         tickWaiter: null, calls: [], lines: [], child: { stdin: { write: (s) => d.lines.push(s.trim()) } },
         opts: { headMarginMs: 3000, libSwitchMs: 300, tickGapMaxMs: 3000, chunkFiles: true }, log: () => {},
         videoSeekPending: null, videoBehind: false, videoChunk: null, audioIdx: null, doneDue: null, boundaryDue: null,
-        waitFull(ms) { this.calls.push(['waitFull', ms]); this.headWait = true; return Promise.resolve(); },
-        switchToFull() { this.calls.push(['switchToFull']); return Promise.resolve(); },
+        waitChunk(ms) { this.calls.push(['waitChunk', ms]); this.headWait = true; return Promise.resolve(); },
+        switchToChunk() { this.calls.push(['switchToChunk']); return Promise.resolve(); },
         audio: { replay(f) { this.last = f; return Promise.resolve(); }, seek(ms) { this.seeked = ms; return Promise.resolve(); } },
     });
     return Object.assign(d, over || {});
@@ -52,7 +52,7 @@ async function main() {
     d.calls = [];
     d.elapsed = 11500;
     await P.libBoundary.call(d);
-    assert.deepStrictEqual(d.calls, [], '0.1.48: no pause for the chunk (no waitFull): ' + JSON.stringify(d.calls));
+    assert.deepStrictEqual(d.calls, [], '0.1.48: no pause for the chunk (no waitChunk): ' + JSON.stringify(d.calls));
     assert.strictEqual(d.nextWait, true, '0.1.48: the boundary waits for the chunk');
     assert.strictEqual(d.headWait, false, '0.1.48: the video is not paused for the sound');
 
@@ -60,7 +60,7 @@ async function main() {
     d.calls = [];
     done(d, 1);
     await new Promise((r) => setImmediate(r));
-    assert.deepStrictEqual(d.calls, [['switchToFull']], 'the switch after the wait: ' + JSON.stringify(d.calls));
+    assert.deepStrictEqual(d.calls, [['switchToChunk']], 'the switch after the wait: ' + JSON.stringify(d.calls));
     assert.strictEqual(d.cur.chunks[1].done, true);
     assert.strictEqual(d.cur.chunks[1].rec_end, 600);
     assert.strictEqual(d.cur.chunks[2].done, false, 'chunk 2 still planned');

@@ -15,12 +15,12 @@ function fake(over) {
     }, over || {});
 }
 (async () => {
-    // 1. waitFull waits for events only: STOP and buffering, no timer armed
+    // 1. waitChunk waits for events only: STOP and buffering, no timer armed
     const realSet = global.setTimeout; let timers = 0;
     global.setTimeout = (...a) => { timers++; return realSet(...a); };
     try {
         const w = fake({ headWait: false });
-        w.waitFull(5000);
+        w.waitChunk(5000);
         assert.strictEqual(w.headWait, true, 'waiting');
         assert.deepStrictEqual(w.calls, [['STOP']], 'stopped, no timer');
         assert.strictEqual(timers, 0, 'no clock in the wait');

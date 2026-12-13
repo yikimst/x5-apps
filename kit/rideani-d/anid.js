@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.79';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.80';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-12';
@@ -1185,7 +1185,7 @@ Daemon.prototype.certTime = function () {
     return c;
 };
 // 0.1.32: the picture or sound needs the chunk that holds ms, and it is not cut yet: the fetch moves there (its own
-// "seek <ms>" line; the fetch drops what it collected for the chunk before). The wait for it (waitFull) ends when it comes.
+// "seek <ms>" line; the fetch drops what it collected for the chunk before). The wait for it (waitChunk) ends when it comes.
 // 0.1.66: the fetch's play position: the streaming fetcher holds at 120 s ahead of "pos" (it had none: 0, so it stopped at
 // 121998 ms and the next chunk never came). Sent at events only (a new fetch, a seek, a chunk boundary), not on a timer.
 Daemon.prototype.sendFetchPos = function (at) {
@@ -1993,7 +1993,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     this.ticking = true;
     this.spawnYtdec(null);
     this.setState('playing');
-    if (this.head && this.fullReady) await this.switchToFull(); // audio.m4a came during the connect
+    if (this.head && this.fullReady) await this.switchToChunk(); // audio.m4a came during the connect
     return undefined;
 };
 // connect + playFile, once more after a wait. A refused route (E_NOT_POSSIBLE: just after a disconnect, seen on
@@ -2133,7 +2133,7 @@ Daemon.prototype.openVideo = function (i, force) {
 Daemon.prototype.onChunkDone = function (id) {
     if (!this.cur || !this.chunkMode()) return undefined;
     if (id !== this.videoChunk) { this.log('chunk_done ' + id + ': not the playing chunk (' + this.videoChunk + ')'); return undefined; }
-    if (this.switching || this.paused || this.headWait) { this.doneDue = id; this.log('chunk_done ' + id + ': kept'); return undefined; }
+    if (this.switching || this.paused || this.headWait) { this.doneDue = id; this.log('chunk_done ' + id + ': kept (switching ' + !!this.switching + ', paused ' + !!this.paused + ', headWait ' + !!this.headWait + ', state ' + this.state + ')'); return undefined; }
     this.doneDue = null;
     // the sound still on this chunk: the sound moves on with the picture. The sound already past it (a seek near its end
     // moved it): the picture catches up to the sound's chunk, the sound stays
@@ -2173,6 +2173,15 @@ Daemon.prototype.onChunk = function (c, m) {
         this.videoSeekPending = null;
         this.openVideo(this.chunkIndexAt(ms), false);
         this.toYtdec('seek ' + ms);
+        this.seekAudio(ms).catch((e) => this.log('chunk: ' + e));   // 0.1.80: the chunk's own sound at the seek
+    }
+    // 0.1.80: a wait for a chunk ends when that chunk is done (its picture and its sound file): the sound plays from there
+    const waitAt = this.videoSeekPending;
+    if (this.cur === c && isLib(c.id) && this.headWait && waitAt !== null && waitAt !== undefined && this.chunkCovers(waitAt)) {
+        this.log('chunk ' + (k.n !== undefined ? k.n : '?') + ' done: the wait at ' + waitAt + ' ends, sound plays from there');
+        this.headWait = false; this.head = null; this.stoppedAt = waitAt; this.lastTickAt = Date.now();
+        this.checkBuffering();
+        this.seekAudio(waitAt).catch((e) => this.log('chunk: ' + e));
     }
     if (this.cur === c && isLib(c.id) && k.rec_end) this.toYtdec('chunk ' + k.rec_end);   // anidec reports this boundary
     // 0.1.18: the wait is for the next chunk (at the current chunk's end), not for the current one's time
@@ -2192,26 +2201,30 @@ Daemon.prototype.libBoundary = async function () {
         if (this.chunkMode()) { this.nextWait = true; this.bufPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.sendFetchPos(); this.checkBuffering(); return undefined; }
         // 0.1.43: no seek at a chunk boundary: the fetch runs on through the chunks in order (the boundary's seek to the
         // chunk's end landed in a finished chunk and stalled the picture). Only a user's seek asks the fetch for a place
-        return this.waitFull(this.elapsed);
+        return this.waitChunk(this.elapsed);
     }
     // 0.1.21: the next chunk starts at this chunk's end, on the video's clock; the switch is started libSwitchMs
     // early, which is about the player's own start delay (playFile), so the new file's 0 is the end when it plays
     this.libNext = this.chunkEnd;
     this.doneDue = null;
     if (this.chunkMode()) this.openVideo(this.audioIdx + 1, false);   // 0.1.26: the next picture chunk, as its sound starts
-    return this.switchToFull();
+    return this.switchToChunk();
 };
 // a seek in a library video: the chunk for ms plays when it is another one, then the player is set inside it
 Daemon.prototype.seekAudio = async function (ms) {
     if (!this.cur || !isLib(this.cur.id)) return this.audio.seek(ms);
-    if (!this.fullReady && !this.chunkCovers(ms)) { this.fetchSeek(ms); return this.waitFull(ms); }   // not fetched that far yet: 0.1.32 fetched from there, wait for it
+    if (!this.chunkCovers(ms)) {   // 0.1.80: not fetched that far yet: fetch from there and wait for that chunk (done = picture and sound)
+        this.log('seek ' + ms + ': chunk not done yet, waiting for it (state ' + this.state + ', paused ' + !!this.paused + ', switching ' + !!this.switching + ', headWait ' + !!this.headWait + ')');
+        this.fetchSeek(ms);
+        return this.waitChunk(ms);
+    }
     const prev = this.playingFile;
     this.audioPathFor(ms, false);
     // 0.1.21: a seek within libSwitchMs of this chunk's end (the start delay included) goes straight to the next chunk:
     // the player would run out before a tick starts the switch (the simulation: dry stops at 1 ms before a boundary)
     if (this.chunkEnd !== null && this.chunkEnd !== undefined && ms + this.opts.libSwitchMs >= this.chunkEnd && this.chunkCovers(this.chunkEnd)) {
         this.libNext = this.chunkEnd;
-        return this.switchToFull();
+        return this.switchToChunk();
     }
     if (this.playingFile === prev) return this.audio.seek(this.localMs(ms));
     // 0.1.21: the new file's first ticks (its 0, before our seek lands) must not move the clock: switching holds them
@@ -2237,12 +2250,12 @@ Daemon.prototype.onFullAudio = function () {
         this.headWait = false;
         return undefined;
     }
-    return this.switchToFull();
+    return this.switchToChunk();
 };
 // playFile(audio.m4a) on the live connection, then setTime at the extrapolated clock (anidec keeps its own meanwhile).
-// Waiting (waitFull stopped the player): audio.m4a on a new connection instead, as resume() does - the stopped player
+// Waiting (waitChunk stopped the player): audio.m4a on a new connection instead, as resume() does - the stopped player
 // ignores playFile on its own (car, 2026-11-20: replay OK, then no tick, the clock frozen at a quality restart's place).
-Daemon.prototype.switchToFull = async function () {
+Daemon.prototype.switchToChunk = async function () {
     if (this.headWait) {
         this.log('audio: head -> full at ' + this.elapsed + ' (waiting)');
         this.stoppedAt = this.elapsed;
@@ -2290,14 +2303,14 @@ Daemon.prototype.switchToFull = async function () {
     return this.dueBoundary();
 };
 // past the head before audio.m4a: pause the player and anidec at ms, buffering until onFullAudio switches
-Daemon.prototype.waitFull = function (ms) {
+Daemon.prototype.waitChunk = function (ms) {
     this.log('audio: past the head at ' + ms + ', waiting for the sound');
     this.headWait = true;
     this.elapsed = ms;
     this.firstTime(ms);
     this.toYtdec('pause');
     this.checkBuffering();
-    this.sawPlay = false;             // (STOP: PAUSE leaves the player playing; switchToFull plays the full file anyway)
+    this.sawPlay = false;             // (STOP: PAUSE leaves the player playing; switchToChunk plays the full file anyway)
     // 0.1.24: the wait is for the next chunk's event (onChunk) or the fetch's end (end()): no clock. The buffering state
     // (loading, not a pause) shows meanwhile
     return this.audio.button('STOP');
@@ -2776,7 +2789,7 @@ Daemon.prototype.resume = async function () {
     if (this.headWait) return; // still past the head: anidec and the player stay paused until the switch
     // paused past the head before its first tick (a deep resume, HKYYWJ 2026-11-28): the head replayed there got a setTime
     // past its end, then ITEM_UNPLAYABLE. Wait for audio.m4a as a seek there would
-    if (this.head && this.stoppedAt > this.head.ms - this.opts.headMarginMs) return this.waitFull(this.stoppedAt);
+    if (this.head && this.stoppedAt > this.head.ms - this.opts.headMarginMs) return this.waitChunk(this.stoppedAt);
     if (this.stoppedAt !== null && this.stoppedAt !== undefined) return this.replayAt('resume'); // the player stopped mid-file
     this.toYtdec('resume');
     await this.audio.button('PLAY');
@@ -2887,7 +2900,7 @@ Daemon.prototype.seek = async function (ms) {
     }
     // shortcut: once waiting, a seek back into the head still waits for audio.m4a (a few s), simpler than replaying the head
     if (this.headWait) return this.checkBuffering();
-    if (this.head && !this.switching && ms > this.head.ms - this.opts.headMarginMs) return this.waitFull(ms);
+    if (this.head && !this.switching && ms > this.head.ms - this.opts.headMarginMs) return this.waitChunk(ms);
     this.checkBuffering();
     if (this.stoppedAt !== null && this.stoppedAt !== undefined) { this.stoppedAt = ms; return undefined; } // resume() replays there
     await this.seekAudio(ms);
@@ -2951,7 +2964,7 @@ Daemon.prototype.onTime = function (v) {
     this.lastTickAt = Date.now();
     this.total = this.head || this.headFile ? (this.cur.durationMs || v.total) : v.total; // the head's own total is ~60 s
     if (this.head && !this.fullReady && v.elapsed >= this.head.ms - this.opts.headMarginMs) {
-        this.waitFull(v.elapsed).catch((e) => this.log(e));
+        this.waitChunk(v.elapsed).catch((e) => this.log(e));
         return;
     }
     if (this.restart) { // the play's start: where it was left (or the quality restart's place), paused if asked meanwhile
@@ -2987,7 +3000,7 @@ Daemon.prototype.onPlayerState = function (v) {
     // the head file ran out (before onTime saw its end): wait for audio.m4a, never `ended`
     if (v === 'PLAYER_STATE_STOP' && this.head && this.sawPlay) {
         this.sawPlay = false;
-        if (!this.headWait) this.waitFull(this.elapsed).catch((e) => this.log(e));
+        if (!this.headWait) this.waitChunk(this.elapsed).catch((e) => this.log(e));
         return;
     }
     // STOP we did not ask for, after it played: the end of the file when near it, else the player
@@ -3045,7 +3058,7 @@ Daemon.prototype.onPlaybackError = function (v) {
     }
     if (this.head && !this.fullReady) {
         this.log('audio: underrun on the head at ' + this.elapsed + ', waiting for audio.m4a');
-        return this.waitFull(this.elapsed).catch((e) => this.log(e));
+        return this.waitChunk(this.elapsed).catch((e) => this.log(e));
     }
     const now = Date.now();
     this.underruns = this.underruns.filter((t) => now - t < 60000);
@@ -3119,7 +3132,7 @@ Daemon.prototype.retryUnplayable = async function (msg) {
     }
     // (connected after a teardown had released: let it go too)
     if (gen !== this.gen && (this.state === 'error' || this.state === 'idle')) await this.audio.release().catch(() => undefined);
-    if (gen === this.gen && this.head && this.fullReady && !this.paused) await this.switchToFull(); // audio.m4a came during the connect (onFullAudio skipped it)
+    if (gen === this.gen && this.head && this.fullReady && !this.paused) await this.switchToChunk(); // audio.m4a came during the connect (onFullAudio skipped it)
 };
 Daemon.prototype.recover = async function () {
     const gen = this.gen;

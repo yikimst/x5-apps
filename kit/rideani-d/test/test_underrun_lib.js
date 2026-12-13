@@ -24,7 +24,7 @@ function fake(over) {
         setState(s) { calls.push(['setState', s]); this.state = s; },
         failPlayback(m) { calls.push(['failPlayback', m]); return Promise.resolve(); },
         recover() { calls.push(['recover']); return Promise.resolve(); },
-        waitFull() { calls.push(['waitFull']); return Promise.resolve(); },
+        waitChunk() { calls.push(['waitChunk']); return Promise.resolve(); },
         audio: {
             release() { calls.push(['release']); return Promise.resolve(); },
             play(file) { calls.push(['play', file]);
@@ -45,7 +45,7 @@ async function main() {
     assert.deepStrictEqual(toVideo(d), [], 'the video got a command: ' + JSON.stringify(toVideo(d)));
     assert.strictEqual(count(d, 'failPlayback'), 0);
     assert.strictEqual(count(d, 'recover'), 0);
-    assert.strictEqual(count(d, 'waitFull'), 0);
+    assert.strictEqual(count(d, 'waitChunk'), 0);
     assert.strictEqual(d.state, 'playing');
     assert.strictEqual(count(d, 'release'), 1);
     const play = d.calls.find((c) => c[0] === 'play');

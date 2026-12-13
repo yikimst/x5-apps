@@ -23,14 +23,14 @@ function fake(chunks, over) {
         total: 36000, lastTickAt: Date.now(), tickWaiter: null, boundaryDue: null, doneDue: null, audioIdx: null,
         videoChunk: null, videoSeekPending: null, videoBehind: false, lines, calls: [],
         child: { stdin: { write: (s) => lines.push(s.trim()) } }, opts: OPTS, log: () => {},
-        waitFull(ms) { this.calls.push(['waitFull', ms]); return Promise.resolve(); },
-        switchToFull() { this.calls.push(['switchToFull']); return Promise.resolve(); },
+        waitChunk(ms) { this.calls.push(['waitChunk', ms]); return Promise.resolve(); },
+        switchToChunk() { this.calls.push(['switchToChunk']); return Promise.resolve(); },
         libBoundary: P.libBoundary, audio: { replay() { return Promise.resolve(); }, seek() { return Promise.resolve(); } },
     });
     return Object.assign(d, over || {});
 }
 const opened = (d) => d.lines.filter((l) => l.startsWith('open '));
-const switches = (d) => d.calls.filter((c) => c[0] === 'switchToFull').length;
+const switches = (d) => d.calls.filter((c) => c[0] === 'switchToChunk').length;
 const vid = (n) => `open ${n} ${DIR}/video/${pad(n)}.h264 ${DIR}/video/${pad(n)}.idx`;
 
 async function main() {
@@ -83,6 +83,8 @@ async function main() {
     assert.strictEqual(d.videoSeekPending, null);
     assert.deepStrictEqual(d.lines, [vid(3), 'seek 40000']);
 
+    // 0.1.80: the seek's sound switch (seekAudio) is async: let it finish before step 8 (it clears `switching`)
+    await new Promise((r) => setImmediate(r));
     // 8. chunk_done while the player waits (headWait): kept; taken when the wait ends
     d.lines.length = 0;
     d.videoChunk = 3; d.audioIdx = 3; d.headWait = true; d.chunkEnd = 48000;   // chunk 3 is the last one there
@@ -94,7 +96,7 @@ async function main() {
     await P.dueBoundary.call(d);
     assert.strictEqual(d.doneDue, null);
     assert.strictEqual(d.nextWait, true, 'no chunk 4 yet: the boundary waits (0.1.48)');
-    assert.ok(!d.calls.some((c) => c[0] === 'waitFull'), 'no waitFull: the video is not paused for the sound');
+    assert.ok(!d.calls.some((c) => c[0] === 'waitChunk'), 'no waitChunk: the video is not paused for the sound');
 
     console.log('test_chunk_files: ALL PASS');
 }

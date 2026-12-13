@@ -1,5 +1,5 @@
 'use strict';
-// 0.1.21 check: the daemon's clock (onTime, switchToFull, libBoundary, seekAudio) against a simulated car player.
+// 0.1.21 check: the daemon's clock (onTime, switchToChunk, libBoundary, seekAudio) against a simulated car player.
 // The player plays one sound chunk file at a time: playFile starts it at 0, seek moves inside it, ticks report its
 // own time. The truth is the video's position. Runs forward, a forward seek, a backward seek, and a chunk that
 // comes late. No car: the simulation is only as good as the car's behaviour assumed here.
@@ -28,7 +28,7 @@ function world(opts) {
         total: TOTAL, lastTickAt: now, tickWaiter: null, replaying: null, settle: null, heldAt: null,
         opts: { headMarginMs: 1500, libSwitchMs: 300, tickGapMaxMs: 3000 }, log: (m) => sim.log.push(m),
         checkBuffering() {}, hold() { return Promise.resolve(); }, toYtdec() {}, anidecSeek() {}, firstTime() {},
-        libBoundary: P.libBoundary, seekAudio: P.seekAudio, switchToFull: P.switchToFull, waitFull: P.waitFull,
+        libBoundary: P.libBoundary, seekAudio: P.seekAudio, switchToChunk: P.switchToChunk, waitChunk: P.waitChunk,
         seek: P.seek, waiting() { return false; }, anidecSeek() {}, state: 'playing', replayAt: P.replayAt, replayFile: P.replayFile, audioPathFor: P.audioPathFor, localMs: P.localMs,
         chunkCovers: P.chunkCovers, onChunk: P.onChunk, resumeMs: P.resumeMs, replayingNow: P.replayingNow,
         audio: {

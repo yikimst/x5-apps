@@ -17,8 +17,8 @@ function fake(chunks, over) {
         fullReady: false, headWait: false, elapsed: 0, stoppedAt: null, switching: false,
         paused: false, ticking: true, total: 30036, lastTickAt: Date.now(), tickWaiter: null,
         opts: { headMarginMs: 3000, libSwitchMs: 300, tickGapMaxMs: 3000 }, log: () => {}, calls: [],
-        waitFull(ms) { this.calls.push(['waitFull', ms]); return Promise.resolve(); },
-        switchToFull() { this.calls.push(['switchToFull']); return Promise.resolve(); },
+        waitChunk(ms) { this.calls.push(['waitChunk', ms]); return Promise.resolve(); },
+        switchToChunk() { this.calls.push(['switchToChunk']); return Promise.resolve(); },
         libBoundary: Daemon.prototype.libBoundary,
         audio: { replay(f) { this.last = f; this.calls = this.calls || []; return Promise.resolve(); }, seek(ms) { this.seeked = ms; return Promise.resolve(); } },
     }, over || {});
@@ -59,7 +59,7 @@ assert.strictEqual(P.chunkCovers.call(fake([]), 0), false);
 d = fake(CH.slice(0, 1), { headWait: true, elapsed: 11000, chunkEnd: 11925 });
 P.onChunk.call(d, d.cur, { done: true, file: '000001.m4a', start_ms: 11925, dur_ms: 11925 });
 assert.strictEqual(d.cur.chunks.length, 2);
-assert.deepStrictEqual(d.calls, [['switchToFull']]);
+assert.deepStrictEqual(d.calls, [['switchToChunk']]);
 // 0.1.21: no forced elapsed jump: the switch carries the next chunk's start (libNext), not the early clock
 assert.strictEqual(d.libNext, 11925, 'the next chunk starts the play');
 assert.strictEqual(d.elapsed, 11000, 'the clock is not moved by the boundary itself');
@@ -78,14 +78,14 @@ assert.deepStrictEqual(d.calls, []);
 // 4. libBoundary: next chunk missing -> wait at elapsed; present -> switch
 d = fake(CH.slice(0, 1), { chunkEnd: 11925, elapsed: 11000 });
 return_(P.libBoundary.call(d)).then(() => {
-    assert.deepStrictEqual(d.calls, [['waitFull', 11000]]);
+    assert.deepStrictEqual(d.calls, [['waitChunk', 11000]]);
     const d2 = fake(CH.slice(0, 2), { chunkEnd: 11925, elapsed: 11000 });
     return P.libBoundary.call(d2).then(() => {
-        assert.deepStrictEqual(d2.calls, [['switchToFull']]);
+        assert.deepStrictEqual(d2.calls, [['switchToChunk']]);
         // 5. seekAudio: not fetched there -> waits
         const d3 = fake(CH.slice(0, 1), { elapsed: 0 });
         return P.seekAudio.call(d3, 20000).then(() => {
-            assert.deepStrictEqual(d3.calls, [['waitFull', 20000]]);
+            assert.deepStrictEqual(d3.calls, [['waitChunk', 20000]]);
             // covered -> replays the other chunk and seeks inside it
             const d4 = fake(CH.slice(0, 2), { elapsed: 0 });
             return P.seekAudio.call(d4, 15000).then(() => {
@@ -109,10 +109,10 @@ return_(P.libBoundary.call(d)).then(() => {
                     const d6 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 });
                     d6.total = 11989;
                     P.onChunkEnd.call(d6, 200);
-                    assert.deepStrictEqual(d6.calls, [['switchToFull']]);
+                    assert.deepStrictEqual(d6.calls, [['switchToChunk']]);
                     // the report of the chunk's end, the next one not there yet: the picture waits for it at that point
                     const d7 = fake(CH.slice(0, 2), { elapsed: 23914, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 }); d7.total = 11989;
-                    P.onChunkEnd.call(d7, 200); assert.deepStrictEqual(d7.calls, [['waitFull', 23914]]);
+                    P.onChunkEnd.call(d7, 200); assert.deepStrictEqual(d7.calls, [['waitChunk', 23914]]);
                     // an old or other chunk's end: nothing
                     const d8 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 }); d8.total = 11989;
                     P.onChunkEnd.call(d8, 100); assert.deepStrictEqual(d8.calls, []);
@@ -124,7 +124,7 @@ return_(P.libBoundary.call(d)).then(() => {
                     assert.strictEqual(d9.boundaryDue, 200);
                     d9.switching = false;
                     P.dueBoundary.call(d9);
-                    assert.deepStrictEqual(d9.calls, [['switchToFull']], 'taken when the switch ends');
+                    assert.deepStrictEqual(d9.calls, [['switchToChunk']], 'taken when the switch ends');
                     assert.strictEqual(d9.boundaryDue, null);
                     console.log('ALL PASS (logic)');
                 });
