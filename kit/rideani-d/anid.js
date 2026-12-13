@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.76';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.78';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-12';
@@ -1747,7 +1747,10 @@ Daemon.prototype.isBuffering = function () {
     // 0.1.36: a position inside a chunk already cut (done) is played, not loading: fetchedMs is where the fetch is now, which a
     // seek back (inside what was fetched before a forward seek) does not match
     const cut = !!this.chunkMode() && this.chunkCovers(this.elapsed + 1000);
-    return this.state === 'playing' && (this.headWait || this.nextWait || seekWait || (short && !cut && this.elapsed + 1000 > this.fetchedMs));
+    // 0.1.77: in chunk mode a chunk is ready only when it is done (downscaled and indexed), not when its download is ahead:
+    // fetchedMs is the download, so a chunk still being downscaled played on and went back
+    const late = this.chunkMode() ? true : this.elapsed + 1000 > this.fetchedMs;
+    return this.state === 'playing' && (this.headWait || this.nextWait || seekWait || (short && !cut && late));
 };
 Daemon.prototype.checkBuffering = function () {
     if (this.isBuffering() !== this.buffering) this.sendState();
@@ -2392,6 +2395,9 @@ Daemon.prototype.onScale = function (c, child, m) {
             frames = b.readUInt32LE(16);
             fs.renameSync(vo, vpath); fs.renameSync(io, ipath);
         } catch (e) { fail(e.message); return; }
+        // 0.1.77: 100 % is the moment the transcode and its index are done (the chunk can play), not before
+        if (this.isBuffering() && this.cur === c) this.bufPct = 100; else if (this.state === 'preparing') this.pct = 100;
+        this.sendState();
         answer('scaled ' + n + ' ' + frames);
     });
 };
