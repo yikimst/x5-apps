@@ -142,3 +142,9 @@
 - 차의 `/usr/lib/dri`에는 `i965_drv_video.so`, `iHD_drv_video.so`가 있고, 둘 다 `__vaDriverInit_0_32`(VA-API 0.32)를 export합니다. 우리 헤더는 0.39.4입니다.
 - 이번 빌드: 드라이버를 i965, iHD, libva 기본 순서로 시도합니다(`LIBVA_DRIVER_NAME`을 설정). 각 시도의 결과를 찍고, 성공하면 `driver <이름> initialized on <노드>, vendor "..."`를 찍습니다. 모두 실패하면 `no VA driver initialized: [...] [...] [...]`로 세 시도의 이유가 한 줄에 모입니다.
 - 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.
+
+## 0.1.106: vaInitialize를 FFmpeg 전에 직접 호출해 실제 VA 상태를 로그에 남김 (차에서 미검증)
+
+- 0.1.105 차 로그: i965, iHD, libva 기본 세 가지 모두 `rc -5 (Input/output error)`. FFmpeg은 vaInitialize 실패를 전부 EIO로 바꿔 돌려주므로, 실제 VA 상태가 가려져 있었습니다.
+- 이번 빌드: FFmpeg을 부르기 전에 드라이버마다 `vaInitialize`를 직접 호출합니다. 실패하면 `vaInitialize status <번호> (<vaErrorStr>)`를 찍고, 성공하면 `vaInitialize ok, VA-API <major>.<minor>, vendor "..."`를 찍습니다.
+- 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.

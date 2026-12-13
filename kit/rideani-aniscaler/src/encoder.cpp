@@ -85,6 +85,18 @@ struct Encoder::State {
             fd = -1;
             return false;
         }
+        // libva's own status first: FFmpeg reports every vaInitialize failure as EIO, which hides the real VA status
+        int vmaj = 0, vmin = 0;
+        VAStatus vs = vaInitialize(va, &vmaj, &vmin);
+        if (vs != VA_STATUS_SUCCESS) {
+            *err = "vaInitialize status " + std::to_string((int)vs) + " (" + vaErrorStr(vs) + ")";
+            fprintf(stderr, "rideani-aniscaler: encoder: driver %s on %s: %s\n", name, dev_node, err->c_str());
+            ::close(fd);
+            fd = -1;
+            return false;
+        }
+        fprintf(stderr, "rideani-aniscaler: encoder: driver %s: vaInitialize ok on %s, VA-API %d.%d, vendor \"%s\"\n",
+                name, dev_node, vmaj, vmin, vaQueryVendorString(va) ? vaQueryVendorString(va) : "(none)");
         dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VAAPI);
         if (!dev) {
             *err = "av_hwdevice_ctx_alloc (VA-API) returned NULL";
