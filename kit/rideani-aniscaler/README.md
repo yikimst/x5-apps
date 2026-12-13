@@ -91,3 +91,8 @@
 ## 0.1.95: 빌드 확인
 
 - `build.sh`(Docker)로 다시 빌드해 `rideani-d/build/`에 복사했습니다(cmp로 같은 파일 확인). 차에서는 아직 실행하지 않았습니다.
+
+## 0.1.98: 죽을 때 신호와 백트레이스를 stderr에
+
+- SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL을 잡아 `rideani-aniscaler: fatal signal N`과 백트레이스를 stderr에 씁니다. 데몬이 이 줄들을 모두 로그에 남깁니다.
+- 확인: 문법 검사만 했습니다. 이 환경에는 MSDK가 없어서 실행하지 못했습니다. 차에서 다시 빌드(build.sh)해야 반영됩니다. 커밋하지 않았습니다.

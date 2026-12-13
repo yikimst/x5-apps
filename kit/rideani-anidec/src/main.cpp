@@ -87,6 +87,13 @@ void log_line(const std::string &msg)
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
     struct tm tm;
+    // 0.1.97: Los Angeles time (US Pacific, the US DST rule), whatever the unit's zone is
+    static bool tz_set = false;
+    if (!tz_set) {
+        setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+        tzset();
+        tz_set = true;
+    }
     localtime_r(&t.tv_sec, &tm);
     size_t n = strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", &tm);
     snprintf(ts + n, sizeof ts - n, ".%03ld ", t.tv_nsec / 1000000);

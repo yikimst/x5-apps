@@ -1289,3 +1289,21 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - `test/test_index_seek.py`: 청크를 순서를 섞어 자르고 실제 길이가 EXTINF와 다를 때, 시크가 인덱스 기준으로 같은 청크를 고르는지 확인합니다(anifetch와 anid.js 비교, 9,595개 확인 통과).
 - `build/rideani-aniscaler`를 `kit/rideani-aniscaler/build.sh`(Docker, glibc 2.27)로 다시 빌드해 넣었습니다. 디코드 큐, 인코더 직접 쓰기, 단계별 계측이 들어 있습니다.
 - 확인: 테스트 통과. 차에서는 아직 실행하지 않았습니다.
+
+## 0.1.96: SeekMoved 클래스 복구 (0.1.90 편집 실수)
+
+- 0.1.90에서 plan_index_at을 지울 때 그 바로 뒤에 있던 `class SeekMoved`까지 같이 지워졌습니다. 그래서 차에서 `NameError: name 'SeekMoved' is not defined`로 fetch가 죽었습니다(0.1.95 로그).
+- 고친 것: SeekMoved 클래스를 되살렸습니다.
+- 아직 모르는 것: 스케일러가 첫 프레임(progress 0) 뒤에 신호로 죽었습니다(exit null, 0 s). 이 로그만으로는 원인을 특정할 수 없습니다. 차에서 스케일러 stderr 전체가 필요합니다.
+
+## 0.1.97: 로그 시각을 Los Angeles 시간으로
+
+- 데몬 로그(console, 링 버퍼, 앱으로 가는 로그)가 UTC(`toISOString`)와 기기 로컬 시간이 섞여 있었습니다. 지금은 모두 Los Angeles 시간(PST/PDT, 미국 규칙)으로 `YYYY-MM-DD HH:MM:SS`를 찍습니다.
+- Node 8(차)에는 Intl 시간대가 없어서 `laOffsetHours`에서 오프셋을 직접 계산합니다.
+- anidec 로그 시각도 같은 규칙으로 맞추려면 anidec을 다시 빌드해야 합니다(아래 rideani-anidec 0.1.97 참고).
+- 확인: 테스트만 돌렸습니다. 커밋하지 않았습니다.
+
+## 0.1.98: 스케일러가 신호로 죽으면 이름과 마지막 줄을 로그에
+
+- 스케일러 종료 로그에 신호 이름(`signal SIGSEGV` 등)을 넣고, 실패 이유는 `killed by SIGSEGV: <마지막 stderr 줄>`로 남깁니다. 이전에는 `exit null`만 찍히고 실패 이유가 경고 줄이었습니다.
+- 확인: 문법 검사만 했습니다. 커밋하지 않았습니다.

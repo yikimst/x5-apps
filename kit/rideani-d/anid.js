@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.95';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.98';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-12';
@@ -125,7 +125,7 @@ function defaults() {
         watchdogMs: 5000,
                 tickMs: 5000,
         availWaitMs: 5000,
-        log: function (m) { console.log(new Date().toISOString() + ' ' + m); }
+        log: function (m) { console.log(laStamp(new Date()) + ' ' + m); }
     };
 }
 
@@ -1085,7 +1085,7 @@ function Daemon(o) {
     const out = this.opts.log;
     this.ring = [];
     this.opts.log = (m) => {
-        this.ring.push(new Date().toISOString() + ' ' + m);
+        this.ring.push(laStamp(new Date()) + ' ' + m);
         if (this.ring.length > RING_MAX) this.ring.shift();
         out(m);
     };
@@ -1093,7 +1093,7 @@ function Daemon(o) {
     this.logging = false;
     this.log = (m) => {
         const line = String(m).replace(/\s+/g, ' ').slice(0, 120);
-        if (!this.logging) { this.logging = true; try { this.emit({ ev: 'log', line: new Date().toTimeString().slice(0, 8) + ' ' + line }); } catch (e) { /* no app yet */ } this.logging = false; }
+        if (!this.logging) { this.logging = true; try { this.emit({ ev: 'log', line: laStamp(new Date()).slice(11, 19) + ' ' + line }); } catch (e) { /* no app yet */ } this.logging = false; }
         this.opts.log(m);
     };
     this.seen = {};        // video/playlist/channel ids the app sent: a log report tags them (see report)
@@ -2405,12 +2405,17 @@ Daemon.prototype.onScale = function (c, child, m) {
     const drop = () => { for (const f of [vo, io]) { try { fs.unlinkSync(f); } catch (e) { /* none */ } } };
     const fail = (why) => { drop(); answer('scale_fail ' + n + ' ' + String(why).replace(/\s+/g, ' ').slice(0, 300)); };
     proc.on('error', (e) => { if (this.scaling === sc) this.scaling = null; fail(e.message); });
-    proc.on('close', (code) => {
+    proc.on('close', (code, signal) => {
         clearTimeout(killT);
-        this.log('scale ' + n + ': the transcode ended (exit ' + code + ', ' + Math.round((Date.now() - sc.t0) / 1000) + ' s)');
+        // 0.1.98: a signal (a crash: exit null) is logged by its name; the answer names it with the last stderr lines
+        this.log('scale ' + n + ': the transcode ended (exit ' + code + (signal ? ', signal ' + signal : '') + ', ' + Math.round((Date.now() - sc.t0) / 1000) + ' s)');
         if (this.scaling === sc) this.scaling = null;
         if (sc.cancelled) { drop(); return; }
-        if (code !== 0) { fail(err.trim() || 'exit ' + code); return; }
+        if (code !== 0) {
+            const tail = err.trim().split('\n').slice(-3).join(' | ');
+            fail(signal ? 'killed by ' + signal + (tail ? ': ' + tail : '') : (err.trim() || 'exit ' + code));
+            return;
+        }
         let frames = 0;
         try {
             const fd = fs.openSync(io, 'r'), b = Buffer.alloc(32);
@@ -3337,6 +3342,21 @@ Daemon.prototype.close = async function () {
 module.exports = { chunkAt: chunkAt, isLib: isLib, BUILT: BUILT, ramMount: ramMount, nextPageToken: nextPageToken, clockBehind: clockBehind, qualityHeight: qualityHeight, channelTiles: channelTiles, playlistTiles: playlistTiles, playlistTitle: playlistTitle, addToPlaylistItems: addToPlaylistItems, Daemon: Daemon, Audio: Audio, feedItems: feedItems, isPlayable: isPlayable, redactLog: redactLog, VERSION: VERSION, CAPS: CAPS, REPORT_URL: REPORT_URL, feedShelves: feedShelves, httpRequest: httpRequest, uplinkLookup: uplinkLookup, pickFetchUid: pickFetchUid, pickUid: pickUid, fetchRequest: fetchRequest, listCache: listCache, pruneCache: pruneCache, isReady: isReady };
 // the head unit's date (YYYY-MM-DD) when its clock is provably wrong (before BUILT), else null. A clock ahead of real
 // time cannot be proven wrong: it gets nothing
+// 0.1.97: log times are Los Angeles time (US Pacific: PST/PDT by the US rule), "YYYY-MM-DD HH:MM:SS", like anidec's log.
+// Node 8 on the car has no time zones in Intl: the offset is worked out here.
+function laOffsetHours(utcMs) {
+    const y = new Date(utcMs).getUTCFullYear();
+    const nthSunday = (month, n) => {
+        const first = new Date(Date.UTC(y, month, 1)).getUTCDay();
+        return Date.UTC(y, month, 1 + ((7 - first) % 7) + 7 * (n - 1));
+    };
+    const start = nthSunday(2, 2) + 10 * 3600e3;   // 2:00 PST = 10:00 UTC, second Sunday of March
+    const end = nthSunday(10, 1) + 9 * 3600e3;     // 2:00 PDT = 09:00 UTC, first Sunday of November
+    return utcMs >= start && utcMs < end ? -7 : -8;
+}
+function laStamp(d) {
+    return new Date(d.getTime() + laOffsetHours(d.getTime()) * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+}
 function clockBehind(now) { return now < Date.parse(BUILT) ? new Date(now).toISOString().slice(0, 10) : null; }
 
 // the uplink's DNS servers (its lease): the system resolver (127.0.0.1) answers no internet names. No

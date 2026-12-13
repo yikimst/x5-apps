@@ -1528,6 +1528,10 @@ def cumulate(chunks):
     return t
 
 
+class SeekMoved(Exception):
+    """0.1.55: a seek to a chunk not yet fetched came while a chunk was being transcoded: that work is dropped"""
+
+
 def chunk_index_at(chunks, ms):
     """0.1.88: the index chunk that holds ms, by the cumulative times (the last one when ms is past the end)"""
     i = 0

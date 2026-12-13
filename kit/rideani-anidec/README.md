@@ -233,3 +233,8 @@ order, timestamps and planes are right.
 - `anidec --version`은 `ANIDEC_VERSION`(빌드 때 `git describe`, 커밋 해시)을 한 줄로 출력하고 끝납니다. 재생 인자는 받지 않습니다.
 - 데몬이 이 값을 읽어 설정 화면에 보입니다(`rideani-d` 0.1.34). 이 줄을 쓰려면 새로 빌드해야 합니다. 옛 빌드는 `--version`을 모르므로 설정에 `-`가 나옵니다.
 - 확인: `g++ -fsyntax-only -Werror` 통과.
+
+## 0.1.97: 로그 시각을 Los Angeles 시간으로
+
+- `log_line`이 TZ를 `PST8PDT,M3.2.0,M11.1.0`으로 맞춰 Los Angeles 시간으로 찍습니다. 차에서 쓰려면 `build_wsl.sh`로 다시 빌드해 `rideani-d/build/anidec`을 바꾸고 커밋해야 합니다.
+- 확인: 이 환경에서는 컴파일하지 않았습니다(MSDK 스텁 없음). 빌드 후 로그 한 줄로 확인하세요.

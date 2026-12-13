@@ -3,6 +3,7 @@
 // picture at 480p, 800 kbit/s, Annex-B, with its own MGYI index (the new records' times are the source's).
 // Usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev /dev/dri/renderD128]
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +12,9 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+#include <execinfo.h>
+#include <unistd.h>
 
 #include "scale_decoder.h"
 #include "encoder.h"
@@ -26,6 +30,24 @@ struct Rec {
     uint32_t size;
     uint8_t key;
 };
+
+/* 0.1.98: a crash prints its signal and a backtrace to stderr (the daemon logs every stderr line), then ends. */
+void on_fatal(int sig)
+{
+    const char head[] = "rideani-aniscaler: fatal signal ";
+    ssize_t r = write(2, head, sizeof head - 1);
+    char num[8];
+    int k = 0;
+    int v = sig;
+    do { num[k++] = (char)('0' + v % 10); v /= 10; } while (v && k < 7);
+    while (k) { char c = num[--k]; r = write(2, &c, 1); }
+    r = write(2, "\n", 1);
+    void *bt[32];
+    int nbt = backtrace(bt, 32);
+    backtrace_symbols_fd(bt, nbt, 2);
+    (void)r;
+    _exit(128 + sig);
+}
 
 /* Milliseconds since t0, for the timing log. */
 double elapsed_ms(std::chrono::steady_clock::time_point t0)
@@ -101,6 +123,11 @@ bool write_index(const char *path, uint16_t w, uint16_t h, uint16_t fps_num, uin
 
 int main(int argc, char **argv)
 {
+    signal(SIGSEGV, on_fatal);
+    signal(SIGBUS, on_fatal);
+    signal(SIGABRT, on_fatal);
+    signal(SIGFPE, on_fatal);
+    signal(SIGILL, on_fatal);
     if (argc < 5) {
         fprintf(stderr, "usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev D]\n");
         return 2;
