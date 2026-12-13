@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// rideani-aniscaler: the Intel Media SDK H.264 encoder (system memory in and out). One Encoder encodes one chunk: the
-// first frame is an IDR, so the chunk starts a decodable sequence on its own.
+// rideani-aniscaler: the H.264 encoder (FFmpeg h264_vaapi, hardware VA-API), system-memory NV12 in, Annex-B out. One
+// Encoder encodes one chunk: the first frame is an IDR, so the chunk starts a decodable sequence on its own.
 #pragma once
 
 #include <cstdint>

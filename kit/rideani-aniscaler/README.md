@@ -119,3 +119,12 @@
 - `build.sh`는 `ffmpeg-root`가 없으면 `ffmpeg/build.sh`를 먼저 실행하고, 단계마다 진행 상황을 출력합니다.
 - 아직 스케일러 인코더는 MSDK입니다. `ffmpeg-root`는 링크하지 않았으므로 이번 바이너리 동작은 0.1.100/0.1.101 이전과 같습니다.
 - 빌드: PC에서 `build.sh` 한 번(처음이면 FFmpeg 빌드 포함). 빌드 산출물 `build/ffmpeg-root`, `ffmpeg/src`, 소스 tarball은 git에서 뺍니다.
+
+## 0.1.103: 인코더를 FFmpeg h264_vaapi로 교체 (차에서 미검증)
+
+- `encoder.cpp`를 MSDK 인코더에서 FFmpeg `h264_vaapi`로 바꿨습니다. 인터페이스(`open`/`acquire`/`submit`/`flush`)는 그대로입니다.
+- VA 디바이스는 `/dev/dri/renderD128`(없으면 `card0`)을 `vaGetDisplayDRM`으로 열어 FFmpeg VA-API 디바이스에 넘깁니다. NV12는 시스템 메모리에서 VA 표면으로 올립니다.
+- 비트레이트는 `--kbps`가 0보다 크면 CBR, 0이면 CQP(qp 28)입니다. B프레임은 끕니다(`max_b_frames` 0). GOP는 250입니다.
+- 링크: `build/ffmpeg-root`의 `libavcodec.a`, `libavutil.a`를 정적으로 붙입니다. libva 심볼은 차량 `libva.so.1`을 씁니다.
+- 확인: 빌드와 문법 검사는 PC에서 통과했습니다. 차량에서 VA 초기화, 인코딩, 출력 바이트는 아직 확인하지 않았습니다.
+- 차에서 볼 것: 로그에 `encoder:` 오류가 없는지, 출력 크기와 `timing` 로그, 그리고 `vainfo`로 `VAEntrypointEncSlice`가 H.264에 있는지입니다.

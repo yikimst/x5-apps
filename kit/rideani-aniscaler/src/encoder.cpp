@@ -1,268 +1,219 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// rideani-aniscaler: see encoder.h. The MSDK headers in ../include/mfx are Intel's (MSDK API 1.35); the car's libmfxhw64 is
-// API 1.24, and the calls used here exist in both (the anidec stub library exports them, abi/libmfx.symbols).
+// rideani-aniscaler: the H.264 encoder is FFmpeg's h264_vaapi (the car's VA-API, hardware). System-memory NV12 in (the
+// caller's buffers), Annex-B out. One Encoder encodes one chunk: the first frame is an IDR, so the chunk starts a
+// decodable sequence on its own.
 #include "encoder.h"
 
-#include <cstdio>
+#include <cerrno>
 #include <cstring>
-#include <deque>
+#include <fcntl.h>
+#include <string>
 #include <unistd.h>
-#include <utility>
 
-#include "mfx/mfxvideo.h"
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/error.h>
+#include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_vaapi.h>
+#include <libavutil/opt.h>
+}
 
-// Annex-B: an IDR slice (nal_unit_type 5) in these bytes
-// 0.1.83: frames in flight (AsyncDepth and the slots); 4 is the usual balance (Intel: 4-5 for one session)
-static const int kDepth = 4;
+// libva-drm's entry point; va_drm.h is not in the header set (the car has libva-drm.so.1)
+extern "C" void *vaGetDisplayDRM(int fd);
 
-static bool idr_in(const uint8_t *p, uint32_t n)
-{
-    for (uint32_t i = 0; i + 3 < n; i++) {
-        if (p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1) {
-            if ((p[i + 3] & 0x1f) == 5) return true;
-            i += 2;
-        }
-    }
-    return false;
+namespace {
+const int kSlots = 4;   // NV12 buffers the caller can fill before a submit
+const int kGop = 250;   // I-frame interval inside a chunk
+}
+
+static std::string av_err(int rc) {
+    char b[AV_ERROR_MAX_STRING_SIZE];
+    av_strerror(rc, b, sizeof b);
+    return std::string(b);
 }
 
 struct Encoder::State {
-    struct Slot {
-        std::vector<uint8_t> frame;    // one NV12 frame, aw x ah (the surface's memory)
-        std::vector<uint8_t> stream;   // the encoder's output bytes for this slot
-        mfxBitstream bs;
-        mfxFrameSurface1 surf;
-    };
-    mfxSession session = nullptr;
-    bool initialised = false;
-    uint32_t w = 0, h = 0, aw = 0, ah = 0;   // output size, and the size the encoder works on (16-aligned)
-    std::vector<Slot> slots;                  // kDepth slots: a slot is reused only after its output was taken
-    std::deque<std::pair<mfxSyncPoint, int>> inflight;   // (sync, slot) in submit order
-    int next = 0;                              // the next slot to acquire
-    int sub = 0;                               // the next slot to submit
-    int acquired = 0;                          // acquired, not submitted yet
-    uint64_t frames = 0;
+    AVCodecContext *ctx = nullptr;
+    AVBufferRef *dev = nullptr;
+    AVBufferRef *frames = nullptr;
+    AVFrame *sw[kSlots] = {};
+    int fd = -1;
+    int next = 0;      // slot the next acquire() hands out
+    int slot = -1;     // slot acquire() handed out and submit() has not taken yet
+    int64_t pts = 0;
+    bool eof = false;
+    std::vector<uint8_t> pend;           // encoded bytes not yet handed to the caller
+    std::vector<EncFrame> pend_frames;   // their frame records
 
-    bool fail(std::string *err, const char *what, mfxStatus sts)
-    {
-        if (err) *err = std::string(what) + ": status " + std::to_string((int)sts);
+    bool fail(std::string *err, const std::string &what, int rc) {
+        if (err) *err = what + ": " + av_err(rc);
         return false;
     }
-
-    // Waits for the oldest submitted frame and moves its bytes to out; one frame is reported to frames.
-    bool drain_one(std::vector<uint8_t> &out, std::vector<EncFrame> &frames, std::string *err)
-    {
-        if (inflight.empty()) return true;
-        const std::pair<mfxSyncPoint, int> p = inflight.front();
-        inflight.pop_front();
-        mfxStatus sts = MFXVideoCORE_SyncOperation(session, p.first, 60000);
-        if (sts != MFX_ERR_NONE) return fail(err, "MFXVideoCORE_SyncOperation", sts);
-        Slot &sl = slots[p.second];
-        const uint8_t *b = sl.bs.Data + sl.bs.DataOffset;
-        const uint32_t n = sl.bs.DataLength;
-        frames.push_back(EncFrame{n, (uint8_t)(idr_in(b, n) ? 1 : 0)});
-        out.insert(out.end(), b, b + n);
-        sl.bs.DataOffset = 0;
-        sl.bs.DataLength = 0;
-        return true;
+    // takes every packet the encoder has ready (until EAGAIN or the end)
+    bool drain(std::string *err) {
+        AVPacket *pkt = av_packet_alloc();
+        bool ok = true;
+        for (;;) {
+            int rc = avcodec_receive_packet(ctx, pkt);
+            if (rc == AVERROR(EAGAIN)) break;
+            if (rc == AVERROR_EOF) { eof = true; break; }
+            if (rc < 0) { ok = fail(err, "avcodec_receive_packet", rc); break; }
+            pend.insert(pend.end(), pkt->data, pkt->data + pkt->size);
+            EncFrame ef;
+            ef.size = (uint32_t)pkt->size;
+            ef.key = (pkt->flags & AV_PKT_FLAG_KEY) ? 1 : 0;
+            pend_frames.push_back(ef);
+            av_packet_unref(pkt);
+        }
+        av_packet_free(&pkt);
+        return ok;
     }
-
+    void hand_over(std::vector<uint8_t> &out, std::vector<EncFrame> &frames) {
+        out.insert(out.end(), pend.begin(), pend.end());
+        pend.clear();
+        frames.insert(frames.end(), pend_frames.begin(), pend_frames.end());
+        pend_frames.clear();
+    }
 };
 
 Encoder::Encoder() : s_(new State) {}
+
 Encoder::~Encoder() { close(); }
 
-bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err)
-{
-    close();
-    if (w == 0 || h == 0 || (w & 1) || (h & 1)) {   // kbps 0: constant quality (CQP), no bitrate limit
-        if (err) *err = "encoder: bad size or bitrate";
+bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
+    State &s = *s_;
+    if (s.ctx) { if (err) *err = "encoder already open"; return false; }
+
+    const char *nodes[] = {"/dev/dri/renderD128", "/dev/dri/card0"};
+    for (const char *n : nodes) {
+        s.fd = ::open(n, O_RDWR);
+        if (s.fd >= 0) break;
+    }
+    if (s.fd < 0) {
+        if (err) *err = std::string("no DRM node (renderD128, card0): ") + strerror(errno);
         return false;
     }
-    State &s = *s_;
-    s.w = w;
-    s.h = h;
-    s.aw = (w + 15) & ~15u;
-    s.ah = (h + 15) & ~15u;
+    void *va = vaGetDisplayDRM(s.fd);
+    if (!va) { if (err) *err = "vaGetDisplayDRM failed"; return false; }
 
-    // MSDK 1.24: the car's runtime.
-    mfxInitParam ip;
-    memset(&ip, 0, sizeof ip);
-    ip.Implementation = MFX_IMPL_HARDWARE | MFX_IMPL_VIA_VAAPI;
-    ip.Version.Major = 1;
-    ip.Version.Minor = 24;
-    mfxStatus sts = MFXInitEx(ip, &s.session);
-    // a positive status is a warning, not a failure: MFX_WRN_PARTIAL_ACCELERATION (4) means software is used for part of it
-    if (sts < MFX_ERR_NONE) return s.fail(err, "MFXInitEx", sts);
-    if (sts > MFX_ERR_NONE) fprintf(stderr, "rideani-aniscaler: MFXInitEx warning %d\n", (int)sts);
+    s.dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VAAPI);
+    if (!s.dev) { if (err) *err = "av_hwdevice_ctx_alloc (VA-API) failed"; return false; }
+    AVHWDeviceContext *dc = (AVHWDeviceContext *)s.dev->data;
+    AVVAAPIDeviceContext *hc = (AVVAAPIDeviceContext *)dc->hwctx;
+    hc->display = va;
+    int rc = av_hwdevice_ctx_init(s.dev);
+    if (rc < 0) return s.fail(err, "av_hwdevice_ctx_init (VA-API)", rc);
 
-    mfxVideoParam par;
-    memset(&par, 0, sizeof par);
-    par.mfx.CodecId = MFX_CODEC_AVC;
-    par.mfx.CodecProfile = MFX_PROFILE_AVC_MAIN;
-    par.mfx.TargetUsage = MFX_TARGETUSAGE_BALANCED;
-    if (kbps == 0) {   // 0.1.82: no bitrate limit: constant quality
-        par.mfx.RateControlMethod = MFX_RATECONTROL_CQP;
-        par.mfx.QPI = 26;
-        par.mfx.QPP = 28;
-        par.mfx.QPB = 30;
+    s.frames = av_hwframe_ctx_alloc(s.dev);
+    if (!s.frames) { if (err) *err = "av_hwframe_ctx_alloc failed"; return false; }
+    AVHWFramesContext *fc = (AVHWFramesContext *)s.frames->data;
+    fc->format = AV_PIX_FMT_VAAPI;
+    fc->sw_format = AV_PIX_FMT_NV12;
+    fc->width = (int)w;
+    fc->height = (int)h;
+    fc->initial_pool_size = 16;
+    rc = av_hwframe_ctx_init(s.frames);
+    if (rc < 0) return s.fail(err, "av_hwframe_ctx_init", rc);
+
+    for (int i = 0; i < kSlots; i++) {
+        s.sw[i] = av_frame_alloc();
+        if (!s.sw[i]) { if (err) *err = "av_frame_alloc failed"; return false; }
+        s.sw[i]->format = AV_PIX_FMT_NV12;
+        s.sw[i]->width = (int)w;
+        s.sw[i]->height = (int)h;
+        rc = av_frame_get_buffer(s.sw[i], 64);
+        if (rc < 0) return s.fail(err, "av_frame_get_buffer", rc);
+    }
+
+    const AVCodec *codec = avcodec_find_encoder_by_name("h264_vaapi");
+    if (!codec) { if (err) *err = "FFmpeg has no h264_vaapi encoder"; return false; }
+    s.ctx = avcodec_alloc_context3(codec);
+    if (!s.ctx) { if (err) *err = "avcodec_alloc_context3 failed"; return false; }
+    s.ctx->width = (int)w;
+    s.ctx->height = (int)h;
+    s.ctx->time_base = {1, 30};
+    s.ctx->framerate = {30, 1};
+    s.ctx->pix_fmt = AV_PIX_FMT_VAAPI;
+    s.ctx->gop_size = kGop;
+    s.ctx->max_b_frames = 0;
+    s.ctx->hw_device_ctx = av_buffer_ref(s.dev);
+    s.ctx->hw_frames_ctx = av_buffer_ref(s.frames);
+    if (kbps > 0) {
+        s.ctx->bit_rate = (int64_t)kbps * 1000;
+        s.ctx->rc_max_rate = s.ctx->bit_rate;
+        av_opt_set(s.ctx->priv_data, "rc_mode", "CBR", 0);
     } else {
-        par.mfx.RateControlMethod = MFX_RATECONTROL_CBR;
-        par.mfx.TargetKbps = (mfxU16)kbps;
-        par.mfx.MaxKbps = (mfxU16)kbps;
+        av_opt_set(s.ctx->priv_data, "rc_mode", "CQP", 0);
+        av_opt_set_int(s.ctx->priv_data, "qp", 28, 0);
     }
-    par.mfx.GopPicSize = 30;     // every I frame is an IDR: a seek lands on a frame that starts the decoding
-    par.mfx.GopRefDist = 1;      // no B frames: output order is input order
-    par.mfx.NumRefFrame = 1;
-    par.mfx.IdrInterval = 1;
-    par.mfx.FrameInfo.FourCC = MFX_FOURCC_NV12;
-    par.mfx.FrameInfo.ChromaFormat = MFX_CHROMAFORMAT_YUV420;
-    par.mfx.FrameInfo.PicStruct = MFX_PICSTRUCT_PROGRESSIVE;
-    par.mfx.FrameInfo.FrameRateExtN = 24000;
-    par.mfx.FrameInfo.FrameRateExtD = 1001;
-    par.mfx.FrameInfo.Width = (mfxU16)s.aw;
-    par.mfx.FrameInfo.Height = (mfxU16)s.ah;
-    par.mfx.FrameInfo.CropX = 0;
-    par.mfx.FrameInfo.CropY = 0;
-    par.mfx.FrameInfo.CropW = (mfxU16)w;
-    par.mfx.FrameInfo.CropH = (mfxU16)h;
-    par.IOPattern = MFX_IOPATTERN_IN_SYSTEM_MEMORY | MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
-    par.AsyncDepth = (mfxU16)kDepth;   // 0.1.83: several frames in flight (the encoder works while the next is copied)
-
-    sts = MFXVideoENCODE_Init(s.session, &par);
-    if (sts < MFX_ERR_NONE) {
-        close();
-        return s.fail(err, "MFXVideoENCODE_Init", sts);
-    }
-    if (sts > MFX_ERR_NONE) fprintf(stderr, "rideani-aniscaler: MFXVideoENCODE_Init warning %d (software used for part of it)\n", (int)sts);
-
-    s.slots.assign(kDepth, State::Slot());
-    for (int k = 0; k < kDepth; k++) {
-        State::Slot &sl = s.slots[k];
-        sl.frame.assign((size_t)s.aw * s.ah * 3 / 2, 0);
-        memset(sl.frame.data(), 16, (size_t)s.aw * s.ah);                    // black (BT.709 limited) until VPP writes
-        memset(sl.frame.data() + (size_t)s.aw * s.ah, 128, (size_t)s.aw * s.ah / 2);
-        sl.stream.assign((size_t)4 << 20, 0);
-        memset(&sl.bs, 0, sizeof sl.bs);
-        sl.bs.Data = sl.stream.data();
-        sl.bs.MaxLength = (mfxU32)sl.stream.size();
-        memset(&sl.surf, 0, sizeof sl.surf);
-        sl.surf.Info = par.mfx.FrameInfo;
-        sl.surf.Data.Y = sl.frame.data();
-        sl.surf.Data.UV = sl.frame.data() + (size_t)s.aw * s.ah;
-        sl.surf.Data.Pitch = (mfxU16)s.aw;
-    }
-    // 0.1.83: which implementation the session got (hardware codec, or part of it on the GPU's general units)
-    mfxIMPL impl = 0;
-    if (MFXQueryIMPL(s.session, &impl) == MFX_ERR_NONE)
-        fprintf(stderr, "rideani-aniscaler: encoder implementation 0x%x (0x2 hardware, 0x1 software, 0x4 hardware any)\n", (unsigned)impl);
-
-    s.frames = 0;
-    s.next = s.sub = s.acquired = 0;
-    s.initialised = true;
+    rc = avcodec_open2(s.ctx, codec, nullptr);
+    if (rc < 0) return s.fail(err, "avcodec_open2 (h264_vaapi)", rc);
     return true;
 }
 
 bool Encoder::acquire(uint8_t **y, uint8_t **uv, uint32_t *pitch, std::vector<uint8_t> &out,
-                       std::vector<EncFrame> &frames, std::string *err)
-{
+                      std::vector<EncFrame> &frames, std::string *err) {
     State &s = *s_;
-    if (!s.initialised) {
-        if (err) *err = "encoder: not open";
-        return false;
-    }
-    const int n = (int)s.slots.size();
-    if (s.acquired >= n) {
-        if (err) *err = "encoder: more frames acquired than slots";
-        return false;
-    }
-    // the slot is free when no frame still in flight, nor acquired, is in it: drain the oldest until that holds
-    while ((int)s.inflight.size() + s.acquired >= n)
-        if (!s.drain_one(out, frames, err)) return false;
-    State::Slot &sl = s.slots[s.next];
-    s.next = (s.next + 1) % n;
-    s.acquired++;
-    *y = sl.surf.Data.Y;
-    *uv = sl.surf.Data.UV;
-    *pitch = sl.surf.Data.Pitch;
+    if (!s.ctx) { if (err) *err = "encoder not open"; return false; }
+    if (s.slot >= 0) { if (err) *err = "acquire before submit"; return false; }
+    int k = s.next;
+    s.next = (s.next + 1) % kSlots;
+    AVFrame *f = s.sw[k];
+    int rc = av_frame_make_writable(f);
+    if (rc < 0) return s.fail(err, "av_frame_make_writable", rc);
+    *y = f->data[0];
+    *uv = f->data[1];
+    *pitch = (uint32_t)f->linesize[0];
+    s.slot = k;
+    s.hand_over(out, frames);
     return true;
 }
 
-bool Encoder::submit(std::string *err)
-{
+bool Encoder::submit(std::string *err) {
     State &s = *s_;
-    if (!s.initialised) {
-        if (err) *err = "encoder: not open";
-        return false;
-    }
-    if (s.acquired <= 0) {
-        if (err) *err = "encoder: submit without acquire";
-        return false;
-    }
-    const int k = s.sub;
-    s.sub = (s.sub + 1) % (int)s.slots.size();
-    s.acquired--;
-    State::Slot &sl = s.slots[k];
-    sl.surf.Data.TimeStamp = s.frames;
-    sl.surf.Data.FrameOrder = (mfxU32)s.frames;
+    if (s.slot < 0) { if (err) *err = "submit without acquire"; return false; }
+    AVFrame *sw = s.sw[s.slot];
+    s.slot = -1;
 
-    mfxEncodeCtrl ctrl;
-    memset(&ctrl, 0, sizeof ctrl);
-    ctrl.FrameType = MFX_FRAMETYPE_I | MFX_FRAMETYPE_IDR | MFX_FRAMETYPE_REF;
-    mfxEncodeCtrl *ctrlp = s.frames == 0 ? &ctrl : nullptr;   // the chunk's first frame is an IDR
+    AVFrame *hw = av_frame_alloc();
+    if (!hw) { if (err) *err = "av_frame_alloc failed"; return false; }
+    int rc = av_hwframe_get_buffer(s.frames, hw, 0);
+    if (rc < 0) { av_frame_free(&hw); return s.fail(err, "av_hwframe_get_buffer", rc); }
+    rc = av_hwframe_transfer_data(hw, sw, 0);
+    if (rc < 0) { av_frame_free(&hw); return s.fail(err, "av_hwframe_transfer_data (NV12 -> VA surface)", rc); }
+    hw->pts = s.pts++;
 
-    mfxSyncPoint sync = nullptr;
-    mfxStatus sts;
     for (;;) {
-        sts = MFXVideoENCODE_EncodeFrameAsync(s.session, ctrlp, &sl.surf, &sl.bs, &sync);
-        if (sts != MFX_WRN_DEVICE_BUSY) break;
-        usleep(1000);
+        rc = avcodec_send_frame(s.ctx, hw);
+        if (rc != AVERROR(EAGAIN)) break;
+        if (!s.drain(err)) { av_frame_free(&hw); return false; }
     }
-    s.frames++;
-    if (sts == MFX_ERR_MORE_DATA) return true;   // buffered inside the encoder (none with GopRefDist 1)
-    if (sts != MFX_ERR_NONE) return s.fail(err, "MFXVideoENCODE_EncodeFrameAsync", sts);
-    if (sync) s.inflight.push_back(std::make_pair(sync, k));
+    av_frame_free(&hw);
+    if (rc < 0) return s.fail(err, "avcodec_send_frame", rc);
+    return s.drain(err);
+}
+
+bool Encoder::flush(std::vector<uint8_t> &out, std::vector<EncFrame> &frames, std::string *err) {
+    State &s = *s_;
+    if (!s.ctx) { if (err) *err = "encoder not open"; return false; }
+    if (s.slot >= 0) { if (err) *err = "flush with an acquired frame"; return false; }
+    if (!s.eof) {
+        int rc = avcodec_send_frame(s.ctx, nullptr);
+        if (rc < 0 && rc != AVERROR_EOF) return s.fail(err, "avcodec_send_frame (flush)", rc);
+        if (!s.drain(err)) return false;
+    }
+    s.hand_over(out, frames);
     return true;
 }
 
-bool Encoder::flush(std::vector<uint8_t> &out, std::vector<EncFrame> &frames, std::string *err)
-{
+void Encoder::close() {
     State &s = *s_;
-    if (!s.initialised) return true;
-    if (s.acquired) {
-        if (err) *err = "encoder: flush with a frame acquired and not submitted";
-        return false;
-    }
-    const int n = (int)s.slots.size();
-    for (;;) {
-        while ((int)s.inflight.size() >= n)
-            if (!s.drain_one(out, frames, err)) return false;
-        const int k = s.sub;
-        s.sub = (s.sub + 1) % n;
-        mfxSyncPoint sync = nullptr;
-        mfxStatus sts;
-        for (;;) {
-            sts = MFXVideoENCODE_EncodeFrameAsync(s.session, nullptr, nullptr, &s.slots[k].bs, &sync);
-            if (sts != MFX_WRN_DEVICE_BUSY) break;
-            usleep(1000);
-        }
-        if (sts == MFX_ERR_MORE_DATA) break;   // nothing left
-        if (sts != MFX_ERR_NONE) return s.fail(err, "MFXVideoENCODE_EncodeFrameAsync (flush)", sts);
-        if (sync) s.inflight.push_back(std::make_pair(sync, k));
-    }
-    while (!s.inflight.empty())
-        if (!s.drain_one(out, frames, err)) return false;
-    return true;
-}
-
-void Encoder::close()
-{
-    State &s = *s_;
-    if (s.session) {
-        s.inflight.clear();
-        if (s.initialised) MFXVideoENCODE_Close(s.session);
-        MFXClose(s.session);
-        s.session = nullptr;
-    }
-    s.initialised = false;
+    if (s.ctx) avcodec_free_context(&s.ctx);
+    for (int i = 0; i < kSlots; i++) av_frame_free(&s.sw[i]);
+    if (s.frames) av_buffer_unref(&s.frames);
+    if (s.dev) av_buffer_unref(&s.dev);
+    if (s.fd >= 0) { ::close(s.fd); s.fd = -1; }
+    s.pend.clear();
+    s.pend_frames.clear();
 }
