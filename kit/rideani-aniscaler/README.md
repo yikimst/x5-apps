@@ -135,3 +135,10 @@
 - 시작 로그: 연 DRM 노드(renderD128 또는 card0), fd, 해상도, CBR/CQP와 kbit/s.
 - 끝 로그: `done, N frames in, M out (K IDR), B bytes`.
 - 확인: PC에서 빌드와 문법 검사만 했습니다. 차량에서 로그를 보고 원인을 찾습니다.
+
+## 0.1.105: VA 드라이버를 i965, iHD, libva 기본 순서로 시도 (차에서 미검증)
+
+- 0.1.104의 차 로그: `vaInitialize`가 EIO(rc -5)로 실패. /dev/dri/renderD128은 열림, 커널 i915는 정상 로드.
+- 차의 `/usr/lib/dri`에는 `i965_drv_video.so`, `iHD_drv_video.so`가 있고, 둘 다 `__vaDriverInit_0_32`(VA-API 0.32)를 export합니다. 우리 헤더는 0.39.4입니다.
+- 이번 빌드: 드라이버를 i965, iHD, libva 기본 순서로 시도합니다(`LIBVA_DRIVER_NAME`을 설정). 각 시도의 결과를 찍고, 성공하면 `driver <이름> initialized on <노드>, vendor "..."`를 찍습니다. 모두 실패하면 `no VA driver initialized: [...] [...] [...]`로 세 시도의 이유가 한 줄에 모입니다.
+- 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.
