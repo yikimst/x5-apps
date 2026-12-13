@@ -34,7 +34,6 @@ struct Encoder::State {
         mfxFrameSurface1 surf;
     };
     mfxSession session = nullptr;
-    bool owns = true;                         // false: the session belongs to someone else (shared), not closed here
     bool initialised = false;
     uint32_t w = 0, h = 0, aw = 0, ah = 0;   // output size, and the size the encoder works on (16-aligned)
     std::vector<Slot> slots;                  // kDepth slots: a slot is reused only after its output was taken
@@ -73,7 +72,7 @@ struct Encoder::State {
 Encoder::Encoder() : s_(new State) {}
 Encoder::~Encoder() { close(); }
 
-bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, void *shared_session, std::string *err)
+bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err)
 {
     close();
     if (w == 0 || h == 0 || (w & 1) || (h & 1)) {   // kbps 0: constant quality (CQP), no bitrate limit
@@ -92,18 +91,10 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, void *shared_session, 
     ip.Implementation = MFX_IMPL_HARDWARE | MFX_IMPL_VIA_VAAPI;
     ip.Version.Major = 1;
     ip.Version.Minor = 24;
-    mfxStatus sts = MFX_ERR_NONE;
-    if (shared_session) {
-        // 0.1.101 experiment: encode in the decoder's session (one MSDK session per process, not two)
-        s.session = (mfxSession)shared_session;
-        s.owns = false;
-        fprintf(stderr, "rideani-aniscaler: encoder shares the decoder's MSDK session\n");
-    } else {
-        sts = MFXInitEx(ip, &s.session);
-        // a positive status is a warning, not a failure: MFX_WRN_PARTIAL_ACCELERATION (4) means software is used for part of it
-        if (sts < MFX_ERR_NONE) return s.fail(err, "MFXInitEx", sts);
-        if (sts > MFX_ERR_NONE) fprintf(stderr, "rideani-aniscaler: MFXInitEx warning %d\n", (int)sts);
-    }
+    mfxStatus sts = MFXInitEx(ip, &s.session);
+    // a positive status is a warning, not a failure: MFX_WRN_PARTIAL_ACCELERATION (4) means software is used for part of it
+    if (sts < MFX_ERR_NONE) return s.fail(err, "MFXInitEx", sts);
+    if (sts > MFX_ERR_NONE) fprintf(stderr, "rideani-aniscaler: MFXInitEx warning %d\n", (int)sts);
 
     mfxVideoParam par;
     memset(&par, 0, sizeof par);
@@ -270,7 +261,7 @@ void Encoder::close()
     if (s.session) {
         s.inflight.clear();
         if (s.initialised) MFXVideoENCODE_Close(s.session);
-        if (s.owns) MFXClose(s.session);
+        MFXClose(s.session);
         s.session = nullptr;
     }
     s.initialised = false;

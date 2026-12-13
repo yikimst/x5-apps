@@ -1320,3 +1320,13 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.101: 스케일러 세션 공유 (실험)
 
 - 스케일러 인코더가 디코더의 MSDK 세션을 같이 씁니다. 바이너리는 아직 다시 빌드하지 않았습니다.
+
+## 0.1.102: 공유 세션 실험 되돌림 + VA-API FFmpeg 빌드 (정적)
+
+- `encoder.cpp`/`scale_decoder.cpp`/`main.cpp`/`encoder.h`/`scale_decoder.h`는 0.1.100 상태(디코더와 인코더가 세션을 따로 엽니다, `kAsyncDepth` 1)로 되돌렸습니다. 0.1.101의 세션 공유는 크래시를 막지 못해서 뺐습니다.
+- `ffmpeg/build.sh`를 추가했습니다. FFmpeg 4.4.2를 `--enable-vaapi`로 정적 빌드(`libavcodec.a`, `libavutil.a`, `h264_vaapi`)하고 `build/ffmpeg-root`에 둡니다. 사이드카(`lane-camera-sidecar/ffmpeg/build.sh`)와는 별도입니다.
+- libva 헤더는 `third_party/libva-1.7.3`(VA-API 0.39.4, upstream 1.7.x) 입니다. 차량에 `vaSetErrorCallback`이 없어서 0.40 이전 헤더를 골랐습니다. 차량 `libva.so.1`과 심볼 이름은 `ridetube/native/ytdec/abi/libva.symbols` 기준으로 맞춰 보았습니다. 실행 검증은 차량에서 아직 안 했습니다.
+- ffmpeg-root에 필요한 libva 심볼 30개는 모두 차량 목록에 있습니다.
+- `build.sh`는 `ffmpeg-root`가 없으면 `ffmpeg/build.sh`를 먼저 실행하고, 단계마다 진행 상황을 출력합니다.
+- 아직 스케일러 인코더는 MSDK입니다. `ffmpeg-root`는 링크하지 않았으므로 이번 바이너리 동작은 0.1.100/0.1.101 이전과 같습니다.
+- 빌드: PC에서 `build.sh` 한 번(처음이면 FFmpeg 빌드 포함). 빌드 산출물 `build/ffmpeg-root`, `ffmpeg/src`, 소스 tarball은 git에서 뺍니다.

@@ -182,7 +182,7 @@ int main(int argc, char **argv)
         efs.clear();
     };
 
-    if (!enc.open(out_w, out_h, kbps, dec.msdk_session(), &err)) { fprintf(stderr, "rideani-aniscaler: encoder: %s\n", err.c_str()); return 1; }
+    if (!enc.open(out_w, out_h, kbps, &err)) { fprintf(stderr, "rideani-aniscaler: encoder: %s\n", err.c_str()); return 1; }
     // VPP writes each picture into the encoder's own input (no copy): the encoder hands out its next buffer
     dec.set_buffers([&](uint8_t **y, uint8_t **uv, uint32_t *pitch) {
         std::string e;

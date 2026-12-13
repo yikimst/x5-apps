@@ -52,3 +52,7 @@ egs-snapshot*.json
 /kit/lane-camera-sidecar/ncnn_bench
 /kit/lane-camera-sidecar/tools/finite_shim.cpp
 /segments_test/
+# RideAni VA-API FFmpeg: build output and the unpacked source (ffmpeg/build.sh)
+kit/rideani-aniscaler/ffmpeg/build/
+kit/rideani-aniscaler/ffmpeg/src/
+kit/rideani-aniscaler/ffmpeg/*.tar.xz

@@ -8,16 +8,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/.." && pwd)
 anidec="$kit/rideani-anidec"
 command -v docker >/dev/null 2>&1 || { echo "build.sh: docker is needed (the car's glibc 2.27 toolchain)" >&2; exit 1; }
+# the VA-API FFmpeg (ffmpeg/build.sh) is built first when it is missing, so this script is the only step
+if [ ! -f "$here/ffmpeg/build/ffmpeg-root/lib/libavcodec.a" ]; then
+  echo "build.sh: ffmpeg-root missing, building it first (ffmpeg/build.sh)"
+  sh "$here/ffmpeg/build.sh"
+fi
 rm -rf "$here/build" "$anidec/build/target/stub"
 img="anidec-build:$(cksum < "$anidec/docker/Dockerfile" | cut -d' ' -f1)"
-docker image inspect "$img" >/dev/null 2>&1 || docker build -q --platform linux/amd64 -t "$img" "$anidec/docker" >/dev/null
+echo "[1/5] toolchain image $img"
+if docker image inspect "$img" >/dev/null 2>&1; then echo "      cached, reusing it"; else echo "      not cached, building it"; docker build --platform linux/amd64 -t "$img" "$anidec/docker"; fi
 run() { docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$kit:/k" "$@"; }
-run -w /k/rideani-anidec "$img" make -s build/target/stub/libmfxhw64.so build/target/stub/libva.so.1 build/target/stub/libva-drm.so.1
-run -w /k/rideani-aniscaler "$img" make -s clean all
+echo "[2/5] anidec stub libraries"
+run -w /k/rideani-anidec "$img" make build/target/stub/libmfxhw64.so build/target/stub/libva.so.1 build/target/stub/libva-drm.so.1
+echo "[3/5] rideani-aniscaler (compile + link)"
+run -w /k/rideani-aniscaler "$img" make clean all
 bin="$here/build/rideani-aniscaler"
 test -x "$bin" || { echo "build.sh: no build/rideani-aniscaler" >&2; exit 1; }
+echo "[4/5] glibc check (car has glibc 2.27)"
 # the car has glibc 2.27 (and an older libstdc++): no symbol newer than GLIBC_2.27 may be needed
 run -w /k/rideani-aniscaler "$img" sh -c 'v=$(objdump -T build/rideani-aniscaler | grep -o "GLIBC_[0-9.]*" | sed "s/GLIBC_//" | sort -uV | tail -1); [ "$(printf "%s\n2.27\n" "$v" | sort -V | tail -1)" = 2.27 ] || { echo "glibc $v needed" >&2; exit 1; }'
 mkdir -p "$kit/rideani-d/build"
 cp -f "$bin" "$kit/rideani-d/build/rideani-aniscaler"
+echo "[5/5] copy"
 echo "built $bin and copied to $kit/rideani-d/build/"
