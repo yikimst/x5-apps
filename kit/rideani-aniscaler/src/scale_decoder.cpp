@@ -42,7 +42,7 @@ namespace {
 const mfxU32 kSyncTimeoutMs = 1000;   /* longest wait for one frame */
 const int kBusyRetries = 1000;        /* MFX_WRN_DEVICE_BUSY retries, 1 ms apart */
 const int kStallLimit = 64;           /* decode calls in a row that neither output nor consume */
-const mfxU16 kAsyncDepth = 4;        /* decode and VPP tasks in flight (scaler pipeline) */
+const mfxU16 kAsyncDepth = 1;        /* EXPERIMENT 0.1.100: depth 1 to bisect the car crash (was 4) */
 
 /* Milliseconds since t0, for the timing log. */
 double ms_since(std::chrono::steady_clock::time_point t0)

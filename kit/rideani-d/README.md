@@ -1312,3 +1312,7 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 스케일러(`rideani-aniscaler`)와 anidec을 다시 빌드해 `build/`를 갱신했습니다(0.1.98 소스 기준, 빌드 결과 cmp로 같은 파일 확인).
 - 차에서는 아직 실행하지 않았습니다. 다음 재생 로그에서 스케일러가 죽으면 `killed by SIG…`와 백트레이스가 남아야 합니다.
+
+## 0.1.100: 실험 빌드 (스케일러 kAsyncDepth 1)
+
+- 스케일러 소스의 kAsyncDepth를 1로 바꿨습니다. 차 크래시 원인 분리용입니다. 바이너리는 아직 다시 빌드하지 않았습니다.

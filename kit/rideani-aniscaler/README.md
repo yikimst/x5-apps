@@ -96,3 +96,9 @@
 
 - SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL을 잡아 `rideani-aniscaler: fatal signal N`과 백트레이스를 stderr에 씁니다. 데몬이 이 줄들을 모두 로그에 남깁니다.
 - 확인: 문법 검사만 했습니다. 이 환경에는 MSDK가 없어서 실행하지 못했습니다. 차에서 다시 빌드(build.sh)해야 반영됩니다. 커밋하지 않았습니다.
+
+## 0.1.100: 실험 빌드 (kAsyncDepth 1)
+
+- 차에서 디코드 중 SIGSEGV(libmfxhw64)가 났습니다. 원인을 좁히려고 `kAsyncDepth`를 4에서 1로 바꿨습니다(VPP 링도 1개).
+- 이 빌드는 실험용입니다. 크래시가 사라지면 파이프라인 깊이가 원인이고, 계속 나면 디코더 쪽 다른 원인입니다.
+- 이 환경에는 MSDK 실행 환경이 없어서 빌드와 실행은 하지 않았습니다. PC에서 build.sh로 빌드해야 합니다.
