@@ -153,6 +153,7 @@ int main(int argc, char **argv)
         if (r.pos + r.size > data.size()) { fprintf(stderr, "rideani-aniscaler: index past the end of %s\n", in_path); return 1; }
 
     const auto t_start = std::chrono::steady_clock::now();
+    va_probe_standalone();   // diagnostics (0.1.108): VA surfaces before the MSDK decoder starts
     Decoder dec;
     if (!dec.init(dev, out_w, out_h, false, false, &err)) { fprintf(stderr, "rideani-aniscaler: decoder: %s\n", err.c_str()); return 1; }
 

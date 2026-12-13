@@ -14,6 +14,9 @@ struct EncFrame {
     uint8_t key;
 };
 
+// Diagnostics (0.1.108): logs what the VA driver accepts before the decoder starts; keeps nothing.
+void va_probe_standalone();
+
 class Encoder {
 public:
     Encoder();

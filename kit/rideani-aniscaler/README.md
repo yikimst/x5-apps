@@ -154,3 +154,12 @@
 - 0.1.106 차 로그: i965로 vaInitialize 성공(VA-API 0.99, vendor 16.7.4). 이후 `av_hwframe_ctx_init`에서 `Failed to create surface: 14 (the requested RT Format is not supported)`.
 - 이번 빌드: vaInitialize 직후 한 번만 `va probe:` 로그를 찍습니다. H.264 Baseline/Main/High의 EncSlice 진입점 유무, RTFormat 속성 마스크, config 생성 결과, YUV420 서피스 생성(852x480, 864x480) 결과입니다. 진단용이라 결과는 쓰지 않습니다.
 - 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.
+
+## 0.1.108: VA 원인 확인용 진단 추가 (차에서 미검증)
+
+- 0.1.107 차 로그: i965 `vaInitialize`는 성공. H.264 Main/High에 EncSlice 진입점이 있고 RTFormat 마스크는 0x1(YUV420)인데, `vaCreateConfig`(속성 없음)가 status 12(UNSUPPORTED_PROFILE)로 실패. YUV420 서피스는 852x480, 864x480 모두 status 14(UNSUPPORTED_RT_FORMAT).
+- 이번 빌드(진단만, 인코딩 동작은 그대로):
+  - 디코더를 시작하기 전에 별도 VA 디스플레이로 같은 진단을 한 번 합니다(`va probe standalone`). 디코더가 있을 때와 없을 때 결과를 비교하려는 것입니다.
+  - 인코더 진단에 `vaCreateConfig`를 RTFormat YUV420 + RateControl CQP 속성과 함께 다시 호출하는 경우를 추가합니다. 성공하면 `vaQuerySurfaceAttributes`로 config가 받는 서피스 포맷(fourcc)을 모두 찍습니다.
+  - 서피스는 852x480, 864x480, 320x240, 1280x720을 속성 없이 만들고, 852x480은 NV12 fourcc 속성을 붙여서도 만듭니다.
+- 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va probe` 줄로 확인합니다.

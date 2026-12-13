@@ -1365,3 +1365,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 0.1.106 차 로그: i965로 vaInitialize 성공(VA-API 0.99, vendor 16.7.4). 이후 `av_hwframe_ctx_init`에서 `Failed to create surface: 14 (the requested RT Format is not supported)`.
 - 이번 빌드: vaInitialize 직후 한 번만 `va probe:` 로그를 찍습니다. H.264 Baseline/Main/High의 EncSlice 진입점 유무, RTFormat 속성 마스크, config 생성 결과, YUV420 서피스 생성(852x480, 864x480) 결과입니다. 진단용이라 결과는 쓰지 않습니다.
 - 확인: PC에서 빌드와 문법 검사만 했습니다. 차에서 로그로 확인합니다.
+
+## 0.1.108: 스케일러 VA 진단 강화 (차에서 미검증)
+
+- 스케일러 0.1.108은 디코더 시작 전 VA 진단(`va probe standalone`)과, 속성을 붙인 config 및 서피스 포맷 진단을 로그에 남깁니다. 인코딩 동작은 바뀌지 않습니다.
+- 확인: 차에서 로그의 `va probe` 줄로 확인합니다.
