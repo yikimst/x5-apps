@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.80';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.95';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-12';
@@ -2147,10 +2147,16 @@ Daemon.prototype.onChunkDone = function (id) {
 Daemon.prototype.onPlan = function (c, m) {
     const have = {};
     (c.chunks || []).forEach((k) => { if (k.done) have[k.n] = k; });
-    c.chunks = (Array.isArray(m.chunks) ? m.chunks : []).map((k) => have[Number(k.n)] || {
-        n: Number(k.n), file: String(k.file), video: String(k.video), index: String(k.index),
-        start_ms: Number(k.start_ms) || 0, dur_ms: Number(k.dur_ms) || 0, rec_end: 0, done: false });
+    // 0.1.89: the index (the plan's chunks) is the one timeline: every chunk's start and length come from it, done or not;
+    // only what this side knows about a done chunk (its files, its record count) is kept
+    c.chunks = (Array.isArray(m.chunks) ? m.chunks : []).map((k) => {
+        const old = have[Number(k.n)];
+        return Object.assign({}, old || { rec_end: 0, done: false }, {
+            n: Number(k.n), file: String(k.file), video: String(k.video), index: String(k.index),
+            start_ms: Number(k.start_ms) || 0, dur_ms: Number(k.dur_ms) || 0 });
+    });
     c.planN = c.chunks.length;   // 0.1.45: the whole plan's count (the split check waits for all of it)
+    if (m.total_ms > 0) c.durationMs = Number(m.total_ms);   // 0.1.88: the index's total (the sum of its times)
     this.log('plan: ' + c.chunks.length + ' chunks (' + c.chunks.filter((k) => k.done).length + ' done)');
 };
 Daemon.prototype.onChunk = function (c, m) {
@@ -2374,7 +2380,7 @@ Daemon.prototype.onScale = function (c, child, m) {
     const vpath = path.resolve(m.vpath), ipath = path.resolve(m.ipath), vo = vpath + '.s', io = ipath + '.s';
     if (path.basename(vpath, '.h264') !== path.basename(ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
     let err = '';
-    const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '800'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '0'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
     const sc = this.scaling = { n: n, proc: proc, cancelled: false, t0: Date.now() };
     // 0.1.64: a transcode that does not end in 150 s is killed: the answer is scale_fail, with the reason in the log
     const killT = setTimeout(() => { if (this.scaling === sc) { this.log('scale ' + n + ': no end in 150 s, killed'); try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 150000);
@@ -2962,7 +2968,7 @@ Daemon.prototype.onTime = function (v) {
     if (step > 0 && step < 2000) this.played = (this.played || 0) + step;   // the watchdog's audio time (seeks excluded)
     this.elapsed = v.elapsed;
     this.lastTickAt = Date.now();
-    this.total = this.head || this.headFile ? (this.cur.durationMs || v.total) : v.total; // the head's own total is ~60 s
+    this.total = this.head || this.headFile || (this.cur && this.cur.chunks) ? (this.cur.durationMs || v.total) : v.total; // the head's own total is ~60 s; 0.1.88: a chunk video's is its index's
     if (this.head && !this.fullReady && v.elapsed >= this.head.ms - this.opts.headMarginMs) {
         this.waitChunk(v.elapsed).catch((e) => this.log(e));
         return;

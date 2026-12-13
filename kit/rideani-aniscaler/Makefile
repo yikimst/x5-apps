@@ -17,22 +17,23 @@ $(T)/main.o: src/main.cpp src/encoder.h | $(T)
 $(T)/encoder.o: src/encoder.cpp src/encoder.h | $(T)
 	$(CXX) $(CXXFLAGS) -Iinclude -Isrc -c $< -o $@
 
-# the decoder is anidec's own file, built against its own MSDK header copy (abi/include)
-$(T)/decoder_msdk.o: $(ANIDEC)/src/decoder_msdk.cpp | $(T)
-	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -I$(ANIDEC)/abi/include -c $< -o $@
+# the scaler's own copy of anidec's decoder (pipelined, scale_decoder.h), built against anidec's MSDK header copy (abi/include)
+$(T)/scale_decoder.o: src/scale_decoder.cpp src/scale_decoder.h | $(T)
+	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -I$(ANIDEC)/abi/include -Isrc -c $< -o $@
 
 $(T)/nal_reader.o: $(ANIDEC)/src/nal_reader.cpp | $(T)
 	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -c $< -o $@
 
-$(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/decoder_msdk.o $(T)/nal_reader.o
+$(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o
 
-	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/decoder_msdk.o $(T)/nal_reader.o \
+	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o \
 		-static-libstdc++ -static-libgcc -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $(STUBS)/libmfxhw64.so $(STUBS)/libva.so.1 $(STUBS)/libva-drm.so.1 -ldl
 
 # syntax only, for a machine without the MSDK stubs (build.sh builds in the car's toolchain image)
 check:
 	$(CXX) $(CXXFLAGS) -Iinclude -Isrc -fsyntax-only src/encoder.cpp
 	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -Isrc -fsyntax-only src/main.cpp
+	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -I$(ANIDEC)/abi/include -Isrc -fsyntax-only src/scale_decoder.cpp
 
 clean:
 	rm -rf $(T)

@@ -2,6 +2,7 @@
 // rideani-aniscaler: one chunk of Annex-B H.264 (its MGYI index says where each access unit is and its time) -> the same
 // picture at 480p, 800 kbit/s, Annex-B, with its own MGYI index (the new records' times are the source's).
 // Usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev /dev/dri/renderD128]
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "decoder_msdk.h"
+#include "scale_decoder.h"
 #include "encoder.h"
 
 using woc::Decoder;
@@ -25,6 +26,12 @@ struct Rec {
     uint32_t size;
     uint8_t key;
 };
+
+/* Milliseconds since t0, for the timing log. */
+double elapsed_ms(std::chrono::steady_clock::time_point t0)
+{
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
 
 bool read_file(const char *path, std::vector<uint8_t> &out)
 {
@@ -118,6 +125,7 @@ int main(int argc, char **argv)
     for (const Rec &r : recs)
         if (r.pos + r.size > data.size()) { fprintf(stderr, "rideani-aniscaler: index past the end of %s\n", in_path); return 1; }
 
+    const auto t_start = std::chrono::steady_clock::now();
     Decoder dec;
     if (!dec.init(dev, out_w, out_h, false, false, &err)) { fprintf(stderr, "rideani-aniscaler: decoder: %s\n", err.c_str()); return 1; }
 
@@ -130,6 +138,7 @@ int main(int argc, char **argv)
     std::ofstream fout(out_path, std::ios::binary | std::ios::trunc);
     if (!fout) { fprintf(stderr, "rideani-aniscaler: cannot write %s\n", out_path); return 1; }
     uint64_t out_pos = 0;
+    double t_encode = 0, t_write = 0;   // ms: the encoder, and writing the chunk out
 
     // the frames the encoder has finished: each one's time is the next pending one (the order is kept)
     auto take = [&]() {
@@ -146,16 +155,27 @@ int main(int argc, char **argv)
         efs.clear();
     };
 
+    if (!enc.open(out_w, out_h, kbps, &err)) { fprintf(stderr, "rideani-aniscaler: encoder: %s\n", err.c_str()); return 1; }
+    // VPP writes each picture into the encoder's own input (no copy): the encoder hands out its next buffer
+    dec.set_buffers([&](uint8_t **y, uint8_t **uv, uint32_t *pitch) {
+        std::string e;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool acq = enc.acquire(y, uv, pitch, chunk, efs, &e);
+        t_encode += elapsed_ms(t0);
+        if (!acq) { err = "encoder: " + e; ok = false; return false; }
+        take();
+        return true;
+    });
+
     auto sink = [&](const VideoFrame &f) {
         if (!ok || !f.y) return;   // a frame without a picture is not encoded
+        opened = true;
+        pending.push_back(f.pts_ms < 0 ? 0 : (uint32_t)f.pts_ms);   // its bytes come out with its encoder slot
         std::string e;
-        if (!opened) {
-            if (!enc.open(f.w, f.h, kbps, &e)) { err = "encoder: " + e; ok = false; return; }
-            opened = true;
-        }
-        pending.push_back(f.pts_ms < 0 ? 0 : (uint32_t)f.pts_ms);
-        if (!enc.encode(f.y, f.uv, f.pitch, chunk, efs, &e)) { err = "encode: " + e; ok = false; return; }
-        take();
+        const auto te = std::chrono::steady_clock::now();
+        const bool sub = enc.submit(&e);
+        t_encode += elapsed_ms(te);
+        if (!sub) { err = "encode: " + e; ok = false; }
     };
 
     for (size_t i = 0; i < recs.size(); i++) {
@@ -183,6 +203,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str());
         return 1;
     }
+    fprintf(stderr, "rideani-aniscaler: timing: wall %.0f ms, encode %.0f ms, write %.0f ms\n",
+            elapsed_ms(t_start), t_encode, t_write);
     fprintf(stderr, "rideani-aniscaler: %zu frames, %ux%u, %u kbit/s\n", out_recs.size(), out_w, out_h, kbps);
     return 0;
 }
