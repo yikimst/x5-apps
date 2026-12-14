@@ -15,6 +15,7 @@ extern "C" {
 #include <libavfilter/avfilter.h>
 #include <libavfilter/buffersink.h>
 #include <libavfilter/buffersrc.h>
+#include <libavutil/common.h>   // FFALIGN (0.1.122)
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
@@ -49,13 +50,26 @@ static enum AVPixelFormat qsv_get_format(AVCodecContext *c, const enum AVPixelFo
         return AV_PIX_FMT_NONE;
     }
     if (!c->hw_frames_ctx) {
-        AVBufferRef *frames = nullptr;
-        int rc = avcodec_get_hw_frames_parameters(c, c->hw_device_ctx, AV_PIX_FMT_QSV, &frames);
-        if (rc < 0 || !frames) {
-            fprintf(stderr, "rideani-aniscaler: decoder: get_format: avcodec_get_hw_frames_parameters failed: rc %d (%s)\n", rc, av_err(rc).c_str());
+        // 0.1.122: h264_qsv has no hwaccel frame_params, so avcodec_get_hw_frames_parameters returns ENOENT (0.1.121 car log).
+        // Build the QSV frames context by hand, the way FFmpeg's QSV code expects: format QSV, sw NV12, aligned size, fixed pool.
+        int w = c->coded_width ? c->coded_width : c->width;
+        int h = c->coded_height ? c->coded_height : c->height;
+        if (w <= 0 || h <= 0) {
+            fprintf(stderr, "rideani-aniscaler: decoder: get_format: frame size unknown (%dx%d)\n", w, h);
             return AV_PIX_FMT_NONE;
         }
-        rc = av_hwframe_ctx_init(frames);
+        AVBufferRef *frames = av_hwframe_ctx_alloc(c->hw_device_ctx);
+        if (!frames) {
+            fprintf(stderr, "rideani-aniscaler: decoder: get_format: av_hwframe_ctx_alloc returned NULL\n");
+            return AV_PIX_FMT_NONE;
+        }
+        AVHWFramesContext *fc = (AVHWFramesContext *)frames->data;
+        fc->format = AV_PIX_FMT_QSV;
+        fc->sw_format = AV_PIX_FMT_NV12;
+        fc->width = FFALIGN(w, 16);
+        fc->height = FFALIGN(h, 16);
+        fc->initial_pool_size = 32;
+        int rc = av_hwframe_ctx_init(frames);
         if (rc < 0) {
             fprintf(stderr, "rideani-aniscaler: decoder: get_format: av_hwframe_ctx_init failed: rc %d (%s)\n", rc, av_err(rc).c_str());
             av_buffer_unref(&frames);

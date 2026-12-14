@@ -269,3 +269,10 @@
 - 원인: FFmpeg 4.4 `qsvdec.c`는 `avctx->hw_frames_ctx`가 없으면 `MFX_IOPATTERN_OUT_SYSTEM_MEMORY`로 엽니다. get_format이 QSV를 골라도 프레임 컨텍스트를 만들지 않았습니다.
 - 수정: `qsv_get_format`이 QSV를 고른 뒤 `avcodec_get_hw_frames_parameters` + `av_hwframe_ctx_init`으로 `avctx->hw_frames_ctx`를 만듭니다.
 - 확인: 차 로그에서 `QSV frames context ready`, `output is video memory`(또는 시스템 메모리 출력 줄이 없어짐), 스케일 완료 줄을 봅니다. 실패하면 `get_format:` 오류 줄에 rc가 찍힙니다.
+
+## 0.1.122: QSV 프레임 컨텍스트를 직접 만듦 (차에서 미검증)
+
+- 0.1.121 차 로그(SDFNR5NK): `avcodec_get_hw_frames_parameters failed: rc -2 (ENOENT)` 다음에 `MFXVideoDECODE_Init`에서 SIGSEGV(139)로 죽었습니다. 프레임 컨텍스트가 없는 상태로 디코더를 초기화했기 때문입니다.
+- 원인: `h264_qsv`에는 hwaccel `frame_params`가 없어서 `avcodec_get_hw_frames_parameters`가 ENOENT를 냅니다. FFmpeg 소스 확인 결과 이 함수는 hwaccel이 있는 디코더 전용입니다.
+- 수정: `qsv_get_format`에서 `av_hwframe_ctx_alloc(device)`로 직접 만듭니다. format QSV, sw_format NV12, 디코더 크기를 16 배수로 맞춘 값, `initial_pool_size` 32. FFmpeg의 QSV 초기화가 VAAPI 자식 프레임과 디코더 대상 메모리 종류를 채웁니다.
+- 확인: 차 로그에서 `get_format` 오류 줄이 없고, `MFXVideoDECODE_Init` 뒤에 신호 11이 없으며, 스케일 완료 줄이 나오는지 봅니다.

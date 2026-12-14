@@ -1439,3 +1439,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 0.1.120 차 로그: get_format은 QSV를 골랐지만 프레임 컨텍스트가 없어 시스템 메모리로 나왔습니다. 0.1.121은 get_format에서 QSV 프레임 컨텍스트를 만듭니다.
 - 확인: 차 로그에서 `QSV frames context ready`와 스케일 완료 줄을 봅니다.
+
+## 0.1.122: 스케일러 디코더 QSV 프레임 컨텍스트를 직접 만듦 (차에서 미검증)
+
+- 0.1.121 차 로그: `avcodec_get_hw_frames_parameters`가 ENOENT를 내고 디코더 초기화 중 SIGSEGV. 0.1.122는 QSV 프레임 컨텍스트를 직접 만듭니다.
+- 확인: 차 로그에 신호 11이 없고 스케일이 완료되는지 봅니다.
