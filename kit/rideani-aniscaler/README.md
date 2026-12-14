@@ -171,3 +171,9 @@
   - 성공한 config로 `vaCreateContext`(852x480)를 만든 뒤 YUV420 서피스를 만듭니다(`with context`). 서피스가 context에 묶여 있는지 확인합니다.
   - `VA_RT_FORMAT_RGB32` 서피스(852x480, 320x240)를 속성 없이 만듭니다. 이것도 14면 서피스 생성 전반이 막힌 것이고, 성공하면 YUV420만 거부된 것입니다.
 - 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va probe` 줄로 확인합니다.
+
+## 0.1.110: 컨텍스트 크기와 인자 순서 진단 추가 (차에서 미검증)
+
+- 0.1.109 차 로그(5DFMVE7E): 성공한 config로 `vaCreateContext(852x480)`는 status 19(RESOLUTION_NOT_SUPPORTED). RGB32 서피스도 status 14. 즉 YUV420만 막힌 것이 아니라 서피스 생성 전체가 막힌 상태입니다.
+- 이번 빌드(진단만): 16의 배수 크기(848x480, 864x480, 640x480, 320x240)로 context를 만들고, 성공하면 그 context 아래에서 YUV420 서피스를 만듭니다. 또 `vaCreateSurfaces`를 이전 인자 순서(width, height, format, num, surfaces, attribs, num_attribs)로 한 번 호출해, 드라이버가 그 순서를 받는지 확인합니다(같은 심볼을 다른 프로토타입으로 부르는 진단입니다).
+- 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va probe` 줄로 확인합니다.

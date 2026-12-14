@@ -48,6 +48,12 @@ static void probe_surface(VADisplay va, const char *tag, unsigned rt, unsigned w
     if (st == VA_STATUS_SUCCESS) vaDestroySurfaces(va, &sid, 1);
 }
 
+// The same symbol with the older argument order (width, height, format, num, surfaces), all 8 parameters passed so the
+// call is well-defined on x86-64; attribs are NULL. Diagnostics only: tells whether the driver takes that order.
+extern "C" VAStatus rideani_legacy_vaCreateSurfaces(VADisplay dpy, int width, int height, int format, int num,
+                                                    VASurfaceID *surfaces, VASurfaceAttrib *attribs,
+                                                    unsigned int num_attribs) __asm__("vaCreateSurfaces");
+
 static void probe_va(VADisplay va, const char *tag) {
     static const VAProfile kProfiles[] = {VAProfileH264Baseline, VAProfileH264Main, VAProfileH264High};
     for (VAProfile p : kProfiles) {
@@ -113,15 +119,18 @@ static void probe_va(VADisplay va, const char *tag) {
                             tag, (int)p, i, (int)sa[i].type, sa[i].flags, v);
             }
         }
-        // (c) a context on that config, then YUV420 surfaces with the context alive (does the surface need a context?)
-        VAContextID ctx = VA_INVALID_ID;
-        st = vaCreateContext(va, cfg, 852, 480, VA_PROGRESSIVE, nullptr, 0, &ctx);
-        fprintf(stderr, "rideani-aniscaler: va probe%s: profile %d vaCreateContext 852x480: status %d (%s)\n", tag, (int)p,
-                (int)st, vaErrorStr(st));
-        if (st == VA_STATUS_SUCCESS) {
-            std::string tag2 = std::string(tag) + " with context";
-            probe_surface(va, tag2.c_str(), VA_RT_FORMAT_YUV420, 852, 480, nullptr, 0);
-            vaDestroyContext(va, ctx);
+        // (c) a context on that config, at 16-aligned sizes (852 is not a multiple of 16); surfaces with it alive
+        const unsigned csz[4][2] = {{848, 480}, {864, 480}, {640, 480}, {320, 240}};
+        for (const auto &cs : csz) {
+            VAContextID ctx = VA_INVALID_ID;
+            st = vaCreateContext(va, cfg, cs[0], cs[1], VA_PROGRESSIVE, nullptr, 0, &ctx);
+            fprintf(stderr, "rideani-aniscaler: va probe%s: profile %d vaCreateContext %ux%u: status %d (%s)\n", tag, (int)p,
+                    cs[0], cs[1], (int)st, vaErrorStr(st));
+            if (st == VA_STATUS_SUCCESS) {
+                std::string tag2 = std::string(tag) + " with context";
+                probe_surface(va, tag2.c_str(), VA_RT_FORMAT_YUV420, cs[0], cs[1], nullptr, 0);
+                vaDestroyContext(va, ctx);
+            }
         }
         vaDestroyConfig(va, cfg);
     }
@@ -130,6 +139,13 @@ static void probe_va(VADisplay va, const char *tag) {
     // (d) another RT format, to tell "YUV420 refused" from "no surface can be made at all"
     probe_surface(va, tag, VA_RT_FORMAT_RGB32, 852, 480, nullptr, 0);
     probe_surface(va, tag, VA_RT_FORMAT_RGB32, 320, 240, nullptr, 0);
+    {
+        VASurfaceID lsid = VA_INVALID_SURFACE;
+        VAStatus lst = rideani_legacy_vaCreateSurfaces(va, 864, 480, VA_RT_FORMAT_YUV420, 1, &lsid, nullptr, 0);
+        fprintf(stderr, "rideani-aniscaler: va probe%s: legacy arg order (width, height, format) 864x480 YUV420: status %d (%s)\n",
+                tag, (int)lst, vaErrorStr(lst));
+        if (lst == VA_STATUS_SUCCESS) vaDestroySurfaces(va, &lsid, 1);
+    }
     VASurfaceAttrib nv12;
     nv12.type = VASurfaceAttribPixelFormat;
     nv12.flags = VA_SURFACE_ATTRIB_SETTABLE;
