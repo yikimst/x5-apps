@@ -276,3 +276,18 @@
 - 원인: `h264_qsv`에는 hwaccel `frame_params`가 없어서 `avcodec_get_hw_frames_parameters`가 ENOENT를 냅니다. FFmpeg 소스 확인 결과 이 함수는 hwaccel이 있는 디코더 전용입니다.
 - 수정: `qsv_get_format`에서 `av_hwframe_ctx_alloc(device)`로 직접 만듭니다. format QSV, sw_format NV12, 디코더 크기를 16 배수로 맞춘 값, `initial_pool_size` 32. FFmpeg의 QSV 초기화가 VAAPI 자식 프레임과 디코더 대상 메모리 종류를 채웁니다.
 - 확인: 차 로그에서 `get_format` 오류 줄이 없고, `MFXVideoDECODE_Init` 뒤에 신호 11이 없으며, 스케일 완료 줄이 나오는지 봅니다.
+
+## 0.1.123: VA 드라이버 quirk로 표면 속성 생략 (차에서 미검증)
+
+- 0.1.122 차 로그(ZCMCEPPA): QSV 파생과 인코더는 열렸지만 디코더 프레임 풀 생성에서 `Failed to create surface: 14 (the requested RT Format is not supported)` → `av_hwframe_ctx_init failed: rc -12` → 다음 `MFXVideoDECODE_Init`에서 신호 11.
+- 원인: 차의 iHD 드라이버 quirk(`Intel iHD` → 0x4, `ATTRIB_MEMTYPE`)만 적용되어, FFmpeg이 `VASurfaceAttribPixelFormat` 속성을 붙인 채 표면을 만듭니다. 이 드라이버(16.7.4)는 그 속성을 가진 호출을 status 14로 거부합니다. 0.1.110에서 속성 없이 같은 크기(864x480)로 만든 호출은 status 0이었습니다.
+- 수정: 디코더 VA-API 장치의 `driver_quirks`를 `USER_SET | SURFACE_ATTRIBUTES`로 지정해서, FFmpeg이 속성을 붙이지 않게 합니다.
+- 확인: 차 로그에서 `Failed to create surface`가 없고 `QSV frames context ready`(또는 `get_format` 오류 없음), 신호 11 없음, 스케일 완료 줄을 봅니다.
+
+## 0.1.124: 시스템 메모리 NV12 파이프라인 (vpp_qsv 제거, swscale 사용) (차에서 미검증)
+
+- 근거: 0.1.122 차 로그(ZCMCEPPA)에서 QSV 비디오 메모리 프레임 풀이 VA status 14(`RT Format is not supported`)로 실패했습니다. 0.1.119/0.1.120 로그에서는 디코더가 NV12 시스템 메모리로 출력했고 `MFXVideoDECODE_Init`이 통과했으며, 인코더가 시스템 메모리 입력으로 열렸습니다.
+- 수정 1: `qsv_get_format`이 NV12를 고릅니다. QSV 프레임 컨텍스트를 만들지 않습니다.
+- 수정 2: `build_graph`, `frame_in`, `pull_out`과 vpp_qsv 그래프를 제거했습니다. 디코더 출력 검사는 `format == NV12`로 바뀌었습니다.
+- 수정 3: 디코더 크기가 출력 크기와 같으면 그대로 복사하고, 다르면 `sws_scale`(NV12→NV12, bilinear)로 리사이즈합니다. `libswscale.a`를 링크에 추가했습니다.
+- 확인: 차 로그에서 `decoder: h264_qsv, NV12 system memory`, 신호 11 없음, `encoder: h264_qsv opened`, 스케일 완료 줄(`chunk N done`)을 봅니다. 크기가 다르면 `swscale NV12 WxH -> ...` 줄이 나옵니다.

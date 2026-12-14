@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// rideani-aniscaler: the decoder (0.1.115): FFmpeg h264_qsv decodes (Intel Media SDK, owned by FFmpeg), FFmpeg's vpp_qsv
+// rideani-aniscaler: the decoder (0.1.124): FFmpeg h264_qsv decodes to NV12 system memory; swscale scales when the size differs.
 // scales to the output size, the NV12 picture is copied into the encoder's own input. One QSV device, shared with the
 // encoder, so the scaler runs one Media SDK session.
 #pragma once
@@ -47,10 +47,7 @@ public:
 
 private:
     bool drain(const FrameSink &cb, std::string *err);
-    bool frame_in(const FrameSink &cb, std::string *err);
-    bool pull_out(const FrameSink &cb, std::string *err);
     bool emit(const FrameSink &cb, std::string *err);
-    bool build_graph(std::string *err);
 
     BufferFn buffers_;
     struct State;

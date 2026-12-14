@@ -1444,3 +1444,13 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 0.1.121 차 로그: `avcodec_get_hw_frames_parameters`가 ENOENT를 내고 디코더 초기화 중 SIGSEGV. 0.1.122는 QSV 프레임 컨텍스트를 직접 만듭니다.
 - 확인: 차 로그에 신호 11이 없고 스케일이 완료되는지 봅니다.
+
+## 0.1.123: 스케일러 VA 표면 생성 수정 (차에서 미검증)
+
+- 0.1.122 차 로그: iHD 드라이버가 FFmpeg의 표면 속성을 거부(status 14)해서 디코더 프레임 풀 생성 실패, 이후 신호 11. 0.1.123은 VA 드라이버 quirk로 속성을 생략합니다.
+- 확인: 차 로그에 `Failed to create surface`가 없고 스케일이 완료되는지 봅니다.
+
+## 0.1.124: 스케일러를 시스템 메모리 NV12 파이프라인으로 변경 (차에서 미검증)
+
+- 디코더 출력은 NV12 시스템 메모리입니다. vpp_qsv를 빼고, 크기가 다를 때만 swscale로 리사이즈합니다.
+- 확인: 차 로그에서 스케일 완료 줄과 신호 11 없음을 봅니다.
