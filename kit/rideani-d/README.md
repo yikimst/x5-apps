@@ -1560,3 +1560,13 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.148
 
 - 건너뛰기 뒤 영상이 멈춘 채 있었습니다. `waitChunk`가 anidec에 `pause`를 보내는데, 0.1.143부터 도는 대기 끝 처리(`onChunk`)가 `seekWait`만 풀고 anidec에 `resume`을 보내지 않았습니다. 이제 대기가 끝나면 일시정지 상태가 아니면 `resume`을 보냅니다. 데몬 상태는 재생 중인데 화면은 멈춰 있던 증상입니다.
+
+## 0.1.149
+
+- 로그 용량을 줄이려고 상세 로그 줄을 주석 처리했습니다. 소스에서 `VERBOSE 0.1.149`를 검색하면 세 곳이 나옵니다. 다시 켜려면 해당 줄의 `//`를 지우면 됩니다.
+  - 트랜스코드(aniscaler) stderr의 진행 줄이 아닌 모든 줄 (`scale N: ...`, 경고 `MFX_WRN_VIDEO_PARAM_CHANGED` 포함). 진행률 10% 단위 줄과 종료 줄은 그대로 남깁니다.
+  - anifetch.py stderr의 모든 줄 (`anifetch: ...`). 실패 원인은 `fetch: ...` 줄과 종료 줄로 계속 남습니다.
+  - 건너뛰기 때의 `fetch: seek N -> chunk I done ...` 상세 줄. `fetch: seek ... not sent` 줄은 남깁니다.
+- 이 줄들은 데몬 로그(journal)와 `send_logs` 보고서의 링버퍼에 들어가지 않습니다. 보고서에 실패 원인이 덜 남으면 위 줄을 다시 켜 보세요.
+- anidec의 `anidec.log`(1 MiB에서 `.1`로 롤링)는 바꾸지 않았습니다.
+- 버전만 올렸습니다: `anid.js`의 `VERSION`과 `component.json`을 0.1.149로 맞췄습니다.

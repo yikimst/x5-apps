@@ -29,7 +29,8 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.148';   // component.json's (test_anid.js checks): sent with a log report
+// 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
+const VERSION = '0.1.149';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-13';
@@ -1199,7 +1200,7 @@ Daemon.prototype.sendFetchPos = function (at) {
 Daemon.prototype.fetchSeek = function (ms) {
     const f = this.fetcher;
     if (!f || !f.stdin || !this.cur || !isLib(this.cur.id)) { this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + ' not sent (' + (!f ? 'no fetcher' : 'not a library video') + ')'); return; }
-    { const cl = (this.cur && this.cur.chunks) || [], kk = cl.length ? chunkAt(cl, Math.max(0, ms)) : null; this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + (kk ? ' -> chunk ' + kk.i + ' done ' + !!cl[kk.i].done : '')); }   // 0.1.54   // 0.1.40
+    // VERBOSE 0.1.149 (off): { const cl = (this.cur && this.cur.chunks) || [], kk = cl.length ? chunkAt(cl, Math.max(0, ms)) : null; this.log('fetch: seek ' + Math.max(0, Math.floor(ms)) + (kk ? ' -> chunk ' + kk.i + ' done ' + !!cl[kk.i].done : '')); }   // 0.1.54   // 0.1.40
     try { f.stdin.write('seek ' + Math.max(0, Math.floor(ms)) + '\n'); } catch (e) { /* it ended */ }
     // 0.1.73: the play position is the seek's target. Without this the fetch got the old position (elapsed is not moved
     // yet here): 10952 ms after a seek to 901374 ms, so it waited for room forever (fetched 862753 ms, 120 s ahead of play).
@@ -2347,7 +2348,10 @@ Daemon.prototype.onScale = function (c, child, m) {
             const line = raw.trim();
             if (!line) return;
             const g = /^rideani-aniscaler: progress (\d+) (\d+)/.exec(line);
-            if (!g) { this.log('scale ' + n + ': ' + line.slice(0, 200)); return; }
+            if (!g) {
+                // VERBOSE 0.1.149 (off): this.log('scale ' + n + ': ' + line.slice(0, 200));
+                return;
+            }
             const frac = Math.min(1, Number(g[1]) / Math.max(1, Number(g[2])));
             const p = Math.round(60 + 39 * frac);
             if (this.isBuffering() && this.cur === c) this.bufPct = p;
@@ -2531,7 +2535,9 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             check();
             this.checkBuffering();
         }));
-        readline.createInterface({ input: child.stderr }).on('line', (l) => this.log('anifetch: ' + l));
+        readline.createInterface({ input: child.stderr }).on('line', (l) => {
+            // VERBOSE 0.1.149 (off): this.log('anifetch: ' + l);
+        });
         child.on('error', (e) => end(e.message));
         child.on('close', (code, sig) => end(sig ? 'killed ' + sig : 'exit ' + code)); // close: after its last line
     });
