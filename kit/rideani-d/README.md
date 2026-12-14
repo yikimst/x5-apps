@@ -1474,3 +1474,11 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.129
 
 - rideani-aniscaler 0.1.129: vpp_qsv needs a frame rate on the buffersrc (fixes "invalid video parameters (-15)"). See kit/rideani-aniscaler/README.md 0.1.129.
+
+## 0.1.130
+
+- rideani-aniscaler 0.1.130: adds decode (send_packet) and buffersrc timers to the log. No processing change. See kit/rideani-aniscaler/README.md 0.1.130.
+
+## 0.1.131
+
+- rideani-aniscaler 0.1.131: diagnostic luma logging for the black picture reported on 0.1.129. No processing change. See kit/rideani-aniscaler/README.md 0.1.131.

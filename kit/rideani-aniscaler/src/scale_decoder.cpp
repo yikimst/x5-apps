@@ -34,6 +34,18 @@ extern "C" void *vaGetDisplayDRM(int fd);
 namespace woc {
 
 namespace {
+// 0.1.131: mean luma of an NV12 frame (sampled every 8 pixels). A black picture reads ~16.
+static double mean_luma(const uint8_t *y, int pitch, int w, int h) {
+    double sum = 0;
+    long n = 0;
+    for (int r = 0; r < h; r += 8)
+        for (int c = 0; c < w; c += 8) {
+            sum += y[(size_t)r * pitch + c];
+            n++;
+        }
+    return n ? sum / n : -1;
+}
+
 static double now_ms() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -65,6 +77,7 @@ struct Decoder::State {
     int fd = -1;   // the render node the VA display is on
     AVCodecContext *dc = nullptr;
     double t_dec = 0, t_frame = 0, t_xfer = 0, t_copy = 0, t_cb = 0;   // 0.1.125: ms per stage, per chunk
+    double t_send = 0, t_src = 0;   // 0.1.130: avcodec_send_packet (decode work) and buffersrc_add_frame
     int frames = 0;
     AVFilterGraph *graph = nullptr;
     AVFilterContext *src = nullptr, *sink = nullptr;
@@ -221,7 +234,9 @@ bool Decoder::feed(const uint8_t *data, size_t len, const FrameSink &cb, std::st
     memcpy(pkt->data, data, len);
     pkt->pts = pts_ms;
     for (;;) {
+        double ts0 = now_ms();
         rc = avcodec_send_packet(s.dc, pkt);
+        s.t_send += now_ms() - ts0;
         if (rc != AVERROR(EAGAIN)) break;
         if (!drain(cb, err)) {
             av_packet_free(&pkt);
@@ -357,7 +372,13 @@ bool Decoder::build_graph(std::string *err) {
 
 bool Decoder::frame_in(const FrameSink &cb, std::string *err) {
     State &s = *s_;
+    if (s.frames % 60 == 0 && s.dec_frame->format == AV_PIX_FMT_NV12)
+        fprintf(stderr, "rideani-aniscaler: diag luma IN frame %d: %.1f (%dx%d)\n", s.frames,
+                mean_luma(s.dec_frame->data[0], s.dec_frame->linesize[0], s.dec_frame->width, s.dec_frame->height),
+                s.dec_frame->width, s.dec_frame->height);
+    double tsrc0 = now_ms();
     int rc = av_buffersrc_add_frame(s.src, s.dec_frame);
+    s.t_src += now_ms() - tsrc0;
     if (rc < 0) {
         if (err) *err = "av_buffersrc_add_frame " + std::to_string(rc) + " (" + av_err(rc) + ")";
         return false;
@@ -414,6 +435,9 @@ bool Decoder::emit(const FrameSink &cb, std::string *err) {
     for (uint32_t r = 0; r < h / 2; r++)
         memcpy(uv + (size_t)r * pitch, src->data[1] + (size_t)r * (size_t)src->linesize[1], w);
     s.t_copy += now_ms() - tc0;
+    if (s.frames % 60 == 0)
+        fprintf(stderr, "rideani-aniscaler: diag luma OUT frame %d: %.1f (%ux%u, src fmt %d)\n", s.frames,
+                mean_luma(y, (int)pitch, (int)w, (int)h), w, h, s.vpp_frame->format);
     VideoFrame vf;
     vf.w = w;
     vf.h = h;
@@ -446,7 +470,10 @@ void Decoder::flush(const FrameSink &cb) {
             "rideani-aniscaler: decoder timing: frames %d, decode %.0f ms, vpp+sink %.0f ms (incl transfer/copy/encoder), "
             "transfer %.0f ms, copy %.0f ms, encoder callback %.0f ms\n",
             s.frames, s.t_dec, s.t_frame, s.t_xfer, s.t_copy, s.t_cb);
+    fprintf(stderr, "rideani-aniscaler: decoder timing 2: send_packet (decode) %.0f ms, buffersrc_add %.0f ms\n",
+            s.t_send, s.t_src);
     s.t_dec = s.t_frame = s.t_xfer = s.t_copy = s.t_cb = 0;
+    s.t_send = s.t_src = 0;
     s.frames = 0;
     s.free_graph();
 }

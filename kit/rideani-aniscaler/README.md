@@ -325,3 +325,14 @@
 
 - Fix for the 0.1.128 failure (log H9UQ9RLF, 17:34:21 local): `vpp_qsv` failed with `Failed to create a qsvvpp: invalid video parameters (-15)`. The buffersrc had `fr:0/1` (no frame rate), and MSDK VPP needs a frame rate. buffersrc now sets frame_rate 24000/1001 (the stream's 23.976 fps).
 - The VA surface error is gone in this build (the system-memory vpp path works up to the VPP config step).
+
+## 0.1.130
+
+- Log DDEW8ZZD (0.1.129, car, 17:38 local) finished: exit 0, 691 frames, wall 34 s. `vpp_qsv graph ready (system NV12 in/out, source 1920x1080 -> 852x480)`. `decoder timing: frames 691, decode 50 ms, vpp+sink 17704 ms, transfer 0 ms, copy 336 ms, encoder callback 726 ms`. encoder `encode 748 ms`.
+- Reading of that log: the "decode 50 ms" figure only timed avcodec_receive_frame, not the decode work itself (done in avcodec_send_packet). So the decode time was not measured. The 17.7 s is the vpp_qsv pull (MSDK VPP per frame, about 24 ms per frame) plus sink.
+- 0.1.130 adds the missing timers: `decoder timing 2: send_packet (decode) X ms, buffersrc_add Y ms`. No change to the processing path.
+
+## 0.1.131
+
+- Car report: the picture is black with 0.1.129 (log DDEW8ZZD ran to exit 0 and 691 frames, so the failure is in the picture data, not in the process).
+- Diagnostic only: every 60 frames the scaler logs the mean luma of the decoder output (`diag luma IN frame N`) and of the vpp_qsv output as encoded (`diag luma OUT frame N`). Black is about 16. If IN is normal and OUT is about 16, the vpp_qsv system-memory output is black. If both are normal, the problem is after the encoder copy.
