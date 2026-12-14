@@ -46,6 +46,13 @@ static double mean_luma(const uint8_t *y, int pitch, int w, int h) {
     return n ? sum / n : -1;
 }
 
+// 0.1.132: process CPU time (all threads), to compare with wall time per stage.
+static double cpu_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
 static double now_ms() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -77,7 +84,7 @@ struct Decoder::State {
     int fd = -1;   // the render node the VA display is on
     AVCodecContext *dc = nullptr;
     double t_dec = 0, t_frame = 0, t_xfer = 0, t_copy = 0, t_cb = 0;   // 0.1.125: ms per stage, per chunk
-    double t_send = 0, t_src = 0;   // 0.1.130: avcodec_send_packet (decode work) and buffersrc_add_frame
+    double t_send = 0, t_src = 0, c_send = 0, c_pull = 0;   // 0.1.132: process CPU ms   // 0.1.130: avcodec_send_packet (decode work) and buffersrc_add_frame
     int frames = 0;
     AVFilterGraph *graph = nullptr;
     AVFilterContext *src = nullptr, *sink = nullptr;
@@ -195,6 +202,12 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
     // so vpp_qsv had no QSV frames. Pick AV_PIX_FMT_QSV when the decoder offers it.
     s.dc->get_format = &qsv_get_format;
     s.dc->pkt_timebase = AVRational{1, 1000};
+    {
+        // 0.1.132: async_depth (FFmpeg default 4) on the decoder. vpp_qsv has no async_depth option in FFmpeg 4.4 and
+        // calls SyncOperation after every frame (qsvvpp.c), so only the decoder and encoder are changed.
+        int orc = av_opt_set_int(s.dc->priv_data, "async_depth", 8, 0);
+        fprintf(stderr, "rideani-aniscaler: decoder: async_depth 8 (rc %d)\n", orc);
+    }
     rc = avcodec_open2(s.dc, codec, nullptr);
     if (rc < 0) {
         if (err) *err = "avcodec_open2 (h264_qsv decoder) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
@@ -234,9 +247,10 @@ bool Decoder::feed(const uint8_t *data, size_t len, const FrameSink &cb, std::st
     memcpy(pkt->data, data, len);
     pkt->pts = pts_ms;
     for (;;) {
-        double ts0 = now_ms();
+        double ts0 = now_ms(), cs0 = cpu_ms();
         rc = avcodec_send_packet(s.dc, pkt);
         s.t_send += now_ms() - ts0;
+        s.c_send += cpu_ms() - cs0;
         if (rc != AVERROR(EAGAIN)) break;
         if (!drain(cb, err)) {
             av_packet_free(&pkt);
@@ -383,9 +397,10 @@ bool Decoder::frame_in(const FrameSink &cb, std::string *err) {
         if (err) *err = "av_buffersrc_add_frame " + std::to_string(rc) + " (" + av_err(rc) + ")";
         return false;
     }
-    double t0 = now_ms();
+    double t0 = now_ms(), c0 = cpu_ms();
     bool ok = pull_out(cb, err);
     s.t_frame += now_ms() - t0;
+    s.c_pull += cpu_ms() - c0;
     return ok;
 }
 
@@ -470,10 +485,12 @@ void Decoder::flush(const FrameSink &cb) {
             "rideani-aniscaler: decoder timing: frames %d, decode %.0f ms, vpp+sink %.0f ms (incl transfer/copy/encoder), "
             "transfer %.0f ms, copy %.0f ms, encoder callback %.0f ms\n",
             s.frames, s.t_dec, s.t_frame, s.t_xfer, s.t_copy, s.t_cb);
-    fprintf(stderr, "rideani-aniscaler: decoder timing 2: send_packet (decode) %.0f ms, buffersrc_add %.0f ms\n",
-            s.t_send, s.t_src);
+    fprintf(stderr, "rideani-aniscaler: decoder timing 2: send_packet (decode) wall %.0f ms cpu %.0f ms, buffersrc_add %.0f ms\n",
+            s.t_send, s.c_send, s.t_src);
+    fprintf(stderr, "rideani-aniscaler: decoder timing 3: vpp pull wall %.0f ms cpu %.0f ms (process CPU, all threads)\n",
+            s.t_frame, s.c_pull);
     s.t_dec = s.t_frame = s.t_xfer = s.t_copy = s.t_cb = 0;
-    s.t_send = s.t_src = 0;
+    s.t_send = s.t_src = s.c_send = s.c_pull = 0;
     s.frames = 0;
     s.free_graph();
 }

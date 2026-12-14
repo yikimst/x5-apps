@@ -336,3 +336,11 @@
 
 - Car report: the picture is black with 0.1.129 (log DDEW8ZZD ran to exit 0 and 691 frames, so the failure is in the picture data, not in the process).
 - Diagnostic only: every 60 frames the scaler logs the mean luma of the decoder output (`diag luma IN frame N`) and of the vpp_qsv output as encoded (`diag luma OUT frame N`). Black is about 16. If IN is normal and OUT is about 16, the vpp_qsv system-memory output is black. If both are normal, the problem is after the encoder copy.
+
+## 0.1.132
+
+- Analysis (log DC9RSFCZ, 0.1.131): luma IN and OUT match, so vpp_qsv does not darken the picture. Per 691 frames: send_packet (decode) 15.5 s, vpp+sink 17.6 s, encoder 0.74 s. The scaled chunk was not decoded by the player (anidec watchdog, video 0).
+- CPU time next to wall time: `decoder timing 2: send_packet (decode) wall X ms cpu Y ms`, `decoder timing 3: vpp pull wall X ms cpu Y ms` (process CPU, all threads). CPU close to wall means the CPU is busy; CPU far below wall means waits on the hardware or MSDK.
+- Step 1 of the plan: `async_depth` 8 on the h264_qsv decoder and the h264_qsv encoder, set before avcodec_open2 (FFmpeg 4.4 default is 4). The log prints the rc.
+- vpp_qsv: FFmpeg 4.4 has no async_depth option for it. qsvvpp.c sets AsyncDepth = 1 and calls MFXVideoCORE_SyncOperation after every RunFrameVPPAsync, so VPP is synchronous per frame. Not changed here.
+- Step 2 (zero-copy via anidec's allocator) is not started.

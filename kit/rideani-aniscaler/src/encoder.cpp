@@ -12,6 +12,8 @@ extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
+
+static const int kAsyncDepth = 8;   // 0.1.132
 }
 
 namespace {
@@ -113,6 +115,11 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, AVBufferRef *dev, std:
         // h264_qsv: CQP needs the qscale codec flag with global_quality (without it global_quality selects ICQ)
         s.ctx->flags |= AV_CODEC_FLAG_QSCALE;
         s.ctx->global_quality = 28;
+    }
+    // 0.1.132: async_depth (FFmpeg default 4). Deeper queue = more frames in flight inside MSDK.
+    {
+        int orc = av_opt_set_int(s.ctx->priv_data, "async_depth", kAsyncDepth, 0);
+        fprintf(stderr, "rideani-aniscaler: encoder: async_depth %d (rc %d)\n", kAsyncDepth, orc);
     }
     int rc = avcodec_open2(s.ctx, codec, nullptr);
     if (rc < 0) return s.fail(err, "avcodec_open2 (h264_qsv)", rc);
