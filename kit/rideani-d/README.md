@@ -1390,3 +1390,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 래퍼가 차의 libva를 부를 때 인자 8개를 모두 넘깁니다. 인코딩 동작은 그대로입니다.
 - 확인: 차에서 `va wrapper` 줄과 인코더 결과로 확인합니다.
+
+## 0.1.113: 스케일러 VA 래퍼 진단 로그 추가 (차에서 미검증)
+
+- 스케일러가 쓰는 libva 심볼의 출처를 로그에 남깁니다. 인코딩 동작은 그대로입니다.
+- 확인: 차에서 `va wrapper: vaCreateSurfaces from` 줄로 확인합니다.

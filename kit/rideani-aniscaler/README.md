@@ -194,3 +194,9 @@
 - 0.1.111 차 로그(BZM7L589): 래퍼가 실제 libva를 찾았지만(`real vaCreateSurfaces found`), 같은 인자 순서로도 모든 서피스가 status 14. 0.1.110에서 성공했던 호출은 인자 8개(attribs NULL, 0)를 모두 넘겼고, 래퍼는 6개만 넘겼습니다. 나머지 두 인자는 스택에 남은 값이라 드라이버가 14로 거부한 것으로 봅니다(추정).
 - 이번 빌드: 래퍼가 인자 8개를 모두 넘깁니다(attribs NULL, num_attribs 0). 인코딩 경로는 그대로입니다.
 - 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va wrapper` 줄의 status와 인코더 결과로 확인합니다.
+
+## 0.1.113: 래퍼가 실제 libva 심볼 위치를 로그에 남김 (차에서 미검증)
+
+- 0.1.112 차 로그(5Q5UDC3T): 인자 8개로 바꿔도 모든 `vaCreateSurfaces`가 status 14였습니다. 0.1.110 직접 호출과 같은 인자인데도 실패하므로, 래퍼가 가리키는 심볼이 0.1.110 호출과 다른 곳일 수 있습니다.
+- 이번 빌드: `dladdr`로 래퍼가 쓰는 `vaCreateSurfaces`가 어느 라이브러리에서 왔는지 `va wrapper: vaCreateSurfaces from ...` 줄로 남깁니다. 동작은 바꾸지 않았습니다.
+- 확인: PC에서는 FFmpeg 헤더가 없어 syntax 검사를 하지 못했습니다(빌드 스크립트 안의 docker에서 검사됩니다). 차에서 `va wrapper: vaCreateSurfaces from` 줄의 경로와 status를 확인합니다.

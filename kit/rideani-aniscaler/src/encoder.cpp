@@ -63,6 +63,11 @@ void load_real_va() {
     real_query_surface_attribs = (real_query_surface_attribs_t)dlsym(h, "vaQuerySurfaceAttributes");
     fprintf(stderr, "rideani-aniscaler: va wrapper: real vaCreateSurfaces %s, vaQuerySurfaceAttributes %s\n",
             real_create_surfaces ? "found" : "MISSING", real_query_surface_attribs ? "found" : "MISSING");
+    // 0.1.113: which library the real symbol comes from (the 0.1.110 direct call worked; this wrapper's call did not)
+    Dl_info info;
+    if (real_create_surfaces && dladdr((void *)real_create_surfaces, &info))
+        fprintf(stderr, "rideani-aniscaler: va wrapper: vaCreateSurfaces from %s (symbol %s)\n",
+                info.dli_fname ? info.dli_fname : "?", info.dli_sname ? info.dli_sname : "?");
 }
 }  // namespace
 
