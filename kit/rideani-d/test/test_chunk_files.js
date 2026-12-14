@@ -18,8 +18,8 @@ function fake(chunks, over) {
     const lines = [];
     const cur = { id: ID, dir: DIR, chunks: chunks || [], durationMs: 36000 };
     const d = Object.assign(Object.create(P), {
-        cur, gen: 1, chunkBase: 0, chunkEnd: null, playingFile: null, head: null, headFile: false, chunkRec: 0,
-        fullReady: true, headWait: false, elapsed: 0, stoppedAt: null, switching: false, paused: false, ticking: true,
+        cur, gen: 1, chunkBase: 0, chunkEnd: null, playingFile: null, chunkRec: 0,
+        seekWait: false, elapsed: 0, stoppedAt: null, switching: false, paused: false, ticking: true,
         total: 36000, lastTickAt: Date.now(), tickWaiter: null, boundaryDue: null, doneDue: null, audioIdx: null,
         videoChunk: null, videoSeekPending: null, videoBehind: false, lines, calls: [],
         child: { stdin: { write: (s) => lines.push(s.trim()) } }, opts: OPTS, log: () => {},
@@ -85,14 +85,13 @@ async function main() {
 
     // 0.1.80: the seek's sound switch (seekAudio) is async: let it finish before step 8 (it clears `switching`)
     await new Promise((r) => setImmediate(r));
-    // 8. chunk_done while the player waits (headWait): kept; taken when the wait ends
+    // 8. chunk_done while the player waits (seekWait): kept; taken when the wait ends
     d.lines.length = 0;
-    d.videoChunk = 3; d.audioIdx = 3; d.headWait = true; d.chunkEnd = 48000;   // chunk 3 is the last one there
+    d.videoChunk = 3; d.audioIdx = 3; d.seekWait = true; d.chunkEnd = 48000;   // chunk 3 is the last one there
     await P.onChunkDone.call(d, 3);
     assert.strictEqual(d.doneDue, 3);
     assert.strictEqual(d.lines.length, 0);
-    d.headWait = false;
-    d.fullReady = false;   // chunk 4 may still come: the player waits for it
+    d.seekWait = false;   // chunk 4 may still come: the player waits for it
     await P.dueBoundary.call(d);
     assert.strictEqual(d.doneDue, null);
     assert.strictEqual(d.nextWait, true, 'no chunk 4 yet: the boundary waits (0.1.48)');

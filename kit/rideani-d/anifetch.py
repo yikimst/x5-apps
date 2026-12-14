@@ -10,8 +10,7 @@
   --no-cert-time (any command): TLS skips only the certificates' validity dates (the head unit's clock is wrong)
 
 fetch writes <dir>/meta.json, audio.m4a, video.h264 (+ .part while running) and index.bin, and prints
-one JSON event per line on stdout: meta, audio, audio_head, audio_ready, video, done | error (then exit 1).
-audio_head {ms, bytes}: <dir>/audio.head.m4a is a complete MP4 of the audio's first ms, before audio.m4a.
+one JSON event per line on stdout: meta, audio, video, done | error (then exit 1).
 Video: VP9 (webm, profile 0) when there is one at the height step, else H.264; --avc1: H.264 only. A VP9 video.h264
 holds raw VP9 frames and index.bin says so (codec "VP9 " at offset 20; zero = H.264). A VP9 stream it cannot read is
 error "vp9: ..." (the daemon fetches again with --avc1).
@@ -191,7 +190,7 @@ class Window:
             j, self.jump = self.jump, None
             return j
 
-    def full(self, free_ok):
+    def at_room_limit(self, free_ok):
         return self.fetched - self.play > self.ahead or not free_ok()
 
     def wait_room(self, free_ok, tick=None):
@@ -199,7 +198,7 @@ class Window:
         t0 = time.monotonic()
         told = None
         with self.cv:
-            while not self.gone and self.full(free_ok) and not (self.jump_ok and self.jump is not None):
+            while not self.gone and self.at_room_limit(free_ok) and not (self.jump_ok and self.jump is not None):
                 # 0.1.71: a silent wait looked like a stall: say why, first at once, then every 30 s
                 if self.note and (told is None or time.monotonic() - told >= 30):
                     told = time.monotonic()
@@ -644,7 +643,7 @@ def box(t, *parts):
     return struct.pack('>I4s', 8 + len(body), t) + body
 
 
-def full(t, flags, *parts):
+def vbox(t, flags, *parts):
     return box(t, struct.pack('>I', flags), *parts)
 
 
@@ -674,17 +673,17 @@ def flat_moov(ts, stsd, durs, sizes, chunks, offsets, udta=b''):
             stsc.append((i + 1, n))
     total = sum(durs)
     stbl = box(b'stbl', stsd,
-               full(b'stts', 0, struct.pack('>I', len(stts)), *(struct.pack('>II', *r) for r in stts)),
-               full(b'stsc', 0, struct.pack('>I', len(stsc)), *(struct.pack('>III', c, n, 1) for c, n in stsc)),
-               full(b'stsz', 0, struct.pack('>II', 0, len(sizes)), struct.pack(f'>{len(sizes)}I', *sizes)),
-               full(b'stco', 0, struct.pack('>I', len(offsets)), struct.pack(f'>{len(offsets)}I', *offsets)))
-    minf = box(b'minf', full(b'smhd', 0, b'\0' * 4),
-               box(b'dinf', full(b'dref', 0, struct.pack('>I', 1), full(b'url ', 1))), stbl)
-    mdia = box(b'mdia', full(b'mdhd', 0, struct.pack('>IIIIHH', 0, 0, ts, total, 0x55c4, 0)),
-               full(b'hdlr', 0, b'\0' * 4, b'soun', b'\0' * 12, b'SoundHandler\0'), minf)
-    tkhd = full(b'tkhd', 3, struct.pack('>IIIII', 0, 0, 1, 0, total), b'\0' * 8,
+               vbox(b'stts', 0, struct.pack('>I', len(stts)), *(struct.pack('>II', *r) for r in stts)),
+               vbox(b'stsc', 0, struct.pack('>I', len(stsc)), *(struct.pack('>III', c, n, 1) for c, n in stsc)),
+               vbox(b'stsz', 0, struct.pack('>II', 0, len(sizes)), struct.pack(f'>{len(sizes)}I', *sizes)),
+               vbox(b'stco', 0, struct.pack('>I', len(offsets)), struct.pack(f'>{len(offsets)}I', *offsets)))
+    minf = box(b'minf', vbox(b'smhd', 0, b'\0' * 4),
+               box(b'dinf', vbox(b'dref', 0, struct.pack('>I', 1), vbox(b'url ', 1))), stbl)
+    mdia = box(b'mdia', vbox(b'mdhd', 0, struct.pack('>IIIIHH', 0, 0, ts, total, 0x55c4, 0)),
+               vbox(b'hdlr', 0, b'\0' * 4, b'soun', b'\0' * 12, b'SoundHandler\0'), minf)
+    tkhd = vbox(b'tkhd', 3, struct.pack('>IIIII', 0, 0, 1, 0, total), b'\0' * 8,
                 struct.pack('>HHHH', 0, 0, 0x0100, 0), MATRIX, b'\0' * 8)
-    mvhd = full(b'mvhd', 0, struct.pack('>IIIIIH', 0, 0, ts, total, 0x10000, 0x0100), b'\0' * 10,
+    mvhd = vbox(b'mvhd', 0, struct.pack('>IIIIIH', 0, 0, ts, total, 0x10000, 0x0100), b'\0' * 10,
                 MATRIX, b'\0' * 24, struct.pack('>I', 2))
     return box(b'moov', mvhd, box(b'trak', tkhd, mdia), udta)
 
@@ -1038,7 +1037,7 @@ def hls(a):
         if tick():
             free = shutil.disk_usage(a.dir).free
             if free < MIN_FREE:
-                fail(f'head unit storage almost full ({free >> 20} MiB free): video stopped')
+                fail(f'head unit storage nearly out ({free >> 20} MiB free): video stopped')
             emit(ev='video', ms=ms, frames=frames, bytes=nbytes,
                  pct=min(100, round(ms * 100 / known['ms'])) if known['ms'] else 0)
 
@@ -1052,8 +1051,6 @@ def hls(a):
             window.listen(sys.stdin)
         if a.chunks:   # 0.1.25: chunk files (video/, audio/, chunks.json)
             def cut_chunk(e):
-                if e['n'] == 0:
-                    emit(ev='audio_head', ms=e['dur_ms'])
                 emit(ev='chunk', file=e['file'], start_ms=e['start_ms'], dur_ms=e['dur_ms'], video=e['video'],
                      index=e['index'], n=e['n'])
             def plan_event(chunks):   # 0.1.32: the whole plan before the first segment (done false until each is cut)
@@ -1075,14 +1072,6 @@ def hls(a):
         fail(f'video: {e}')
     # 0.1.24: the length is the picture's (the playlist's EXTINF can be ~5 % long): corrected when it differs
     emit(ev='video', ms=ms, frames=frames, bytes=nbytes, pct=100)
-    if os.path.exists(os.path.join(a.dir, 'audio', 'index.json')):   # chunks: the sound is all there (emitted as they came)
-        n = 0
-    else:
-        try:
-            n = os.path.getsize(os.path.join(a.dir, 'audio.m4a'))
-        except OSError:
-            fail('audio: no sound written')
-    emit(ev='audio_ready', bytes=n)
     emit(ev='done')
     return 0
 
@@ -1388,8 +1377,8 @@ def aac_stsd(rate, ch, aot, sfi):
     sl = b'\x06\x01\x02'
     es = b'\x03' + bytes([3 + len(dcd) + len(sl)]) + bytes(3) + dcd + sl
     mp4a = box(b'mp4a', bytes(6), struct.pack('>H', 1), bytes(8), struct.pack('>HHHH', ch, 16, 0, 0),
-               struct.pack('>I', min(rate, 0xFFFF) << 16), full(b'esds', 0, es))
-    return full(b'stsd', 0, struct.pack('>I', 1), mp4a)
+               struct.pack('>I', min(rate, 0xFFFF) << 16), vbox(b'esds', 0, es))
+    return vbox(b'stsd', 0, struct.pack('>I', 1), mp4a)
 
 
 class TsAudio:

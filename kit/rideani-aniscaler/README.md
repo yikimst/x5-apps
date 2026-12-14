@@ -408,3 +408,11 @@
 - 데몬(`anid.js`)과 fetcher(`anifetch.py`)가 스케일러를 `--kbps 800`으로 부릅니다(이전: `--kbps 0`, CQP qp28). 0.1.82 이후 CQP였던 탓에 20초 chunk가 22~60MB(약 9~24 Mbit/s)가 되어 원본(약 4.7MB)의 5~10배였습니다. 800 kbit/s CBR이면 20초 chunk는 약 2MB입니다.
 - 스케일러 코드는 바뀌지 않았습니다. `--kbps 800`은 기존 CBR 경로(`encoder.cpp`의 `bit_rate`)입니다.
 - 차에서 검증 전입니다. 확인할 것: chunk 크기(약 2MB 안팎), 화질, 재생.
+
+## 0.1.141
+
+- rideani-d 0.1.141 (anid.js, anifetch.py)과 함께 나갑니다. 스케일러 코드는 바뀌지 않았습니다.
+
+## 0.1.143
+
+- No aniscaler change. The version is bumped with the rideani-d daemon (the seek wait end fix in `anid.js`).

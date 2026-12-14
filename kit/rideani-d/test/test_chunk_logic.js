@@ -13,8 +13,8 @@ const CH = [
 function fake(chunks, over) {
     const cur = { id: ID, dir: '/c/lib-3', chunks: chunks || [], durationMs: 30036 };
     const d = Object.assign(Object.create(Daemon.prototype), {
-        cur, gen: 1, chunkBase: 0, chunkEnd: null, playingFile: null, head: null, headFile: false,
-        fullReady: false, headWait: false, elapsed: 0, stoppedAt: null, switching: false,
+        cur, gen: 1, chunkBase: 0, chunkEnd: null, playingFile: null, nextWait: false, seekWait: false,
+        elapsed: 0, stoppedAt: null, switching: false,
         paused: false, ticking: true, total: 30036, lastTickAt: Date.now(), tickWaiter: null,
         opts: { headMarginMs: 3000, libSwitchMs: 300, tickGapMaxMs: 3000 }, log: () => {}, calls: [],
         waitChunk(ms) { this.calls.push(['waitChunk', ms]); return Promise.resolve(); },
@@ -28,27 +28,25 @@ function fake(chunks, over) {
 const P = Daemon.prototype;
 // 1. audioPathFor picks the chunk and sets the clock fields
 let d = fake(CH);
-let f = P.audioPathFor.call(d, 0, false);
+let f = P.audioPathFor.call(d, 0);
 assert.ok(f.endsWith('audio/000000.m4a'), f);
 assert.strictEqual(d.chunkBase, 0); assert.strictEqual(d.chunkEnd, 11925);
-assert.strictEqual(d.headFile, true); assert.strictEqual(d.head, null);
-f = P.audioPathFor.call(d, 12000, false);
+f = P.audioPathFor.call(d, 12000);
 assert.ok(f.endsWith('audio/000001.m4a'), f);
 assert.strictEqual(d.chunkBase, 11925); assert.strictEqual(d.chunkEnd, 23914);
 assert.strictEqual(P.localMs.call(d, 12000), 75);
-f = P.audioPathFor.call(d, 30000, false);
+f = P.audioPathFor.call(d, 30000);
 assert.ok(f.endsWith('audio/000002.m4a'), f);
 assert.strictEqual(P.localMs.call(d, 30000), 6086);
 // past the last chunk: clamps to the last one (seekAudio guards it)
-f = P.audioPathFor.call(d, 40000, false);
+f = P.audioPathFor.call(d, 40000);
 assert.ok(f.endsWith('audio/000002.m4a'));
 // no chunks: a placeholder path, not a crash
 d = fake([]);
-assert.ok(P.audioPathFor.call(d, 0, false).endsWith('none.m4a'));
-// non-library keeps the old names
+assert.ok(P.audioPathFor.call(d, 0).endsWith('none.m4a'));
+// non-library: the whole audio file
 d = fake(CH, { cur: { id: 'abc', dir: '/c/abc' } });
-assert.ok(P.audioPathFor.call(d, 0, true).endsWith('audio.head.m4a'));
-assert.ok(P.audioPathFor.call(d, 0, false).endsWith('audio.m4a'));
+assert.ok(P.audioPathFor.call(d, 0).endsWith('audio.m4a'));
 // 2. chunkCovers
 d = fake(CH);
 assert.strictEqual(P.chunkCovers.call(d, 29999), true);
@@ -56,7 +54,7 @@ assert.strictEqual(P.chunkCovers.call(d, 30036), false);
 assert.strictEqual(P.chunkCovers.call(fake([]), 0), false);
 // 3. onChunk: switches when the picture waits at a covered point
 // 0.1.18: waiting at chunk 0's tail (chunkEnd 11925): the next chunk's arrival switches, at its start
-d = fake(CH.slice(0, 1), { headWait: true, elapsed: 11000, chunkEnd: 11925 });
+d = fake(CH.slice(0, 1), { nextWait: true, elapsed: 11000, chunkEnd: 11925 });
 P.onChunk.call(d, d.cur, { done: true, file: '000001.m4a', start_ms: 11925, dur_ms: 11925 });
 assert.strictEqual(d.cur.chunks.length, 2);
 assert.deepStrictEqual(d.calls, [['switchToChunk']]);
@@ -64,21 +62,22 @@ assert.deepStrictEqual(d.calls, [['switchToChunk']]);
 assert.strictEqual(d.libNext, 11925, 'the next chunk starts the play');
 assert.strictEqual(d.elapsed, 11000, 'the clock is not moved by the boundary itself');
 // not covered yet (the chunk that came ends before chunkEnd): no switch
-d = fake([], { headWait: true, elapsed: 11000, chunkEnd: 11925 });
+d = fake([], { nextWait: true, elapsed: 11000, chunkEnd: 11925 });
 P.onChunk.call(d, d.cur, { done: true, file: '000000.m4a', start_ms: 0, dur_ms: 11925 });
 assert.deepStrictEqual(d.calls, []);
 // 0.1.18: the video's last chunk ended and all chunks are there: nothing to wait for or switch to
-d = fake(CH.slice(0, 1), { chunkEnd: 11925, elapsed: 11000, fullReady: true });
+d = fake(CH.slice(0, 1), { chunkEnd: 11925, elapsed: 11000 }); d.cur.allSplit = true;
 P.libBoundary.call(d);
 assert.deepStrictEqual(d.calls, []);
 // not waiting: no switch
-d = fake([], { headWait: false, elapsed: 0 });
+d = fake([], { nextWait: false, elapsed: 0 });
 P.onChunk.call(d, d.cur, { done: true, file: '000000.m4a', start_ms: 0, dur_ms: 11925 });
 assert.deepStrictEqual(d.calls, []);
 // 4. libBoundary: next chunk missing -> wait at elapsed; present -> switch
 d = fake(CH.slice(0, 1), { chunkEnd: 11925, elapsed: 11000 });
 return_(P.libBoundary.call(d)).then(() => {
-    assert.deepStrictEqual(d.calls, [['waitChunk', 11000]]);
+    assert.strictEqual(d.nextWait, true, 'the next chunk is awaited, the playback goes on');
+    assert.deepStrictEqual(d.calls, []);
     const d2 = fake(CH.slice(0, 2), { chunkEnd: 11925, elapsed: 11000 });
     return P.libBoundary.call(d2).then(() => {
         assert.deepStrictEqual(d2.calls, [['switchToChunk']]);
@@ -112,7 +111,7 @@ return_(P.libBoundary.call(d)).then(() => {
                     assert.deepStrictEqual(d6.calls, [['switchToChunk']]);
                     // the report of the chunk's end, the next one not there yet: the picture waits for it at that point
                     const d7 = fake(CH.slice(0, 2), { elapsed: 23914, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 }); d7.total = 11989;
-                    P.onChunkEnd.call(d7, 200); assert.deepStrictEqual(d7.calls, [['waitChunk', 23914]]);
+                    P.onChunkEnd.call(d7, 200); assert.strictEqual(d7.nextWait, true); assert.deepStrictEqual(d7.calls, []);
                     // an old or other chunk's end: nothing
                     const d8 = fake(CH, { elapsed: 0, chunkBase: 11925, chunkEnd: 23914, chunkRec: 200 }); d8.total = 11989;
                     P.onChunkEnd.call(d8, 100); assert.deepStrictEqual(d8.calls, []);

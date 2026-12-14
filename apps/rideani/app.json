@@ -93,11 +93,6 @@
         ],
         [
           "button",
-          "BTN_REPEAT",
-          "Repeat off"
-        ],
-        [
-          "button",
           "BTN_HIST",
           "History"
         ],
@@ -155,12 +150,6 @@
           "360p (least data)"
         ]
       ]
-    },
-    {
-      "key": "repeat",
-      "label": "Repeat: play the video again when it ends",
-      "type": "bool",
-      "default": false
     },
     {
       "key": "video_driving",

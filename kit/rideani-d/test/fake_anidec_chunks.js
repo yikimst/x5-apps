@@ -5,7 +5,7 @@
 // seek <ms> (the key record at or before ms), clock <elapsed> <mono>, pause, resume, video <0|1>, quit. Sends `ready`,
 // and `chunk_done <id>` once the last record of the open chunk is shown. Logs every line to $FAKE_ANIDEC_LOG.
 const fs = require('fs');
-const log = (s) => { if (process.env.FAKE_ANIDEC_LOG) fs.appendFileSync(process.env.FAKE_ANIDEC_LOG, s + '\n'); };
+const log = (s) => { if (process.env.FAKE_ANIDEC_LOG) fs.appendFileSync(process.env.FAKE_ANIDEC_LOG, Date.now() % 1000000 + ' ' + s + '\n'); };
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 let cur = null, next = 0, target = -1, clock = null, paused = false, frozen = 0, readyOnce = false, doneSent = false;
 let shown = [];

@@ -1518,3 +1518,32 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.140
 
 - rideani-d 0.1.140: the scaler's output is held to 800 kbit/s (CBR), as its 0.2.0 design said: the daemon and the fetcher pass `--kbps 800` (were `--kbps 0`, CQP qp28, which made 20 s chunks 22-60 MB, 5-10x the source). See kit/rideani-aniscaler/README.md 0.1.140.
+
+## 0.1.141
+
+- 라이브러리 재생에서 head/full 오디오 경로를 없앴습니다. 소리는 chunk 파일(`audio/NNNNNN.m4a`)만 씁니다. `audio.head.m4a`, `audio_head`, `audio_ready` 이벤트, `fullReady`, `onFullAudio`, `headFile`을 제거했습니다.
+- 건너뛰기로 아직 받지 않은 chunk를 고르면 플레이어를 멈추고 그 chunk가 끝날 때까지 기다립니다(`seekWait`). 그 뒤 chunk 완료 시 그 자리부터 재생합니다. 이전에는 헤드 대기(`headWait`)로 같은 동작을 했습니다.
+- 영상 마지막 chunk의 끝은 `cur.allSplit`(모든 chunk가 나뉨)으로 판단합니다. 이전 `fullReady`의 역할을 옮긴 것입니다.
+- 디스크 부족 검사 문구를 "storage nearly out"으로 바꾸고, 재시도 판단 정규식도 같이 바꿨습니다.
+- 테스트: `test_head_wait.js`를 `test_seek_wait.js`로 바꾸고, `test_chunk_files.js`, `test_chunk_logic.js`를 chunk 기준으로 고쳤습니다. 전체 하네스 중 chunk·library·seek·sync·plan·m3u8·thumb·index 테스트는 모두 통과합니다. `test/test_hls.py`와 `test_hls_ts.py`는 0.1.92 이전의 `hls_video`/`demux_video` 함수를 테스트하므로 이 변경 이전부터 실패하던 테스트입니다.
+
+## 0.1.142
+
+- 반복 재생(`loop`)과 화질 변경(`quality`) 기능을 데몬에서 뺐습니다. `CAPS`에서 `loop`를 뺐고, `loopAgain()`, `requality()`, `loop` 상태, `loop`/`quality` 명령, hello 때 반복 상태 이월을 제거했습니다.
+- 앱(`apps/rideani`)의 반복 버튼·화질 버튼·반복 설정·`ani.js`의 `loop()`/`quality()`도 같이 뺐습니다.
+- `refetch()`는 VP9 실패 시 H.264로 다시 받는 경로가 쓰므로 남겼습니다(화질 변경과 무관).
+
+## 0.1.143
+
+- A seek to a chunk that is not fetched yet now ends its wait when that chunk arrives. `onChunk` read `videoSeekPending` after the block that opens the chunk had already cleared it, so the wait-end check never ran and the picture stayed on the loading state until a timeout. The pending seek is read first now, and the sound is started once.
+- The seek log line's label `head` (left from the removed head file) is now `seekWait`.
+- `test/test_skip_synth.js`: a synthetic library (made-up video, MGYI index and audio files for 20 chunks), several skips in a row to chunks not fetched yet, with the rest arriving in the background. Counts the seek waits per skip (must be at most 1, under 1 s).
+
+## 0.1.144
+
+- A seek far ahead of the playing chunk went to the next chunk instead of its own: the check for a seek near the end of the playing chunk used that chunk's end without checking that the seek was inside it, so a seek to chunk 18 from chunk 4 started chunk 5's sound while the picture was on chunk 18. The check now needs the seek inside the playing chunk.
+- The chunk boundary waits seen in the synthetic test (`nextWait` after a skip) were the test's fake index (record count left at 0), not the daemon; the test index is fixed.
+
+## 0.1.145
+
+- A seek that ended a wait for a chunk left `stoppedAt` set to that seek, so every later seek only moved `stoppedAt` and the sound stayed put. The wait end now clears it (the sound plays from the seek).

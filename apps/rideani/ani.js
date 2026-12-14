@@ -260,9 +260,6 @@ class Model {
         // the account's own resume point (the tile's), used by the daemon when this car never played it
         return this.send(Object.assign({ cmd: 'play', id, rect, fill: !!fill }, r && r.start_s > 0 ? { at: r.start_s * 1000 } : {}, o || {}));
     }
-    /** Repeat: the service plays the video again from 0 at its end, nothing fetched again but a stream's video window
-     *  (cap loop, 0.5.8; it holds for this connection: said again on each hello). False: an older service */
-    loop(on) { return this.can('loop') ? this.send({ cmd: 'loop', on: !!on }) : false; }
     toggle() {
         if (this.state === 'playing') return this.send({ cmd: 'pause' });
         if (this.state === 'paused') return this.send({ cmd: 'resume' });
@@ -283,8 +280,6 @@ class Model {
     /** (re)load feed which (home|subs|wl); its items stay shown meanwhile */
     /** a feed with no answer after ms: an error, as for searches */
     stop() { return this.active() ? this.send({ cmd: 'stop' }) : false; }
-    /** while playing: the same video again at this quality, from where it is */
-    quality(q) { return this.active() ? this.send({ cmd: 'quality', quality: q }) : false; }
     /** fill (crop to the screen) or fit (the whole picture) for the playing video */
     fill(on) { return this.active() ? this.send({ cmd: 'fill', on: !!on }) : false; }
     /** the "Delete all downloaded videos" button: the daemon deletes every video kept but not saved as a download */
