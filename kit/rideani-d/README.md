@@ -1385,3 +1385,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 스케일러 0.1.111은 차의 libva가 받는 `vaCreateSurfaces` 인자 순서에 맞춘 래퍼를 넣습니다. 인코딩 크기는 16의 배수로 만들고 표시 크기는 그대로 둡니다.
 - 확인: 차에서 로그의 `va wrapper` 줄과 인코더 결과로 확인합니다.
+
+## 0.1.112: 스케일러 VA 래퍼 인자 수정 (차에서 미검증)
+
+- 래퍼가 차의 libva를 부를 때 인자 8개를 모두 넘깁니다. 인코딩 동작은 그대로입니다.
+- 확인: 차에서 `va wrapper` 줄과 인코더 결과로 확인합니다.

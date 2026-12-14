@@ -45,7 +45,7 @@ static std::string av_err(int rc) {
 // the 0.39 order, so this file defines vaCreateSurfaces in the 0.39 order and calls the real function in the car's order.
 // Linked into the executable, these definitions bind FFmpeg's references (no LD_PRELOAD).
 namespace {
-typedef VAStatus (*real_create_surfaces_t)(VADisplay, int, int, int, int, VASurfaceID *);
+typedef VAStatus (*real_create_surfaces_t)(VADisplay, int, int, int, int, VASurfaceID *, VASurfaceAttrib *, unsigned int);
 typedef VAStatus (*real_query_surface_attribs_t)(VADisplay, VAConfigID, VASurfaceAttrib *, unsigned int *);
 real_create_surfaces_t real_create_surfaces = nullptr;
 real_query_surface_attribs_t real_query_surface_attribs = nullptr;
@@ -73,7 +73,9 @@ extern "C" VAStatus vaCreateSurfaces(VADisplay dpy, unsigned int format, unsigne
     (void)num_attribs;
     load_real_va();
     if (!real_create_surfaces) return VA_STATUS_ERROR_OPERATION_FAILED;
-    VAStatus st = real_create_surfaces(dpy, (int)width, (int)height, (int)format, (int)num_surfaces, surfaces);
+    // all eight arguments are passed (attribs NULL, 0): the 0.1.110 probe that worked passed them too; a six-argument call
+    // left the last two to whatever the stack held, and the driver answered 14
+    VAStatus st = real_create_surfaces(dpy, (int)width, (int)height, (int)format, (int)num_surfaces, surfaces, nullptr, 0);
     if (st != VA_STATUS_SUCCESS)
         fprintf(stderr, "rideani-aniscaler: va wrapper: vaCreateSurfaces %ux%u format 0x%x: status %d (%s)\n", width, height,
                 format, (int)st, vaErrorStr(st));
