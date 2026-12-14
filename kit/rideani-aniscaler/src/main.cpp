@@ -187,6 +187,20 @@ int main(int argc, char **argv)
     if (!read_index(in_idx, fps_num, fps_den, recs, err)) { fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str()); return 1; }
     for (const Rec &r : recs)
         if (r.pos + r.size > data.size()) { fprintf(stderr, "rideani-aniscaler: index past the end of %s\n", in_path); return 1; }
+    // 0.1.139: the input chunk, to compare with the output (bytes, access units, keyframes, bitrate)
+    {
+        size_t nk = 0;
+        uint32_t t_min = 0xffffffffu, t_max = 0;
+        for (const Rec &r : recs) {
+            if (r.key) nk++;
+            if (r.pts_ms < t_min) t_min = r.pts_ms;
+            if (r.pts_ms > t_max) t_max = r.pts_ms;
+        }
+        const double dur_s = recs.empty() ? 0.0 : (double)(t_max - t_min) / 1000.0;
+        fprintf(stderr, "rideani-aniscaler: input: %zu bytes, %zu access units, %zu keyframes, %.1f s, %.0f kbit/s, mean AU %.0f bytes\n",
+                data.size(), recs.size(), nk, dur_s, dur_s > 0 ? data.size() * 8.0 / dur_s / 1000.0 : 0.0,
+                recs.empty() ? 0.0 : (double)data.size() / (double)recs.size());
+    }
 
     const auto t_start = std::chrono::steady_clock::now();
     Decoder dec;

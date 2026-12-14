@@ -395,3 +395,10 @@
   - decode warnings (first 20), and the first 5 frames (pts, corrupted flag, crop, pitch, mean luma);
   - at flush, counters: access units, decode calls, MORE_DATA, MORE_SURFACE, device busy, warnings, VPP MORE_DATA.
 - Every MSDK error now carries the status name, not only the number.
+
+## 0.1.139
+
+- Decoder: VPP runs asynchronously into a ring of 4 NV12 pictures (was one picture, synchronised after every frame). The sync is taken in submission order; a picture is copied into the encoder's buffer and handed on then. Why: VPP wall time was 3.4 to 4.1 s per chunk with about half of that CPU, so the decoder waited for VPP each frame. The pool has 4 more surfaces so decode can run ahead of VPP.
+- Decoder: stop() waits for pictures still in VPP before the session closes; flush() delivers them first.
+- main.cpp: an input line per chunk: bytes, access units, keyframes, duration, bitrate, mean access unit size. Compare with the output line (bytes, frames, bitrate).
+- Not verified: that MSDK keeps an input surface locked while VPP still reads it (the decode loop picks only unlocked surfaces). Check the frame lines and the luma of the first frames.

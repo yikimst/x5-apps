@@ -1510,3 +1510,7 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.138
 
 - rideani-aniscaler 0.1.138: decoder log of the Media SDK status (session version, stream info, surfaces, init statuses, first decode calls, warnings, counters). No change to the output. See kit/rideani-aniscaler/README.md 0.1.138.
+
+## 0.1.139
+
+- rideani-aniscaler 0.1.139: VPP runs asynchronously (4 pictures in flight) to cut the scaling time; a per-chunk input line for comparison with the output. See kit/rideani-aniscaler/README.md 0.1.139.

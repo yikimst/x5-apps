@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <deque>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -154,8 +155,19 @@ struct Decoder::State {
     mfxExtBuffer *dec_ext[1], *vpp_ext[1];
     std::vector<mfxFrameSurface1> pool;        // decoder output = VPP input; MSDK owns the memory
     std::vector<mfxFrameSurface1 *> pool_ptrs;
-    mfxFrameSurface1 vout;                     // VPP output, system memory (one: each run is synchronised)
-    std::vector<uint8_t> vout_mem;
+    // 0.1.139: VPP output ring. VPP runs asynchronously into kVppDepth system-memory pictures; a picture is
+    // finished (waited, copied, handed on) in submission order, so a slot is reused only after it was delivered.
+    static constexpr int kVppDepth = 4;
+    mfxFrameSurface1 vout[kVppDepth];
+    std::vector<uint8_t> vout_mem[kVppDepth];
+    struct Pending {
+        mfxSyncPoint sync;
+        int slot;
+        int64_t pts_ms;
+        uint16_t corrupted;
+    };
+    std::deque<Pending> inflight;
+    int next_slot = 0;
     uint32_t pitch = 0;
     mfxU16 crop_x = 0, crop_y = 0, crop_w = 0, crop_h = 0;   // the source rect VPP reads
 
@@ -169,6 +181,8 @@ struct Decoder::State {
     void stop();
     bool decode(const uint8_t *data, size_t len, int64_t pts_ms, const Decoder::FrameSink &cb, std::string *err);
     bool convert(mfxFrameSurface1 *in, const Decoder::FrameSink &cb, std::string *err);
+    bool finish_one(const Decoder::FrameSink &cb, std::string *err);
+    bool finish_all(const Decoder::FrameSink &cb, std::string *err);
     void release()
     {
         stop();
@@ -294,7 +308,7 @@ bool Decoder::State::start(const uint8_t *data, size_t len, std::string *err)
     if (sts < MFX_ERR_NONE) return fail(err, mfx_error("MFXVideoDECODE_QueryIOSurf", sts));
     sts = MFXVideoVPP_QueryIOSurf(session, &vpp, vpp_req);
     if (sts < MFX_ERR_NONE) return fail(err, mfx_error("MFXVideoVPP_QueryIOSurf", sts));
-    const mfxU16 n = (mfxU16)(dec_req.NumFrameSuggested + vpp_req[0].NumFrameSuggested);
+    const mfxU16 n = (mfxU16)(dec_req.NumFrameSuggested + vpp_req[0].NumFrameSuggested + kVppDepth);   // 0.1.139: + VPP in flight
     fprintf(stderr, "rideani-aniscaler: decoder: surfaces: decode suggests %u, VPP in suggests %u, pool %u\n",
             (unsigned)dec_req.NumFrameSuggested, (unsigned)vpp_req[0].NumFrameSuggested, (unsigned)n);
 
@@ -339,14 +353,18 @@ bool Decoder::State::start(const uint8_t *data, size_t len, std::string *err)
         return fail(err, mfx_error("MFXVideoVPP_Init", sts));
     }
 
-    // One output surface: each VPP run is synchronised before the next. NV12 = Y plane, then interleaved UV at half height.
-    memset(&vout, 0, sizeof vout);
-    vout.Info = out;
+    // NV12 pictures: Y plane, then interleaved UV at half height. 0.1.139: kVppDepth of them (see State)
     pitch = out.Width;
-    vout_mem.assign((size_t)pitch * out.Height * 3 / 2, 0);
-    vout.Data.Y = vout_mem.data();
-    vout.Data.UV = vout.Data.Y + (size_t)pitch * out.Height;
-    vout.Data.Pitch = (mfxU16)pitch;
+    for (int k = 0; k < kVppDepth; k++) {
+        memset(&vout[k], 0, sizeof vout[k]);
+        vout[k].Info = out;
+        vout_mem[k].assign((size_t)pitch * out.Height * 3 / 2, 0);
+        vout[k].Data.Y = vout_mem[k].data();
+        vout[k].Data.UV = vout[k].Data.Y + (size_t)pitch * out.Height;
+        vout[k].Data.Pitch = (mfxU16)pitch;
+    }
+    inflight.clear();
+    next_slot = 0;
     running = true;
     fprintf(stderr, "rideani-aniscaler: decoder: MSDK decode %ux%u (crop %u,%u %ux%u) -> VPP NV12 %ux%u (surface %u, pool %u)\n",
             (unsigned)in.Width, (unsigned)in.Height, (unsigned)crop_x, (unsigned)crop_y, (unsigned)crop_w, (unsigned)crop_h, out_w, out_h,
@@ -356,6 +374,10 @@ bool Decoder::State::start(const uint8_t *data, size_t len, std::string *err)
 
 void Decoder::State::stop()
 {
+    // 0.1.139: pictures still in VPP are waited for before the session closes (not delivered: flush() delivers first)
+    if (session)
+        for (const Pending &p : inflight) MFXVideoCORE_SyncOperation(session, p.sync, kSyncTimeoutMs);
+    inflight.clear();
     if (running) {
         MFXVideoDECODE_Close(session);
         MFXVideoVPP_Close(session);
@@ -435,28 +457,13 @@ bool Decoder::State::decode(const uint8_t *data, size_t len, int64_t pts, const 
 
 // Runs VPP on a decoded surface, copies the NV12 picture into the encoder's buffer and hands it to the sink.
 // The VPP task depends on the decode task in the same session, so waiting for VPP waits for both.
-bool Decoder::State::convert(mfxFrameSurface1 *in, const Decoder::FrameSink &cb, std::string *err)
+// 0.1.139: hands on the oldest picture in VPP: waits for its sync point, copies it into the encoder's buffer, calls the sink
+bool Decoder::State::finish_one(const Decoder::FrameSink &cb, std::string *err)
 {
-    in->Info.CropX = crop_x;
-    in->Info.CropY = crop_y;
-    in->Info.CropW = crop_w;
-    in->Info.CropH = crop_h;
-    mfxSyncPoint sync = nullptr;
-    mfxStatus sts;
-    int busy = 0;
+    const Pending p = inflight.front();
+    inflight.pop_front();
     const double t0 = now_ms(), c0 = cpu_ms();
-    while ((sts = MFXVideoVPP_RunFrameVPPAsync(session, in, &vout, nullptr, &sync)) == MFX_WRN_DEVICE_BUSY) {
-        if (++busy > kBusyRetries) return fail(err, mfx_error("MFXVideoVPP_RunFrameVPPAsync", sts));
-        usleep(1000);
-    }
-    if (sts == MFX_ERR_MORE_DATA) {   // VPP holds the input for a later output
-        n_vpp_more++;
-        return true;
-    }
-    if (sts < MFX_ERR_NONE) return fail(err, mfx_error("MFXVideoVPP_RunFrameVPPAsync", sts));
-    // 0.1.136: no sync point is an error, not a silent drop: the sink's time queue would then be one frame short.
-    if (!sync) return fail(err, "VPP returned no sync point for a frame");
-    sts = MFXVideoCORE_SyncOperation(session, sync, kSyncTimeoutMs);
+    mfxStatus sts = MFXVideoCORE_SyncOperation(session, p.sync, kSyncTimeoutMs);
     t_vpp += now_ms() - t0;
     c_vpp += cpu_ms() - c0;
     if (sts != MFX_ERR_NONE) return fail(err, mfx_error("MFXVideoCORE_SyncOperation", sts));
@@ -466,9 +473,10 @@ bool Decoder::State::convert(mfxFrameSurface1 *in, const Decoder::FrameSink &cb,
     uint32_t npitch = 0;
     if (!buffers(&y, &uv, &npitch)) return fail(err, "no encoder buffer for the frame");
     const uint32_t w = out_w, h = out_h;
+    const mfxFrameSurface1 &o = vout[p.slot];
     const double tc0 = now_ms();
-    for (uint32_t r = 0; r < h; r++) memcpy(y + (size_t)r * npitch, vout.Data.Y + (size_t)r * pitch, w);
-    for (uint32_t r = 0; r < h / 2; r++) memcpy(uv + (size_t)r * npitch, vout.Data.UV + (size_t)r * pitch, w);
+    for (uint32_t r = 0; r < h; r++) memcpy(y + (size_t)r * npitch, o.Data.Y + (size_t)r * pitch, w);
+    for (uint32_t r = 0; r < h / 2; r++) memcpy(uv + (size_t)r * npitch, o.Data.UV + (size_t)r * pitch, w);
     t_copy += now_ms() - tc0;
     if (frames % 60 == 0)
         fprintf(stderr, "rideani-aniscaler: diag luma OUT frame %d: %.1f (%ux%u)\n", frames,
@@ -477,8 +485,8 @@ bool Decoder::State::convert(mfxFrameSurface1 *in, const Decoder::FrameSink &cb,
     VideoFrame vf;
     vf.w = w;
     vf.h = h;
-    vf.corrupted = in->Data.Corrupted;
-    vf.pts_ms = ts_ms(in->Data.TimeStamp);
+    vf.corrupted = p.corrupted;
+    vf.pts_ms = p.pts_ms;
     vf.y = y;
     vf.uv = uv;
     vf.pitch = npitch;
@@ -490,6 +498,45 @@ bool Decoder::State::convert(mfxFrameSurface1 *in, const Decoder::FrameSink &cb,
     cb(vf);
     t_cb += now_ms() - tk0;
     frames++;
+    return true;
+}
+
+bool Decoder::State::finish_all(const Decoder::FrameSink &cb, std::string *err)
+{
+    while (!inflight.empty())
+        if (!finish_one(cb, err)) return false;
+    return true;
+}
+
+// Runs VPP on a decoded surface into the next picture of the ring (asynchronously). The VPP task depends on the decode
+// task in the same session. When the ring is full, the oldest picture is finished first, so its slot is free.
+bool Decoder::State::convert(mfxFrameSurface1 *in, const Decoder::FrameSink &cb, std::string *err)
+{
+    if ((int)inflight.size() >= kVppDepth && !finish_one(cb, err)) return false;
+    const int k = next_slot;
+    in->Info.CropX = crop_x;
+    in->Info.CropY = crop_y;
+    in->Info.CropW = crop_w;
+    in->Info.CropH = crop_h;
+    mfxSyncPoint sync = nullptr;
+    mfxStatus sts;
+    int busy = 0;
+    const double t0 = now_ms(), c0 = cpu_ms();
+    while ((sts = MFXVideoVPP_RunFrameVPPAsync(session, in, &vout[k], nullptr, &sync)) == MFX_WRN_DEVICE_BUSY) {
+        if (++busy > kBusyRetries) return fail(err, mfx_error("MFXVideoVPP_RunFrameVPPAsync", sts));
+        usleep(1000);
+    }
+    t_vpp += now_ms() - t0;
+    c_vpp += cpu_ms() - c0;
+    if (sts == MFX_ERR_MORE_DATA) {   // VPP holds the input for a later output
+        n_vpp_more++;
+        return true;
+    }
+    if (sts < MFX_ERR_NONE) return fail(err, mfx_error("MFXVideoVPP_RunFrameVPPAsync", sts));
+    // 0.1.136: no sync point is an error, not a silent drop: the sink's time queue would then be one frame short.
+    if (!sync) return fail(err, "VPP returned no sync point for a frame");
+    inflight.push_back(Pending{sync, k, ts_ms(in->Data.TimeStamp), in->Data.Corrupted});
+    next_slot = (k + 1) % kVppDepth;
     return true;
 }
 
@@ -575,6 +622,8 @@ void Decoder::flush(const FrameSink &cb)
     State &s = *s_;
     std::string err;
     if (s.running && !s.decode(nullptr, 0, -1, cb, &err))
+        fprintf(stderr, "rideani-aniscaler: decoder flush: %s\n", err.c_str());
+    if (s.running && !s.finish_all(cb, &err))   // 0.1.139: the pictures still in VPP
         fprintf(stderr, "rideani-aniscaler: decoder flush: %s\n", err.c_str());
     s.stop();
     fprintf(stderr,
