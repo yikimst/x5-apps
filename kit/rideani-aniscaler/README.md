@@ -234,3 +234,9 @@
 - 0.1.116 차 로그(CBJNX6GP): `av_hwdevice_ctx_create (QSV) failed: rc -12`. 디코더 첫 단계에서 실패했습니다.
 - 이번 빌드: 장치 경로를 `/dev/dri/renderD128`로 명시하고, FFmpeg의 자세한 로그를 stderr로 남깁니다.
 - 0.1.117 갱신: 장치를 VA-API(`/dev/dri/renderD128`)로 먼저 만들고, 거기서 QSV를 `av_hwdevice_ctx_create_derived`로 파생합니다. 로그 레벨은 DEBUG입니다. 실패하면 `VA-API` 또는 `QSV from VA-API` 중 어느 단계인지 로그에 나옵니다.
+
+## 0.1.118: VA 디스플레이를 직접 만들어 VA-API 장치에 넣음 (차에서 미검증)
+
+- 0.1.117 차 로그(VU46Y9JS): FFmpeg이 `/dev/dri/renderD128`를 열 때 `No VA display found`(rc -22)로 실패했습니다. FFmpeg 내부 열기가 차에서 안 됩니다.
+- 0.1.107에서 차의 `vaGetDisplayDRM(fd)` + `vaInitialize`는 성공했습니다. 이번 빌드는 같은 방법으로 디스플레이를 만들어 `AVVAAPIDeviceContext.display`에 넣고, 그 장치에서 QSV를 파생합니다.
+- 확인: 차에서 `vaInitialize ok` 줄과 `h264_qsv`/`vpp_qsv` 줄, 인코더 결과를 봅니다.

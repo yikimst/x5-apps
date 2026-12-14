@@ -2,9 +2,12 @@
 // rideani-aniscaler: decoder on FFmpeg (0.1.115): h264_qsv -> vpp_qsv (scale to out_w x out_h, NV12) -> system NV12 copy.
 #include "scale_decoder.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <unistd.h>
 #include <utility>
 
 extern "C" {
@@ -17,8 +20,13 @@ extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/log.h>
 #include <libavutil/mem.h>
+#include <libavutil/hwcontext_vaapi.h>
 #include <libavutil/pixfmt.h>
+#include <va/va.h>
 }
+
+// libva-drm (the car has libva-drm.so.1; va_drm.h is not in the header set)
+extern "C" void *vaGetDisplayDRM(int fd);
 
 namespace woc {
 
@@ -32,6 +40,7 @@ std::string av_err(int rc) {
 
 struct Decoder::State {
     AVBufferRef *dev = nullptr;
+    int fd = -1;   // the render node the VA display is on
     AVCodecContext *dc = nullptr;
     AVFilterGraph *graph = nullptr;
     AVFilterContext *src = nullptr, *sink = nullptr;
@@ -51,6 +60,7 @@ struct Decoder::State {
         av_frame_free(&vpp_frame);
         av_frame_free(&sys);
         if (dev) av_buffer_unref(&dev);
+        if (fd >= 0) { ::close(fd); fd = -1; }
     }
 };
 
@@ -67,13 +77,42 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
         if (err) *err = "output size must be even and non-zero";
         return false;
     }
-    // 0.1.117: FFmpeg's own messages (DEBUG) on stderr for this step; the QSV device is derived from a VA-API device
-    // on the render node (FFmpeg's Linux QSV path), so the failing step is named in the log
+    // 0.1.118: the VA display made here (vaGetDisplayDRM + vaInitialize, the path that worked on the car in 0.1.107), put into
+    // FFmpeg's VA-API device; the QSV device is derived from it. FFmpeg's own render-node open failed on the car (0.1.117).
     av_log_set_level(AV_LOG_DEBUG);
-    AVBufferRef *vdev = nullptr;
-    int rc = av_hwdevice_ctx_create(&vdev, AV_HWDEVICE_TYPE_VAAPI, "/dev/dri/renderD128", nullptr, 0);
+    s.fd = ::open("/dev/dri/renderD128", O_RDWR);
+    if (s.fd < 0) {
+        if (err) *err = std::string("open /dev/dri/renderD128 failed: errno ") + std::to_string(errno) + " (" + strerror(errno) + ")";
+        s.free_all();
+        return false;
+    }
+    VADisplay va = vaGetDisplayDRM(s.fd);
+    if (!va) {
+        if (err) *err = "vaGetDisplayDRM returned NULL";
+        s.free_all();
+        return false;
+    }
+    int vmaj = 0, vmin = 0;
+    VAStatus vs = vaInitialize(va, &vmaj, &vmin);
+    if (vs != VA_STATUS_SUCCESS) {
+        if (err) *err = "vaInitialize status " + std::to_string((int)vs) + " (" + vaErrorStr(vs) + ")";
+        s.free_all();
+        return false;
+    }
+    fprintf(stderr, "rideani-aniscaler: decoder: vaInitialize ok, VA-API %d.%d, vendor \"%s\"\n", vmaj, vmin,
+            vaQueryVendorString(va) ? vaQueryVendorString(va) : "(none)");
+    AVBufferRef *vdev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_VAAPI);
+    if (!vdev) {
+        if (err) *err = "av_hwdevice_ctx_alloc (VA-API) returned NULL";
+        s.free_all();
+        return false;
+    }
+    AVVAAPIDeviceContext *hc = (AVVAAPIDeviceContext *)((AVHWDeviceContext *)vdev->data)->hwctx;
+    hc->display = va;
+    int rc = av_hwdevice_ctx_init(vdev);
     if (rc < 0) {
-        if (err) *err = "av_hwdevice_ctx_create (VA-API) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        if (err) *err = "av_hwdevice_ctx_init (VA-API) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        av_buffer_unref(&vdev);
         s.free_all();
         return false;
     }

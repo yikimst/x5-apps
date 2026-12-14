@@ -1418,3 +1418,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 0.1.116 차 로그(CBJNX6GP): `av_hwdevice_ctx_create (QSV) failed: rc -12`. 디코더 첫 단계에서 실패해서 디코드까지 가지 못했습니다.
 - 이번 빌드: 장치 경로를 `/dev/dri/renderD128`로 명시하고, FFmpeg의 자세한 로그(AV_LOG_VERBOSE)를 stderr로 남깁니다. FFmpeg이 실패 이유를 찍으면 로그에 그 줄이 보입니다.
 - 0.1.117 갱신: 스케일러 장치를 VA-API에서 먼저 만들고 QSV를 파생합니다. 실패 단계가 로그에 나옵니다.
+
+## 0.1.118: 스케일러의 VA 디스플레이를 직접 만듦 (차에서 미검증)
+
+- FFmpeg의 장치 열기가 차에서 `No VA display found`로 실패해서, 스케일러가 VA 디스플레이를 직접 만들어 넘깁니다.
+- 확인: 차에서 `vaInitialize ok` 줄과 인코더 결과를 봅니다.
