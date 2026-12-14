@@ -116,7 +116,22 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
         s.free_all();
         return false;
     }
+    // 0.1.119 diagnostics: -12 (ENOMEM) from the derive call. Log each step so the failing one is visible.
+    {
+        AVBufferRef *probe = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_QSV);
+        fprintf(stderr, "rideani-aniscaler: decoder: diag: av_hwdevice_ctx_alloc(QSV) %s\n", probe ? "ok" : "returned NULL");
+        if (probe) {
+            av_buffer_unref(&probe);
+        }
+        AVBufferRef *ref2 = av_buffer_ref(vdev);
+        fprintf(stderr, "rideani-aniscaler: decoder: diag: av_buffer_ref(VA-API device) %s\n", ref2 ? "ok" : "returned NULL");
+        if (ref2) {
+            av_buffer_unref(&ref2);
+        }
+        fprintf(stderr, "rideani-aniscaler: decoder: diag: calling av_hwdevice_ctx_create_derived(QSV from VA-API)\n");
+    }
     rc = av_hwdevice_ctx_create_derived(&s.dev, AV_HWDEVICE_TYPE_QSV, vdev, 0);
+    fprintf(stderr, "rideani-aniscaler: decoder: diag: av_hwdevice_ctx_create_derived returned rc %d (%s)\n", rc, rc < 0 ? av_err(rc).c_str() : "ok");
     av_buffer_unref(&vdev);   // the derived context keeps its own reference
     if (rc < 0) {
         if (err) *err = "av_hwdevice_ctx_create_derived (QSV from VA-API) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";

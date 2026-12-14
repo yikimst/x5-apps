@@ -240,3 +240,18 @@
 - 0.1.117 차 로그(VU46Y9JS): FFmpeg이 `/dev/dri/renderD128`를 열 때 `No VA display found`(rc -22)로 실패했습니다. FFmpeg 내부 열기가 차에서 안 됩니다.
 - 0.1.107에서 차의 `vaGetDisplayDRM(fd)` + `vaInitialize`는 성공했습니다. 이번 빌드는 같은 방법으로 디스플레이를 만들어 `AVVAAPIDeviceContext.display`에 넣고, 그 장치에서 QSV를 파생합니다.
 - 확인: 차에서 `vaInitialize ok` 줄과 `h264_qsv`/`vpp_qsv` 줄, 인코더 결과를 봅니다.
+
+## 0.1.119: QSV 파생 실패 단계 진단 로그 (차에서 미검증)
+
+- 0.1.118 차 로그(GPHLWAJH): VA-API 장치는 성공, `av_hwdevice_ctx_create_derived(QSV from VA-API)`가 rc -12(ENOMEM)로 실패했습니다.
+- FFmpeg 4.4.2 소스 확인: MFX 실패는 `AVERROR_UNKNOWN`으로 반환되므로 -12는 MFX 상태 코드가 아닙니다. `av_hwdevice_ctx_create_derived_opts`의 메모리 할당 경로에서 나옵니다.
+- 이번 빌드는 코드 동작을 바꾸지 않고, 단계별 로그만 추가합니다: `av_hwdevice_ctx_alloc(QSV)` 결과, `av_buffer_ref(VA-API 장치)` 결과, derive 호출 전후 rc.
+- 확인: 차에서 `diag:` 줄 세 개를 보고, 어느 단계에서 NULL/-12가 나오는지 확인합니다.
+- 원인 확인: `ffmpeg/build/ffmpeg-root`의 `libavutil.a`, `libavcodec.a`, `libavfilter.a`에 QSV 심볼(`ff_hwcontext_type_qsv`, `ff_h264_qsv_encoder`, `ff_vf_vpp_qsv`)이 없습니다. `ffmpeg-4.4.2-broken/config.h`에 `CONFIG_QSV 0`, `CONFIG_LIBMFX 0`이 있습니다. 즉 차에서 받은 FFmpeg은 QSV 없이 빌드된 오래된 결과물입니다.
+- 따라서 `av_hwdevice_ctx_alloc(QSV)`가 NULL을 반환하고, 파생 래퍼가 이를 -12로 돌려줬습니다. OOM이 아닙니다.
+- `ffmpeg/build.sh`: 설정 전에 기존 트리를 `make distclean`으로 정리하고, 빌드 뒤에 QSV 심볼 세 개를 검사해 없으면 실패하도록 했습니다.
+- `build.sh`: 기존 `ffmpeg-root`에 QSV 심볼이 없으면 FFmpeg을 다시 빌드합니다. 이전에는 `libavfilter.a`만 있으면 건너뛰었습니다.
+- 확인: 빌드 로그에 `QSV symbols present` 줄이 나와야 합니다. 차에서는 `diag:` 줄의 alloc 결과가 ok가 되어야 합니다.
+- 빌드 수정 (FFmpeg 빌드 중 `va/va_drm.h` 없음): FFmpeg `libavcodec/qsv_internal.h`가 `<va/va_drm.h>`를 include하는데, 벤더링된 libva 1.7.3 헤더에 이 파일이 없었습니다. `third_party/libva-1.7.3/va/va_drm.h`를 추가했습니다(`vaGetDisplayDRM` 선언만 있음, 스케일러의 선언과 호환).
+- 링크 수정 (FFmpeg 빌드 성공 후 `MFXVideoUSER_Load` 미정의): FFmpeg `qsv.o`가 `MFXVideoUSER_Load`를 참조하는데, 차 libmfxhw64 심볼 목록에 없어 링크가 실패했습니다. `qsv_load_plugins()`는 `load_plugins` 옵션이 있을 때만 호출되므로 이 빌드에서는 호출되지 않습니다. `src/mfx_user_stub.cpp`에 실행 파일 쪽 정의(MFX_ERR_UNSUPPORTED를 반환)를 넣어 링크를 맞췄습니다.
+- 확인: 차에서 스케일러가 기동하는지(`undefined symbol` 오류가 없는지)와 `h264_qsv opened` 줄을 봅니다.

@@ -27,9 +27,13 @@ $(T)/scale_decoder.o: src/scale_decoder.cpp src/scale_decoder.h | $(T)
 $(T)/nal_reader.o: $(ANIDEC)/src/nal_reader.cpp | $(T)
 	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -c $< -o $@
 
-$(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o
+# 0.1.119: MFXVideoUSER_Load is referenced by FFmpeg's qsv.o but is not in the car's libmfx export list; see the file
+$(T)/mfx_user_stub.o: src/mfx_user_stub.cpp | $(T)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o \
+$(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o $(T)/mfx_user_stub.o
+
+	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o $(T)/mfx_user_stub.o \
 		-static-libstdc++ -static-libgcc -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -ldl \
 		$(FFMPEG)/lib/libavfilter.a $(FFMPEG)/lib/libavcodec.a $(FFMPEG)/lib/libavutil.a \
 		$(STUBS)/libmfxhw64.so $(STUBS)/libva.so.1 $(STUBS)/libva-drm.so.1 -lm -lpthread

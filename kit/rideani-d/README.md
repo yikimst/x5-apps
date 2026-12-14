@@ -1423,3 +1423,9 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - FFmpeg의 장치 열기가 차에서 `No VA display found`로 실패해서, 스케일러가 VA 디스플레이를 직접 만들어 넘깁니다.
 - 확인: 차에서 `vaInitialize ok` 줄과 인코더 결과를 봅니다.
+
+## 0.1.119: QSV 파생 실패 단계 진단 로그 (차에서 미검증)
+
+- 스케일러 쪽 변경: 디코더 init에서 QSV 파생 전후의 단계별 진단 로그(`diag:`)를 추가했습니다. 동작은 0.1.118과 같습니다.
+- 확인: 차 로그에서 `diag:` 줄로 -12가 나는 단계를 확인합니다.
+- 원인: 0.1.118 차 바이너리의 FFmpeg에는 QSV 코드가 없었습니다(`CONFIG_QSV 0`). 빌드 스크립트가 기존 FFmpeg을 재사용해서 생긴 문제입니다. 0.1.119에서 빌드 스크립트가 QSV 심볼을 검사하고, 없으면 FFmpeg을 다시 빌드합니다.

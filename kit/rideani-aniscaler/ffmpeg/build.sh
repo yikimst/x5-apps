@@ -56,6 +56,8 @@ run -w /k/rideani-aniscaler/ffmpeg "$fimg" sh -c "
   set -eu
   export PKG_CONFIG_PATH=/k/rideani-aniscaler/ffmpeg/build/linkstub
   cd /k/rideani-aniscaler/ffmpeg/src/ffmpeg-$VER
+  # 0.1.119: a tree configured by an older run keeps its old config; clean it so the flags below take effect
+  if [ -f config.mak ]; then make distclean; fi
   ./configure --prefix=/k/rideani-aniscaler/ffmpeg/build/ffmpeg-root \
     --enable-static --disable-shared --enable-pic \
     --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect \
@@ -74,4 +76,11 @@ run -w /k/rideani-aniscaler/ffmpeg "$fimg" sh -c "
 "
 echo "[7/7] check output"
 test -f "$here/build/ffmpeg-root/lib/libavfilter.a" || { echo "build.sh: no libavfilter.a" >&2; exit 1; }
+# 0.1.119: the 0.1.118 car build linked an FFmpeg with no QSV code (CONFIG_QSV 0); fail here instead of at run time
+L="$here/build/ffmpeg-root/lib"
+for pair in "libavutil.a:ff_hwcontext_type_qsv" "libavcodec.a:ff_h264_qsv_encoder" "libavfilter.a:ff_vf_vpp_qsv"; do
+  f=${pair%%:*}; sym=${pair#*:}
+  grep -a -q "$sym" "$L/$f" || { echo "build.sh: $f has no $sym (QSV missing from this FFmpeg build)" >&2; exit 1; }
+done
+echo "      QSV symbols present in libavutil.a, libavcodec.a, libavfilter.a"
 echo "built $here/build/ffmpeg-root (static libavcodec/libavfilter/libavutil with h264_qsv and vpp_qsv)"
