@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.145';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.146';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-13';
@@ -2435,13 +2435,13 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         this.preparing = id;
         this.fetchedMs = stream ? startMs : 0;
         if (stream) { c.stream = true; c.lowMs = startMs; c.fedMax = startMs; }
-        let done = false, started = again, err = null, anidecAgain = again;
+        let done = false, started = again, err = null, anidecAgain = again, soundReady = again;   // 0.1.146: the start waits for the first sound chunk
         const pct = (p) => {
             p = Math.min(99, Math.max(this.pct, Math.round(p)));
             if (p !== this.pct && this.state === 'preparing') { this.pct = p; this.sendState(); }
         };
         const check = () => {
-            if (!started && (done || this.fetchedMs >= (c.lowMs || 0) + this.opts.startVideoMs)) { started = true; resolve(null); }
+            if (!started && soundReady && (done || this.fetchedMs >= (c.lowMs || 0) + this.opts.startVideoMs)) { started = true; resolve(null); }
         };
         const end = (why) => {
             if (child === this.fetcher) {
@@ -2493,6 +2493,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 this.onPlan(c, m);
             } else if (m.ev === 'chunk') {   // 0.1.15: a sound chunk of a library video is ready
                 this.onChunk(c, m);
+                if (Number(m.n) === 0 || Number(m.start_ms) === 0) { soundReady = true; check(); }   // 0.1.146: the first sound chunk is there
             } else if (m.ev === 'trim') {
                 c.trimMs = Number(m.ms) || 0;
             } else if (m.ev === 'net') {

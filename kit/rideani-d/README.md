@@ -1547,3 +1547,7 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.145
 
 - A seek that ended a wait for a chunk left `stoppedAt` set to that seek, so every later seek only moved `stoppedAt` and the sound stayed put. The wait end now clears it (the sound plays from the seek).
+
+## 0.1.146
+
+- 재생이 첫 소리 청크(`audio/000000.m4a`)가 없는 채 시작했습니다. 0.1.141에서 `audio_head`/`audio_ready` 신호를 없애면서, 시작 조건이 영상 6초만 보게 되었습니다. 이제 첫 소리 청크가 나와야 시작합니다. 차 로그에서 `audio: 000000.m4a (? B)` 뒤 `ITEM_UNPLAYABLE`로 실패했습니다.
