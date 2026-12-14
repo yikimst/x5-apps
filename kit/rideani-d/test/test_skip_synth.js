@@ -130,6 +130,10 @@ function fetchFrom(from) {
     console.log(JSON.stringify(results));
     console.log('fetch starts: ' + JSON.stringify(fetchStarts));
     console.log('skip log: ' + logs.filter((m) => /^seek |chunk not done|waiting for its chunk|onChunk|chunk_done/.test(m)).slice(0, 20).join(' | '));
+    // every wait for a chunk pauses anidec; its end must send resume (the picture plays on)
+    const fl = fs.readFileSync(process.env.FAKE_ANIDEC_LOG, 'utf8').split('\n').filter((l) => / in (pause|resume)$/.test(l)).map((l) => l.split(' ').pop());
+    const lastPause = fl.lastIndexOf('pause'), lastResume = fl.lastIndexOf('resume');
+    assert.ok(lastPause < 0 || lastResume > lastPause, 'anidec was paused after the last skip and never resumed (picture stuck)');
     for (const r of results) {
         assert.ok(r.reached, 'skip to chunk ' + r.target + ' did not reach its point');
         assert.ok(r.seekWaits <= 1, 'skip to chunk ' + r.target + ' showed ' + r.seekWaits + ' seek waits (loading twice)');

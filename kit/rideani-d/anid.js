@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.146';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.148';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-13';
@@ -2167,6 +2167,7 @@ Daemon.prototype.onChunk = function (c, m) {
     if (this.cur === c && isLib(c.id) && this.seekWait && waitAt !== null && waitAt !== undefined && this.chunkCovers(waitAt)) {
         this.log('chunk ' + (k.n !== undefined ? k.n : '?') + ' done: the wait at ' + waitAt + ' ends, sound plays from there');
         this.seekWait = false; this.stoppedAt = null; this.lastTickAt = Date.now();   // 0.1.145: playing now: no stop left for later seeks to move
+        if (!this.paused) this.toYtdec('resume');   // 0.1.148: the wait paused anidec (waitChunk): the picture plays on from here
         this.checkBuffering();
         if (!opened) this.seekAudio(waitAt).catch((e) => this.log('chunk: ' + e));
     }

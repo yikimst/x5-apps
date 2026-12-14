@@ -1551,3 +1551,12 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.146
 
 - 재생이 첫 소리 청크(`audio/000000.m4a`)가 없는 채 시작했습니다. 0.1.141에서 `audio_head`/`audio_ready` 신호를 없애면서, 시작 조건이 영상 6초만 보게 되었습니다. 이제 첫 소리 청크가 나와야 시작합니다. 차 로그에서 `audio: 000000.m4a (? B)` 뒤 `ITEM_UNPLAYABLE`로 실패했습니다.
+
+## 0.1.147
+
+- 테스트 추가: `test/test_start_sound.js`. 재생 시작이 첫 소리 청크보다 먼저 나오면 실패합니다. 0.1.145 코드에서는 시작 32 ms, 첫 소리 청크 1535 ms로 실패하고, 0.1.146 이후에는 통과합니다. 가짜 fetcher는 `test/fake_fetch_sound.js`입니다.
+- 코드 변경은 없고 버전만 올렸습니다.
+
+## 0.1.148
+
+- 건너뛰기 뒤 영상이 멈춘 채 있었습니다. `waitChunk`가 anidec에 `pause`를 보내는데, 0.1.143부터 도는 대기 끝 처리(`onChunk`)가 `seekWait`만 풀고 anidec에 `resume`을 보내지 않았습니다. 이제 대기가 끝나면 일시정지 상태가 아니면 `resume`을 보냅니다. 데몬 상태는 재생 중인데 화면은 멈춰 있던 증상입니다.
