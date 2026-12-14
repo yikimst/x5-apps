@@ -15,6 +15,7 @@ extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/log.h>
 #include <libavutil/mem.h>
 #include <libavutil/pixfmt.h>
 }
@@ -66,9 +67,20 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
         if (err) *err = "output size must be even and non-zero";
         return false;
     }
-    int rc = av_hwdevice_ctx_create(&s.dev, AV_HWDEVICE_TYPE_QSV, nullptr, nullptr, 0);
+    // 0.1.117: FFmpeg's own messages (DEBUG) on stderr for this step; the QSV device is derived from a VA-API device
+    // on the render node (FFmpeg's Linux QSV path), so the failing step is named in the log
+    av_log_set_level(AV_LOG_DEBUG);
+    AVBufferRef *vdev = nullptr;
+    int rc = av_hwdevice_ctx_create(&vdev, AV_HWDEVICE_TYPE_VAAPI, "/dev/dri/renderD128", nullptr, 0);
     if (rc < 0) {
-        if (err) *err = "av_hwdevice_ctx_create (QSV) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        if (err) *err = "av_hwdevice_ctx_create (VA-API) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        s.free_all();
+        return false;
+    }
+    rc = av_hwdevice_ctx_create_derived(&s.dev, AV_HWDEVICE_TYPE_QSV, vdev, 0);
+    av_buffer_unref(&vdev);   // the derived context keeps its own reference
+    if (rc < 0) {
+        if (err) *err = "av_hwdevice_ctx_create_derived (QSV from VA-API) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
         s.free_all();
         return false;
     }

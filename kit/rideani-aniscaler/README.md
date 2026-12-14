@@ -228,3 +228,9 @@
 - 인코더: CQP는 `qscale` 코덱 플래그와 `global_quality` 28로 설정합니다(플래그가 없으면 `global_quality`는 ICQ를 고릅니다).
 - 빌드: 스텁 라이브러리를 정적 FFmpeg 뒤로 옮겨서 링크가 되게 했습니다.
 - 확인: 차에서 `h264_qsv opened`, `vpp_qsv graph ready`, `done, N frames` 줄을 봅니다.
+
+## 0.1.117: QSV 장치 생성 진단 (차에서 미검증)
+
+- 0.1.116 차 로그(CBJNX6GP): `av_hwdevice_ctx_create (QSV) failed: rc -12`. 디코더 첫 단계에서 실패했습니다.
+- 이번 빌드: 장치 경로를 `/dev/dri/renderD128`로 명시하고, FFmpeg의 자세한 로그를 stderr로 남깁니다.
+- 0.1.117 갱신: 장치를 VA-API(`/dev/dri/renderD128`)로 먼저 만들고, 거기서 QSV를 `av_hwdevice_ctx_create_derived`로 파생합니다. 로그 레벨은 DEBUG입니다. 실패하면 `VA-API` 또는 `QSV from VA-API` 중 어느 단계인지 로그에 나옵니다.
