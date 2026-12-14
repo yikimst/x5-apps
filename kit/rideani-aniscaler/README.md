@@ -291,3 +291,32 @@
 - 수정 2: `build_graph`, `frame_in`, `pull_out`과 vpp_qsv 그래프를 제거했습니다. 디코더 출력 검사는 `format == NV12`로 바뀌었습니다.
 - 수정 3: 디코더 크기가 출력 크기와 같으면 그대로 복사하고, 다르면 `sws_scale`(NV12→NV12, bilinear)로 리사이즈합니다. `libswscale.a`를 링크에 추가했습니다.
 - 확인: 차 로그에서 `decoder: h264_qsv, NV12 system memory`, 신호 11 없음, `encoder: h264_qsv opened`, 스케일 완료 줄(`chunk N done`)을 봅니다. 크기가 다르면 `swscale NV12 WxH -> ...` 줄이 나옵니다.
+
+## 0.1.125
+
+- Hardware scaling again: h264_qsv decode (video memory) -> vpp_qsv scale to out_w x out_h NV12 -> system NV12 copy -> h264_qsv encode. The CPU swscale path is removed from the link.
+- VA-API device: `driver_quirks = USER_SET | SURFACE_ATTRIBUTES`, so FFmpeg does not add surface attributes the car's iHD (16.7.4) rejects (VA status 14 in 0.1.122).
+- Per-stage timing printed at the end of each chunk: `decoder timing: frames N, decode X ms, vpp+sink Y ms, transfer Z ms, copy W ms, encoder callback V ms`. Encoder timing is still printed by the encoder.
+- Log check after build: `vpp_qsv graph ready`, no `Failed to create surface`, no SIGSEGV, and `decoder timing` per chunk.
+
+## 0.1.126
+
+- Scaling moved to vpp_qsv in system-memory mode: h264_qsv decodes to system NV12 (get_format returns NV12), vpp_qsv gets NV12 system frames (no hw_frames_ctx on the input link, FFmpeg qsvvpp.c), scales to out_w x out_h, and the output is copied to the encoder buffers. No QSV surfaces and no VA surface creation in this path (the 0.1.125 video-memory path is dropped).
+- vpp_qsv's filter context gets `hw_device_ctx` (the QSV device) so its MFX session is created from it.
+- Still printed: `decoder timing` per chunk (decode / vpp+sink / transfer / copy / encoder callback). The transfer counter stays 0 in this path.
+- Log check after build: `vpp_qsv graph ready (system NV12 in/out`, no `Failed to create surface`, and the vpp_qsv init or config error text if it fails.
+
+## 0.1.127
+
+- vpp_qsv graph per the reference layout: buffersrc NV12 (system memory, no hw_frames_ctx), vpp_qsv with hw_device_ctx set after alloc and before init, buffersink forced to NV12 via av_opt_set_int_list(pix_fmts). Output is always NV12.
+- Failure text now names the step: `buffersink init failed (pix_fmts rc N)`, `vpp_qsv init failed`, `avfilter_graph_config (vpp_qsv) failed: rc N`.
+- If the car log shows `Failed to create surface: 14` again inside avfilter_graph_config, FFmpeg's vpp_qsv forces hw frames for this iHD; the fallback is a direct MFXVideoVPP_Init/RunFrameVPPAsync wrapper with system-memory IOPattern (not done yet).
+
+## 0.1.128
+
+- Build fix (0.1.127 failed to link): `#include <libavutil/opt.h>` had been placed before the `extern "C"` block, which made av_strerror/av_log_set_level get C++ linkage. It is now inside the block.
+- Otherwise identical to 0.1.127.
+
+## 0.1.127 (build failed to link; see 0.1.128)
+
+- 0.1.127 build fix: `#include <libavutil/opt.h>` had been placed before the `extern "C"` block, which made av_strerror/av_log_set_level get C++ linkage (undefined reference at link). It is now inside the block.

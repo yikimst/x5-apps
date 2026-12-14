@@ -1454,3 +1454,19 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 디코더 출력은 NV12 시스템 메모리입니다. vpp_qsv를 빼고, 크기가 다를 때만 swscale로 리사이즈합니다.
 - 확인: 차 로그에서 스케일 완료 줄과 신호 11 없음을 봅니다.
+
+## 0.1.125
+
+- rideani-aniscaler 0.1.125: hardware scaling (vpp_qsv) restored with the iHD surface-attribute quirk fix, and per-stage timing logs (`decoder timing: ...`). See kit/rideani-aniscaler/README.md 0.1.125.
+
+## 0.1.126
+
+- rideani-aniscaler 0.1.126: vpp_qsv in system-memory NV12 mode (hardware scaling, no VA surfaces). See kit/rideani-aniscaler/README.md 0.1.126.
+
+## 0.1.127
+
+- rideani-aniscaler 0.1.127: vpp_qsv sink forced to NV12 and per-step error text. See kit/rideani-aniscaler/README.md 0.1.127.
+
+## 0.1.128
+
+- rideani-aniscaler 0.1.128: build fix only (libavutil/opt.h inside extern "C"). See kit/rideani-aniscaler/README.md 0.1.128.

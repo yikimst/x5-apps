@@ -35,7 +35,7 @@ $(T)/rideani-aniscaler: $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal
 
 	$(CXX) $(CXXFLAGS) -o $@ $(T)/main.o $(T)/encoder.o $(T)/scale_decoder.o $(T)/nal_reader.o $(T)/mfx_user_stub.o \
 		-static-libstdc++ -static-libgcc -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -ldl \
-		$(FFMPEG)/lib/libavfilter.a $(FFMPEG)/lib/libavcodec.a $(FFMPEG)/lib/libswscale.a $(FFMPEG)/lib/libavutil.a \
+		$(FFMPEG)/lib/libavfilter.a $(FFMPEG)/lib/libavcodec.a $(FFMPEG)/lib/libavutil.a \
 		$(STUBS)/libmfxhw64.so $(STUBS)/libva.so.1 $(STUBS)/libva-drm.so.1 -lm -lpthread
 
 # syntax only, for a machine without the MSDK stubs (build.sh builds in the car's toolchain image)

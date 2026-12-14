@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// rideani-aniscaler: decoder on FFmpeg (0.1.124): h264_qsv decodes to NV12 system memory, swscale scales when the size differs, then the h264_qsv encoder.
+// rideani-aniscaler: decoder on FFmpeg (0.1.126): h264_qsv (system NV12 out) -> vpp_qsv (system memory, scale to out_w x out_h) -> encoder buffers.
 #include "scale_decoder.h"
 
 #include <cerrno>
@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <string>
 #include <unistd.h>
+#include <time.h>   // 0.1.125: stage timing
 #include <utility>
 
 extern "C" {
@@ -16,13 +17,13 @@ extern "C" {
 #include <libavfilter/buffersink.h>
 #include <libavfilter/buffersrc.h>
 #include <libavutil/common.h>   // FFALIGN (0.1.122)
-#include <libswscale/swscale.h>   // 0.1.124: NV12 scaling when the decoder size differs from the output
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/log.h>
 #include <libavutil/mem.h>
 #include <libavutil/hwcontext_vaapi.h>
+#include <libavutil/opt.h>     // 0.1.127: av_opt_set_int_list; must be inside extern "C" (included before it, error.h/log.h lost C linkage)
 #include <libavutil/pixfmt.h>
 #include <va/va.h>
 }
@@ -33,17 +34,25 @@ extern "C" void *vaGetDisplayDRM(int fd);
 namespace woc {
 
 namespace {
+static double now_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
 std::string av_err(int rc) {
     char b[256];
     av_strerror(rc, b, sizeof b);
     return std::string(b);
 }
 
-// 0.1.124: system-memory pipeline (confirmed by logs 0.1.119/0.1.120: decoder output NV12 and the encoder opened with
-// system-memory input). The QSV video-memory frame pool cannot be created on the car's iHD 16.7.4 (VA status 14), so the
-// decoder is asked for NV12 directly. libmfx still does the H.264 decode; only the output memory is system memory.
+// 0.1.121: the decoder only makes video-memory (QSV) frames when avctx->hw_frames_ctx is set (qsvdec.c picks
+// MFX_IOPATTERN_OUT_SYSTEM_MEMORY otherwise). 0.1.120 chose AV_PIX_FMT_QSV but no frames context existed, so the
+// decoder output system memory. Create the frames context here, from the device, as FFmpeg documents.
 static enum AVPixelFormat qsv_get_format(AVCodecContext *c, const enum AVPixelFormat *fmts) {
     (void)c;
+    // 0.1.126: decode to system-memory NV12 (no QSV frames context). vpp_qsv then runs in system-memory mode
+    // (FFmpeg qsvvpp.c: no hw_frames_ctx on the input link), so the VA surface path is not used at all.
     for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; ++p)
         if (*p == AV_PIX_FMT_NV12) return AV_PIX_FMT_NV12;
     fprintf(stderr, "rideani-aniscaler: decoder: get_format: NV12 not offered\n");
@@ -55,20 +64,24 @@ struct Decoder::State {
     AVBufferRef *dev = nullptr;
     int fd = -1;   // the render node the VA display is on
     AVCodecContext *dc = nullptr;
-    AVFrame *dec_frame = nullptr, *sys = nullptr;
+    double t_dec = 0, t_frame = 0, t_xfer = 0, t_copy = 0, t_cb = 0;   // 0.1.125: ms per stage, per chunk
+    int frames = 0;
+    AVFilterGraph *graph = nullptr;
+    AVFilterContext *src = nullptr, *sink = nullptr;
+    AVFrame *dec_frame = nullptr, *vpp_frame = nullptr, *sys = nullptr;
     uint32_t out_w = 0, out_h = 0;
+    bool graph_ready = false;
 
-    SwsContext *sws = nullptr;
-    int sws_in_w = 0, sws_in_h = 0;
     void free_graph() {
-        if (sws) sws_freeContext(sws);
-        sws = nullptr;
-        sws_in_w = sws_in_h = 0;
+        if (graph) avfilter_graph_free(&graph);
+        src = sink = nullptr;
+        graph_ready = false;
     }
     void free_all() {
         free_graph();
         if (dc) avcodec_free_context(&dc);
         av_frame_free(&dec_frame);
+        av_frame_free(&vpp_frame);
         av_frame_free(&sys);
         if (dev) av_buffer_unref(&dev);
         if (fd >= 0) { ::close(fd); fd = -1; }
@@ -120,9 +133,8 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
     }
     AVVAAPIDeviceContext *hc = (AVVAAPIDeviceContext *)((AVHWDeviceContext *)vdev->data)->hwctx;
     hc->display = va;
-    // 0.1.123: the car's iHD (16.7.4) rejects the surface attributes FFmpeg adds (VA status 14, "RT format not supported",
-    // 0.1.122 log ZCMCEPPA). With SURFACE_ATTRIBUTES set FFmpeg creates the surfaces without attributes, the same call that
-    // returned status 0 on the car in 0.1.110. USER_SET keeps this value from being overwritten by the driver-name quirk table.
+    // 0.1.125: the car's iHD (16.7.4) rejects the surface attributes FFmpeg adds (VA status 14, ZCMCEPPA log). With
+    // SURFACE_ATTRIBUTES set FFmpeg creates the QSV child surfaces without attributes (the call that was status 0 in 0.1.110).
     hc->driver_quirks = AV_VAAPI_DRIVER_QUIRK_USER_SET | AV_VAAPI_DRIVER_QUIRK_SURFACE_ATTRIBUTES;
     int rc = av_hwdevice_ctx_init(vdev);
     if (rc < 0) {
@@ -167,7 +179,7 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
     }
     s.dc->hw_device_ctx = av_buffer_ref(s.dev);
     // 0.1.120: without a get_format the decoder picked NV12 system memory (0.1.119 log: "Format nv12 chosen by get_format()"),
-    // 0.1.124: the decoder now returns NV12 system memory; see qsv_get_format.
+    // so vpp_qsv had no QSV frames. Pick AV_PIX_FMT_QSV when the decoder offers it.
     s.dc->get_format = &qsv_get_format;
     s.dc->pkt_timebase = AVRational{1, 1000};
     rc = avcodec_open2(s.dc, codec, nullptr);
@@ -177,13 +189,14 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
         return false;
     }
     s.dec_frame = av_frame_alloc();
+    s.vpp_frame = av_frame_alloc();
     s.sys = av_frame_alloc();
-    if (!s.dec_frame || !s.sys) {
+    if (!s.dec_frame || !s.vpp_frame || !s.sys) {
         if (err) *err = "av_frame_alloc returned NULL";
         s.free_all();
         return false;
     }
-    fprintf(stderr, "rideani-aniscaler: decoder: h264_qsv, NV12 system memory, output %ux%u\n", out_w, out_h);
+    fprintf(stderr, "rideani-aniscaler: decoder: h264_qsv (system NV12) + vpp_qsv to %ux%u NV12 (MSDK via FFmpeg)\n", out_w, out_h);
     return true;
 }
 
@@ -226,14 +239,143 @@ bool Decoder::feed(const uint8_t *data, size_t len, const FrameSink &cb, std::st
 bool Decoder::drain(const FrameSink &cb, std::string *err) {
     State &s = *s_;
     for (;;) {
+        double t0 = now_ms();
         int rc = avcodec_receive_frame(s.dc, s.dec_frame);
+        s.t_dec += now_ms() - t0;
         if (rc == AVERROR(EAGAIN) || rc == AVERROR_EOF) return true;
         if (rc < 0) {
             if (err) *err = "avcodec_receive_frame " + std::to_string(rc) + " (" + av_err(rc) + ")";
             return false;
         }
-        bool ok = emit(cb, err);
+        if (!s.graph_ready && !build_graph(err)) {
+            av_frame_unref(s.dec_frame);
+            return false;
+        }
+        bool ok = frame_in(cb, err);
         av_frame_unref(s.dec_frame);
+        if (!ok) return false;
+    }
+}
+
+bool Decoder::build_graph(std::string *err) {
+    State &s = *s_;
+    AVFrame *f = s.dec_frame;
+    if (f->format != AV_PIX_FMT_NV12) {
+        if (err) *err = "decoded frame is not system NV12 (format " + std::to_string(f->format) + ")";
+        return false;
+    }
+    const AVFilter *bsrc = avfilter_get_by_name("buffer");
+    const AVFilter *bsink = avfilter_get_by_name("buffersink");
+    const AVFilter *vpp = avfilter_get_by_name("vpp_qsv");
+    if (!bsrc || !bsink || !vpp) {
+        if (err) *err = "FFmpeg has no buffer, buffersink or vpp_qsv filter (ffmpeg-root built without them?)";
+        return false;
+    }
+    s.graph = avfilter_graph_alloc();
+    if (!s.graph) {
+        if (err) *err = "avfilter_graph_alloc returned NULL";
+        return false;
+    }
+    s.src = avfilter_graph_alloc_filter(s.graph, bsrc, "in");
+    AVBufferSrcParameters *par = av_buffersrc_parameters_alloc();
+    if (!s.src || !par) {
+        if (err) *err = "buffersrc allocation failed";
+        s.free_graph();
+        return false;
+    }
+    par->format = AV_PIX_FMT_NV12;
+    par->width = f->width;
+    par->height = f->height;
+    par->time_base = AVRational{1, 1000};
+    int rc = av_buffersrc_parameters_set(s.src, par);
+    av_freep(&par);
+    if (rc < 0 || avfilter_init_str(s.src, nullptr) < 0) {
+        if (err) *err = "buffersrc init failed";
+        s.free_graph();
+        return false;
+    }
+    char args[64];
+    snprintf(args, sizeof args, "w=%u:h=%u:format=nv12", s.out_w, s.out_h);
+    AVFilterContext *vctx = avfilter_graph_alloc_filter(s.graph, vpp, "vpp");
+    if (vctx) vctx->hw_device_ctx = av_buffer_ref(s.dev);   // 0.1.126: vpp_qsv's MFX session comes from this device
+    if (!vctx || avfilter_init_str(vctx, args) < 0) {
+        if (err) *err = std::string("vpp_qsv init failed (") + args + ")";
+        s.free_graph();
+        return false;
+    }
+    s.sink = avfilter_graph_alloc_filter(s.graph, bsink, "out");
+    if (!s.sink) {
+        if (err) *err = "buffersink alloc failed";
+        s.free_graph();
+        return false;
+    }
+    {
+        // 0.1.127: force the sink to NV12 so the output is always NV12 (the encoder copy assumes it).
+        enum AVPixelFormat sink_fmts[] = {AV_PIX_FMT_NV12, AV_PIX_FMT_NONE};
+        int orc = av_opt_set_int_list(s.sink, "pix_fmts", sink_fmts, AV_PIX_FMT_NONE, AV_OPT_SEARCH_CHILDREN);
+        if (orc < 0 || avfilter_init_str(s.sink, nullptr) < 0) {
+            if (err) *err = "buffersink init failed (pix_fmts rc " + std::to_string(orc) + ")";
+            s.free_graph();
+            return false;
+        }
+    }
+    if (avfilter_link(s.src, 0, vctx, 0) < 0 || avfilter_link(vctx, 0, s.sink, 0) < 0) {
+        if (err) *err = "avfilter_link failed";
+        s.free_graph();
+        return false;
+    }
+    rc = avfilter_graph_config(s.graph, nullptr);
+    if (rc < 0) {
+        if (err) *err = "avfilter_graph_config (vpp_qsv) failed: rc " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        s.free_graph();
+        return false;
+    }
+    av_frame_free(&s.sys);
+    s.sys = av_frame_alloc();
+    if (!s.sys) {
+        if (err) *err = "av_frame_alloc returned NULL";
+        s.free_graph();
+        return false;
+    }
+    s.sys->format = AV_PIX_FMT_NV12;
+    s.sys->width = (int)s.out_w;
+    s.sys->height = (int)s.out_h;
+    rc = av_frame_get_buffer(s.sys, 32);
+    if (rc < 0) {
+        if (err) *err = "av_frame_get_buffer (NV12 copy) failed: rc " + std::to_string(rc);
+        s.free_graph();
+        return false;
+    }
+    s.graph_ready = true;
+    fprintf(stderr, "rideani-aniscaler: decoder: vpp_qsv graph ready (system NV12 in/out, source %dx%d -> %ux%u)\n",
+            f->width, f->height, s.out_w, s.out_h);
+    return true;
+}
+
+bool Decoder::frame_in(const FrameSink &cb, std::string *err) {
+    State &s = *s_;
+    int rc = av_buffersrc_add_frame(s.src, s.dec_frame);
+    if (rc < 0) {
+        if (err) *err = "av_buffersrc_add_frame " + std::to_string(rc) + " (" + av_err(rc) + ")";
+        return false;
+    }
+    double t0 = now_ms();
+    bool ok = pull_out(cb, err);
+    s.t_frame += now_ms() - t0;
+    return ok;
+}
+
+bool Decoder::pull_out(const FrameSink &cb, std::string *err) {
+    State &s = *s_;
+    for (;;) {
+        int rc = av_buffersink_get_frame(s.sink, s.vpp_frame);
+        if (rc == AVERROR(EAGAIN) || rc == AVERROR_EOF) return true;
+        if (rc < 0) {
+            if (err) *err = "av_buffersink_get_frame " + std::to_string(rc) + " (" + av_err(rc) + ")";
+            return false;
+        }
+        bool ok = emit(cb, err);
+        av_frame_unref(s.vpp_frame);
         if (!ok) return false;
     }
 }
@@ -244,38 +386,14 @@ bool Decoder::emit(const FrameSink &cb, std::string *err) {
         if (err) *err = "set_buffers was not called";
         return false;
     }
-    AVFrame *f = s.dec_frame;
-    if (f->format != AV_PIX_FMT_NV12) {
-        if (err) *err = "decoded frame format " + std::to_string(f->format) + " is not NV12 system memory";
-        return false;
-    }
-    const AVFrame *src = f;
-    if (f->width != (int)s.out_w || f->height != (int)s.out_h) {
-        if (!s.sws || s.sws_in_w != f->width || s.sws_in_h != f->height) {
-            if (s.sws) sws_freeContext(s.sws);
-            s.sws = sws_getContext(f->width, f->height, AV_PIX_FMT_NV12, (int)s.out_w, (int)s.out_h, AV_PIX_FMT_NV12,
-                                   SWS_BILINEAR, nullptr, nullptr, nullptr);
-            if (!s.sws) {
-                if (err) *err = "sws_getContext (NV12 scale) returned NULL";
-                return false;
-            }
-            s.sws_in_w = f->width;
-            s.sws_in_h = f->height;
-            fprintf(stderr, "rideani-aniscaler: decoder: swscale NV12 %dx%d -> %ux%u\n", f->width, f->height, s.out_w, s.out_h);
-        }
-        if (!s.sys->data[0]) {
-            s.sys->format = AV_PIX_FMT_NV12;
-            s.sys->width = (int)s.out_w;
-            s.sys->height = (int)s.out_h;
-            int rc = av_frame_get_buffer(s.sys, 32);
-            if (rc < 0) {
-                if (err) *err = "av_frame_get_buffer (NV12 out) failed: rc " + std::to_string(rc);
-                return false;
-            }
-        }
-        int rows = sws_scale(s.sws, f->data, f->linesize, 0, f->height, s.sys->data, s.sys->linesize);
-        if (rows <= 0) {
-            if (err) *err = "sws_scale returned " + std::to_string(rows);
+    AVFrame *src = s.vpp_frame;
+    if (s.vpp_frame->format != AV_PIX_FMT_NV12) {
+        // Only if vpp_qsv handed back QSV surfaces: transfer them to system NV12 first.
+        double tx0 = now_ms();
+        int rc = av_hwframe_transfer_data(s.sys, s.vpp_frame, 0);
+        s.t_xfer += now_ms() - tx0;
+        if (rc < 0) {
+            if (err) *err = "av_hwframe_transfer_data (QSV -> NV12) " + std::to_string(rc) + " (" + av_err(rc) + ")";
             return false;
         }
         src = s.sys;
@@ -287,21 +405,27 @@ bool Decoder::emit(const FrameSink &cb, std::string *err) {
         return false;
     }
     const uint32_t w = s.out_w, h = s.out_h;
+    double tc0 = now_ms();
     for (uint32_t r = 0; r < h; r++)
         memcpy(y + (size_t)r * pitch, src->data[0] + (size_t)r * (size_t)src->linesize[0], w);
     for (uint32_t r = 0; r < h / 2; r++)
         memcpy(uv + (size_t)r * pitch, src->data[1] + (size_t)r * (size_t)src->linesize[1], w);
+    s.t_copy += now_ms() - tc0;
     VideoFrame vf;
     vf.w = w;
     vf.h = h;
     vf.corrupted = 0;
-    vf.pts_ms = f->pts;
+    vf.pts_ms = s.vpp_frame->pts;
     vf.y = y;
     vf.uv = uv;
     vf.pitch = pitch;
+    double tk0 = now_ms();
     cb(vf);
+    s.t_cb += now_ms() - tk0;
+    s.frames++;
     return true;
 }
+
 void Decoder::flush(const FrameSink &cb) {
     State &s = *s_;
     if (!s.dc) return;
@@ -309,7 +433,18 @@ void Decoder::flush(const FrameSink &cb) {
     int rc = avcodec_send_packet(s.dc, nullptr);
     if (rc < 0 && rc != AVERROR_EOF) fprintf(stderr, "rideani-aniscaler: decoder flush: send_packet rc %d\n", rc);
     if (!drain(cb, &err)) fprintf(stderr, "rideani-aniscaler: decoder flush: %s\n", err.c_str());
+    if (s.graph_ready) {
+        rc = av_buffersrc_add_frame(s.src, nullptr);
+        if (rc < 0) fprintf(stderr, "rideani-aniscaler: decoder flush: buffersrc rc %d\n", rc);
+        if (!pull_out(cb, &err)) fprintf(stderr, "rideani-aniscaler: decoder flush: %s\n", err.c_str());
+    }
     avcodec_flush_buffers(s.dc);
+    fprintf(stderr,
+            "rideani-aniscaler: decoder timing: frames %d, decode %.0f ms, vpp+sink %.0f ms (incl transfer/copy/encoder), "
+            "transfer %.0f ms, copy %.0f ms, encoder callback %.0f ms\n",
+            s.frames, s.t_dec, s.t_frame, s.t_xfer, s.t_copy, s.t_cb);
+    s.t_dec = s.t_frame = s.t_xfer = s.t_copy = s.t_cb = 0;
+    s.frames = 0;
     s.free_graph();
 }
 
