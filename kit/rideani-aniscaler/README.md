@@ -163,3 +163,11 @@
   - 인코더 진단에 `vaCreateConfig`를 RTFormat YUV420 + RateControl CQP 속성과 함께 다시 호출하는 경우를 추가합니다. 성공하면 `vaQuerySurfaceAttributes`로 config가 받는 서피스 포맷(fourcc)을 모두 찍습니다.
   - 서피스는 852x480, 864x480, 320x240, 1280x720을 속성 없이 만들고, 852x480은 NV12 fourcc 속성을 붙여서도 만듭니다.
 - 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va probe` 줄로 확인합니다.
+
+## 0.1.109: VA 서피스 생성 원인 확인용 진단 추가 (차에서 미검증)
+
+- 0.1.108 차 로그(LXU2LY54): RTFormat YUV420 + CQP 속성을 붙이면 `vaCreateConfig`가 Main/High 모두 성공. 속성 누락이 config 실패 원인이었음을 확인했습니다. `vaQuerySurfaceAttributes`는 status 20(UNIMPLEMENTED). 서피스는 속성 유무, NV12 fourcc, 852x480부터 1280x720까지 모두 status 14입니다. 디코더 시작 전 standalone에서도 같습니다.
+- 이번 빌드(진단만, 인코딩 경로는 그대로):
+  - 성공한 config로 `vaCreateContext`(852x480)를 만든 뒤 YUV420 서피스를 만듭니다(`with context`). 서피스가 context에 묶여 있는지 확인합니다.
+  - `VA_RT_FORMAT_RGB32` 서피스(852x480, 320x240)를 속성 없이 만듭니다. 이것도 14면 서피스 생성 전반이 막힌 것이고, 성공하면 YUV420만 거부된 것입니다.
+- 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va probe` 줄로 확인합니다.

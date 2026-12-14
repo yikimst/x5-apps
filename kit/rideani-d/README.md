@@ -1370,3 +1370,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 스케일러 0.1.108은 디코더 시작 전 VA 진단(`va probe standalone`)과, 속성을 붙인 config 및 서피스 포맷 진단을 로그에 남깁니다. 인코딩 동작은 바뀌지 않습니다.
 - 확인: 차에서 로그의 `va probe` 줄로 확인합니다.
+
+## 0.1.109: 스케일러 VA 서피스 진단 추가 (차에서 미검증)
+
+- 스케일러 0.1.109는 VA 서피스 생성 진단(context 위 YUV420, RGB32)을 로그에 남깁니다. 인코딩 동작은 바뀌지 않습니다.
+- 확인: 차에서 로그의 `va probe` 줄로 확인합니다.

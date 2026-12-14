@@ -39,10 +39,11 @@ static std::string av_err(int rc) {
 
 // One-time diagnostics of what the driver accepts for H.264 encode (logged only, nothing is kept): the RT formats of
 // the encode entrypoint, a config, and YUV420 surfaces at the sizes the scaler uses.
-static void probe_surface(VADisplay va, const char *tag, unsigned w, unsigned h, VASurfaceAttrib *attr, unsigned n) {
+static void probe_surface(VADisplay va, const char *tag, unsigned rt, unsigned w, unsigned h, VASurfaceAttrib *attr, unsigned n) {
     VASurfaceID sid = VA_INVALID_SURFACE;
-    VAStatus st = vaCreateSurfaces(va, VA_RT_FORMAT_YUV420, w, h, &sid, 1, attr, n);
-    fprintf(stderr, "rideani-aniscaler: va probe%s: YUV420 surface %ux%u, %s: status %d (%s)\n", tag, w, h,
+    VAStatus st = vaCreateSurfaces(va, rt, w, h, &sid, 1, attr, n);
+    const char *rtn = rt == VA_RT_FORMAT_YUV420 ? "YUV420" : rt == VA_RT_FORMAT_RGB32 ? "RGB32" : "other";
+    fprintf(stderr, "rideani-aniscaler: va probe%s: %s surface %ux%u, %s: status %d (%s)\n", tag, rtn, w, h,
             n ? "NV12 attrib" : "no attrib", (int)st, vaErrorStr(st));
     if (st == VA_STATUS_SUCCESS) vaDestroySurfaces(va, &sid, 1);
 }
@@ -112,16 +113,29 @@ static void probe_va(VADisplay va, const char *tag) {
                             tag, (int)p, i, (int)sa[i].type, sa[i].flags, v);
             }
         }
+        // (c) a context on that config, then YUV420 surfaces with the context alive (does the surface need a context?)
+        VAContextID ctx = VA_INVALID_ID;
+        st = vaCreateContext(va, cfg, 852, 480, VA_PROGRESSIVE, nullptr, 0, &ctx);
+        fprintf(stderr, "rideani-aniscaler: va probe%s: profile %d vaCreateContext 852x480: status %d (%s)\n", tag, (int)p,
+                (int)st, vaErrorStr(st));
+        if (st == VA_STATUS_SUCCESS) {
+            std::string tag2 = std::string(tag) + " with context";
+            probe_surface(va, tag2.c_str(), VA_RT_FORMAT_YUV420, 852, 480, nullptr, 0);
+            vaDestroyContext(va, ctx);
+        }
         vaDestroyConfig(va, cfg);
     }
     const unsigned sizes[4][2] = {{852, 480}, {864, 480}, {320, 240}, {1280, 720}};
-    for (const auto &sz : sizes) probe_surface(va, tag, sz[0], sz[1], nullptr, 0);
+    for (const auto &sz : sizes) probe_surface(va, tag, VA_RT_FORMAT_YUV420, sz[0], sz[1], nullptr, 0);
+    // (d) another RT format, to tell "YUV420 refused" from "no surface can be made at all"
+    probe_surface(va, tag, VA_RT_FORMAT_RGB32, 852, 480, nullptr, 0);
+    probe_surface(va, tag, VA_RT_FORMAT_RGB32, 320, 240, nullptr, 0);
     VASurfaceAttrib nv12;
     nv12.type = VASurfaceAttribPixelFormat;
     nv12.flags = VA_SURFACE_ATTRIB_SETTABLE;
     nv12.value.type = VAGenericValueTypeInteger;
     nv12.value.value.i = VA_FOURCC_NV12;
-    probe_surface(va, tag, 852, 480, &nv12, 1);
+    probe_surface(va, tag, VA_RT_FORMAT_YUV420, 852, 480, &nv12, 1);
 }
 
 // Diagnostics only, before the MSDK decoder starts: the same VA probe on a display of its own, so a failure here
