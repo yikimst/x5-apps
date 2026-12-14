@@ -151,6 +151,13 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
         return false;
     }
     s.dc->hw_device_ctx = av_buffer_ref(s.dev);
+    // 0.1.120: without a get_format the decoder picked NV12 system memory (0.1.119 log: "Format nv12 chosen by get_format()"),
+    // so vpp_qsv had no QSV frames. Pick AV_PIX_FMT_QSV when the decoder offers it.
+    s.dc->get_format = [](AVCodecContext *, const AVPixelFormat *fmts) -> AVPixelFormat {
+        for (const AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; ++p)
+            if (*p == AV_PIX_FMT_QSV) return AV_PIX_FMT_QSV;
+        return AV_PIX_FMT_NONE;
+    };
     s.dc->pkt_timebase = AVRational{1, 1000};
     rc = avcodec_open2(s.dc, codec, nullptr);
     if (rc < 0) {

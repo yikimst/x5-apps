@@ -255,3 +255,10 @@
 - 빌드 수정 (FFmpeg 빌드 중 `va/va_drm.h` 없음): FFmpeg `libavcodec/qsv_internal.h`가 `<va/va_drm.h>`를 include하는데, 벤더링된 libva 1.7.3 헤더에 이 파일이 없었습니다. `third_party/libva-1.7.3/va/va_drm.h`를 추가했습니다(`vaGetDisplayDRM` 선언만 있음, 스케일러의 선언과 호환).
 - 링크 수정 (FFmpeg 빌드 성공 후 `MFXVideoUSER_Load` 미정의): FFmpeg `qsv.o`가 `MFXVideoUSER_Load`를 참조하는데, 차 libmfxhw64 심볼 목록에 없어 링크가 실패했습니다. `qsv_load_plugins()`는 `load_plugins` 옵션이 있을 때만 호출되므로 이 빌드에서는 호출되지 않습니다. `src/mfx_user_stub.cpp`에 실행 파일 쪽 정의(MFX_ERR_UNSUPPORTED를 반환)를 넣어 링크를 맞췄습니다.
 - 확인: 차에서 스케일러가 기동하는지(`undefined symbol` 오류가 없는지)와 `h264_qsv opened` 줄을 봅니다.
+
+## 0.1.120: 디코더가 QSV 프레임을 내도록 get_format 지정 (차에서 미검증)
+
+- 0.1.119 차 로그(SMMQQ4HT): QSV 파생 rc 0, `h264_qsv` 인코더 열림(CQP qp28), 디코더는 `Format nv12 chosen by get_format()`로 시스템 메모리 NV12를 냈고, 스케일러가 `decoded frame has no hardware frames context`로 실패했습니다.
+- 원인: `get_format` 콜백을 지정하지 않아 기본값(NV12)이 골랐습니다.
+- 수정: 디코더 `get_format`에서 `AV_PIX_FMT_QSV`를 고르게 했습니다. vpp_qsv가 QSV 프레임을 받습니다.
+- 확인: 차 로그에서 `Format qsv chosen`(또는 hardware frames 오류 없음), `vpp_qsv` 그래프 준비, `done` 줄을 봅니다.
