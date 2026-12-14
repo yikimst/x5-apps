@@ -177,3 +177,14 @@
 - 0.1.109 차 로그(5DFMVE7E): 성공한 config로 `vaCreateContext(852x480)`는 status 19(RESOLUTION_NOT_SUPPORTED). RGB32 서피스도 status 14. 즉 YUV420만 막힌 것이 아니라 서피스 생성 전체가 막힌 상태입니다.
 - 이번 빌드(진단만): 16의 배수 크기(848x480, 864x480, 640x480, 320x240)로 context를 만들고, 성공하면 그 context 아래에서 YUV420 서피스를 만듭니다. 또 `vaCreateSurfaces`를 이전 인자 순서(width, height, format, num, surfaces, attribs, num_attribs)로 한 번 호출해, 드라이버가 그 순서를 받는지 확인합니다(같은 심볼을 다른 프로토타입으로 부르는 진단입니다).
 - 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va probe` 줄로 확인합니다.
+
+## 0.1.111: 차량 libva의 vaCreateSurfaces 인자 순서에 맞춘 래퍼 (차에서 미검증)
+
+- 0.1.110 차 로그(7NC4Y3NC): context는 848, 864, 640, 320에서 성공(852는 status 19). 서피스는 0.39 순서로 부르면 status 14, 구형 순서(width, height, format)로 부르면 864x480 YUV420이 status 0으로 성공.
+- 이번 빌드:
+  - 스케일러가 `vaCreateSurfaces`를 0.39 순서로 정의합니다(FFmpeg과 우리 코드가 쓰는 순서). 정의가 실행 파일 안에 있으므로 FFmpeg 정적 링크 호출이 이 래퍼로 들어옵니다. LD_PRELOAD는 쓰지 않습니다.
+  - 래퍼는 `dlopen("libva.so.1")`로 차의 실제 libva를 열고, 구형 순서(width, height, format, num, surfaces)로 호출합니다.
+  - `vaQuerySurfaceAttributes`가 채우기 단계에서 실패하면(0.1.110 로그의 status 20) NV12 pixel format 하나를 돌려주는 대체 값을 씁니다.
+  - 인코더 서피스와 프레임 컨텍스트는 16의 배수(coded size)로 만들고, 표시 크기(예: 854x480)는 그대로 둡니다. 차이만큼 FFmpeg이 SPS 크롭을 넣는지 로그와 출력 프레임 크기로 확인합니다.
+  - 0.1.110의 구형 순서 진단 호출은 래퍼와 이름이 겹쳐서 제거했습니다.
+- 확인: PC에서 빌드(syntax 검사)만 했습니다. 차에서 `va wrapper` 줄과 인코더 결과(`done, N frames`)로 확인합니다. 출력 프레임 크기가 표시 크기와 다르면 크롭이 안 된 것입니다.

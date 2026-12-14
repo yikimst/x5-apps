@@ -1380,3 +1380,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 스케일러 0.1.110은 16의 배수 크기 context와 서피스, 이전 인자 순서 호출 결과를 로그에 남깁니다. 인코딩 동작은 바뀌지 않습니다.
 - 확인: 차에서 로그의 `va probe` 줄로 확인합니다.
+
+## 0.1.111: 스케일러 VA 래퍼 (차에서 미검증)
+
+- 스케일러 0.1.111은 차의 libva가 받는 `vaCreateSurfaces` 인자 순서에 맞춘 래퍼를 넣습니다. 인코딩 크기는 16의 배수로 만들고 표시 크기는 그대로 둡니다.
+- 확인: 차에서 로그의 `va wrapper` 줄과 인코더 결과로 확인합니다.

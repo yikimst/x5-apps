@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <string>
 #include <unistd.h>
@@ -39,6 +40,65 @@ static std::string av_err(int rc) {
 
 // One-time diagnostics of what the driver accepts for H.264 encode (logged only, nothing is kept): the RT formats of
 // the encode entrypoint, a config, and YUV420 surfaces at the sizes the scaler uses.
+// The car's libva (16.7.4 i965 stack) takes vaCreateSurfaces as (dpy, width, height, format, num, surfaces): the order
+// 0.1.110 showed (864x480 YUV420 with that order: status 0; with the 0.39 order: status 14). FFmpeg and our headers use
+// the 0.39 order, so this file defines vaCreateSurfaces in the 0.39 order and calls the real function in the car's order.
+// Linked into the executable, these definitions bind FFmpeg's references (no LD_PRELOAD).
+namespace {
+typedef VAStatus (*real_create_surfaces_t)(VADisplay, int, int, int, int, VASurfaceID *);
+typedef VAStatus (*real_query_surface_attribs_t)(VADisplay, VAConfigID, VASurfaceAttrib *, unsigned int *);
+real_create_surfaces_t real_create_surfaces = nullptr;
+real_query_surface_attribs_t real_query_surface_attribs = nullptr;
+
+void load_real_va() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    void *h = dlopen("libva.so.1", RTLD_NOW | RTLD_GLOBAL);
+    if (!h) {
+        fprintf(stderr, "rideani-aniscaler: va wrapper: dlopen libva.so.1 failed: %s\n", dlerror());
+        return;
+    }
+    real_create_surfaces = (real_create_surfaces_t)dlsym(h, "vaCreateSurfaces");
+    real_query_surface_attribs = (real_query_surface_attribs_t)dlsym(h, "vaQuerySurfaceAttributes");
+    fprintf(stderr, "rideani-aniscaler: va wrapper: real vaCreateSurfaces %s, vaQuerySurfaceAttributes %s\n",
+            real_create_surfaces ? "found" : "MISSING", real_query_surface_attribs ? "found" : "MISSING");
+}
+}  // namespace
+
+extern "C" VAStatus vaCreateSurfaces(VADisplay dpy, unsigned int format, unsigned int width, unsigned int height,
+                                      VASurfaceID *surfaces, unsigned int num_surfaces, VASurfaceAttrib *attrib_list,
+                                      unsigned int num_attribs) {
+    (void)attrib_list;   // not passed on: the surfaces are the RT format's default (NV12 for YUV420)
+    (void)num_attribs;
+    load_real_va();
+    if (!real_create_surfaces) return VA_STATUS_ERROR_OPERATION_FAILED;
+    VAStatus st = real_create_surfaces(dpy, (int)width, (int)height, (int)format, (int)num_surfaces, surfaces);
+    if (st != VA_STATUS_SUCCESS)
+        fprintf(stderr, "rideani-aniscaler: va wrapper: vaCreateSurfaces %ux%u format 0x%x: status %d (%s)\n", width, height,
+                format, (int)st, vaErrorStr(st));
+    return st;
+}
+
+extern "C" VAStatus vaQuerySurfaceAttributes(VADisplay dpy, VAConfigID config, VASurfaceAttrib *attrib_list,
+                                              unsigned int *num_attribs) {
+    load_real_va();
+    if (!real_query_surface_attribs) return VA_STATUS_ERROR_OPERATION_FAILED;
+    VAStatus st = real_query_surface_attribs(dpy, config, attrib_list, num_attribs);
+    if (st == VA_STATUS_SUCCESS || !attrib_list || !num_attribs || *num_attribs == 0) return st;
+    // the fill call is UNIMPLEMENTED on this driver (status 20 in 0.1.108-0.1.110 logs): report NV12 as the pixel format
+    for (unsigned int i = 0; i < *num_attribs; i++) {
+        attrib_list[i].type = VASurfaceAttribNone;
+        attrib_list[i].flags = 0;
+    }
+    attrib_list[0].type = VASurfaceAttribPixelFormat;
+    attrib_list[0].flags = VA_SURFACE_ATTRIB_GETTABLE;
+    attrib_list[0].value.type = VAGenericValueTypeInteger;
+    attrib_list[0].value.value.i = VA_FOURCC_NV12;
+    fprintf(stderr, "rideani-aniscaler: va wrapper: vaQuerySurfaceAttributes fill failed (status %d), NV12 reported\n", (int)st);
+    return VA_STATUS_SUCCESS;
+}
+
 static void probe_surface(VADisplay va, const char *tag, unsigned rt, unsigned w, unsigned h, VASurfaceAttrib *attr, unsigned n) {
     VASurfaceID sid = VA_INVALID_SURFACE;
     VAStatus st = vaCreateSurfaces(va, rt, w, h, &sid, 1, attr, n);
@@ -47,12 +107,6 @@ static void probe_surface(VADisplay va, const char *tag, unsigned rt, unsigned w
             n ? "NV12 attrib" : "no attrib", (int)st, vaErrorStr(st));
     if (st == VA_STATUS_SUCCESS) vaDestroySurfaces(va, &sid, 1);
 }
-
-// The same symbol with the older argument order (width, height, format, num, surfaces), all 8 parameters passed so the
-// call is well-defined on x86-64; attribs are NULL. Diagnostics only: tells whether the driver takes that order.
-extern "C" VAStatus rideani_legacy_vaCreateSurfaces(VADisplay dpy, int width, int height, int format, int num,
-                                                    VASurfaceID *surfaces, VASurfaceAttrib *attribs,
-                                                    unsigned int num_attribs) __asm__("vaCreateSurfaces");
 
 static void probe_va(VADisplay va, const char *tag) {
     static const VAProfile kProfiles[] = {VAProfileH264Baseline, VAProfileH264Main, VAProfileH264High};
@@ -139,13 +193,6 @@ static void probe_va(VADisplay va, const char *tag) {
     // (d) another RT format, to tell "YUV420 refused" from "no surface can be made at all"
     probe_surface(va, tag, VA_RT_FORMAT_RGB32, 852, 480, nullptr, 0);
     probe_surface(va, tag, VA_RT_FORMAT_RGB32, 320, 240, nullptr, 0);
-    {
-        VASurfaceID lsid = VA_INVALID_SURFACE;
-        VAStatus lst = rideani_legacy_vaCreateSurfaces(va, 864, 480, VA_RT_FORMAT_YUV420, 1, &lsid, nullptr, 0);
-        fprintf(stderr, "rideani-aniscaler: va probe%s: legacy arg order (width, height, format) 864x480 YUV420: status %d (%s)\n",
-                tag, (int)lst, vaErrorStr(lst));
-        if (lst == VA_STATUS_SUCCESS) vaDestroySurfaces(va, &lsid, 1);
-    }
     VASurfaceAttrib nv12;
     nv12.type = VASurfaceAttribPixelFormat;
     nv12.flags = VA_SURFACE_ATTRIB_SETTABLE;
@@ -306,6 +353,7 @@ Encoder::~Encoder() { close(); }
 
 bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
     State &s = *s_;
+    const uint32_t aw = (w + 15) & ~15u, ah = (h + 15) & ~15u;   // coded size: VA surfaces are 16-aligned
     if (s.ctx) return s.note(err, "encoder already open");
     fprintf(stderr, "rideani-aniscaler: encoder: opening h264_vaapi %ux%u, %s\n", w, h,
             kbps > 0 ? "CBR" : "CQP qp28");
@@ -324,8 +372,8 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
     AVHWFramesContext *fc = (AVHWFramesContext *)s.frames->data;
     fc->format = AV_PIX_FMT_VAAPI;
     fc->sw_format = AV_PIX_FMT_NV12;
-    fc->width = (int)w;
-    fc->height = (int)h;
+    fc->width = (int)aw;
+    fc->height = (int)ah;
     fc->initial_pool_size = 16;
     int rc = av_hwframe_ctx_init(s.frames);
     if (rc < 0) return s.fail(err, "av_hwframe_ctx_init", rc);
@@ -334,8 +382,8 @@ bool Encoder::open(uint32_t w, uint32_t h, uint32_t kbps, std::string *err) {
         s.sw[i] = av_frame_alloc();
         if (!s.sw[i]) return s.note(err, "av_frame_alloc returned NULL");
         s.sw[i]->format = AV_PIX_FMT_NV12;
-        s.sw[i]->width = (int)w;
-        s.sw[i]->height = (int)h;
+        s.sw[i]->width = (int)aw;
+        s.sw[i]->height = (int)ah;
         rc = av_frame_get_buffer(s.sw[i], 64);
         if (rc < 0) return s.fail(err, "av_frame_get_buffer", rc);
     }
