@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds FFmpeg 4.4.2 as static libraries (libavcodec.a, libavutil.a) with H.264 VA-API for rideani-aniscaler only.
+# Builds FFmpeg 4.4.2 as static libraries (libavcodec.a, libavfilter.a, libavutil.a) with H.264 QSV (libmfx) for rideani-aniscaler only.
 # The lane sidecar keeps its software-only build (kit/lane-camera-sidecar/ffmpeg/build.sh); nothing here touches it.
 # The libva headers are the 0.39.4 (libva 1.7.x) set in ../third_party/libva-1.7.3 (the car's libva is 1.9900, so the scaler must be
 # tested on the unit). Linked against the anidec stub libva (rideani-anidec/build/target/stub) for configure only; the
@@ -20,7 +20,14 @@ run() { docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -v "$k
 mkdir -p "$here/build" "$here/src"
 echo "[2/7] libva stub for configure"
 run -w /k/rideani-anidec "$img" make build/target/stub/libva.so.1
-run -w /k/rideani-aniscaler/ffmpeg "$img" sh -c 'mkdir -p build/linkstub && ln -sf /k/rideani-anidec/build/target/stub/libva.so.1 build/linkstub/libva.so'
+run -w /k/rideani-aniscaler/ffmpeg "$img" sh -c 'mkdir -p build/linkstub && ln -sf /k/rideani-anidec/build/target/stub/libva.so.1 build/linkstub/libva.so && ln -sf /k/rideani-anidec/build/target/stub/libmfxhw64.so build/linkstub/libmfxhw64.so'
+cat > "$here/build/linkstub/libmfx.pc" <<'PC'
+Name: libmfx
+Description: Intel Media SDK (car runtime libmfxhw64, API 1.24)
+Version: 1.24
+Cflags: -I/k/rideani-aniscaler/include
+Libs: -L/k/rideani-aniscaler/ffmpeg/build/linkstub -lmfxhw64
+PC
 cat > "$here/build/linkstub/libva.pc" <<'PC'
 Name: libva
 Description: libva headers 1.8.3 and the anidec stub, for configure only
@@ -54,7 +61,9 @@ run -w /k/rideani-aniscaler/ffmpeg "$fimg" sh -c "
     --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect \
     --disable-everything --enable-avcodec --enable-avutil \
     --enable-decoder=h264 --enable-parser=h264 \
-    --enable-vaapi --enable-hwaccel=h264_vaapi --enable-encoder=h264_vaapi \
+    --enable-vaapi --enable-libmfx --enable-avfilter \
+    --enable-decoder=h264_qsv --enable-encoder=h264_qsv \
+    --enable-filter=buffer --enable-filter=buffersink --enable-filter=vpp_qsv \
     --disable-vdpau --disable-vulkan --disable-libdrm \
     --extra-cflags='-I/k/rideani-aniscaler/third_party/libva-1.7.3' \
     --extra-ldflags='-L/k/rideani-aniscaler/ffmpeg/build/linkstub' \
@@ -64,5 +73,5 @@ run -w /k/rideani-aniscaler/ffmpeg "$fimg" sh -c "
   make install
 "
 echo "[7/7] check output"
-test -f "$here/build/ffmpeg-root/lib/libavcodec.a" || { echo "build.sh: no libavcodec.a" >&2; exit 1; }
-echo "built $here/build/ffmpeg-root (static libavcodec/libavutil with h264_vaapi)"
+test -f "$here/build/ffmpeg-root/lib/libavfilter.a" || { echo "build.sh: no libavfilter.a" >&2; exit 1; }
+echo "built $here/build/ffmpeg-root (static libavcodec/libavfilter/libavutil with h264_qsv and vpp_qsv)"

@@ -1,144 +1,60 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 Robert Nisipeanu
-// Modified 2026-11 by JustAnotherPU for RideTube (GPL-3.0 section 5(a)): frames in display order with their timestamps, VPP fit/fill into the output size (or the picture alone at most at source size), NV12 planes out, VP9 through the unit's MSDK VP9 plugin.
-// From github.com/robertnisipeanu/idrive-apps, native/waze-on-cluster/src/decoder_msdk.h.
-/* Hardware H.264 decoder: Annex-B byte stream in, NV12 frames out.
- *
- * The scaler's copy of anidec's decoder_msdk.h (scale_decoder): the same decode and VPP
- * path, but pipelined: kAsyncDepth decode and VPP tasks in flight (anidec keeps 1, for
- * the player's latency). anidec's copy of waze-on-cluster's decoder (src/decoder_msdk.cpp there).
- * Changes: frames come out in display order (DecodedOrder 0) with the
- * timestamp fed with their access unit; VPP fits (letterbox) or fills (crop)
- * the picture into the output size and hands out its NV12 planes instead of
- * a packed atlas.
- *
- * Runs on the head unit's Intel Media SDK (libmfxhw64.so, API 1.24) over
- * VA-API on a DRM render node:
- *   - Annex-B bytes are framed into access units (nal_reader.h). Each one is
- *     passed as a complete frame, so a picture is decoded as soon as its
- *     access unit is complete.
- *   - MSDK decodes to NV12 in GPU memory that it allocates itself ("opaque"
- *     surfaces) and shares with MSDK VPP.
- *   - VPP scales NV12 to NV12 on the GPU, to the requested size, into one
- *     reused system-memory surface, and the CPU packs its planes into one
- *     reused atlas (pack_nv12_atlas). Nothing is converted to colour on MGU:
- *     the cluster's GPU does that (the map shader).
- * A frame fed without a picture (feed's picture false, to catch up with a
- * backlog) is decoded as every frame must be, for the frames that refer to
- * it, and waited for (its decode task only), but VPP and the packing are
- * skipped: it comes out with no atlas.
- * Frames come out in display order (they may wait for the decoder's DPB),
- * each with the timestamp of its own access unit.
- *
- * Decoding starts at the first access unit that carries an SPS; anything
- * before it is dropped. Damaged or incomplete access units (a lost packet)
- * are decoded as they are: MSDK conceals what is missing and flags the frame
- * (VideoFrame::corrupted). An access unit that fails to decode is skipped;
- * only kFailLimit in a row give the sequence up, and the decoder then waits
- * for the next SPS (decoding() false). A new SPS that needs a larger picture or more
- * surfaces restarts the decoder, in a new MSDK session, from that access
- * unit. With out_w/out_h 0 the output is the size of the sequence the
- * decoder was last started for.
- *
- * Not thread-safe: call every method from one thread. Frames are delivered
- * from feed() and flush(), in display order; a frame
- * comes out a few decodes after its access unit, and flush() delivers the rest.
- *
- * Checked offline:
- *   - the vendored MSDK structs, constants and prototypes against Intel's
- *     headers;
- *   - every import against the unit's libmfxhw64, libva and libva-drm, by
- *     export list and by loading with RTLD_NOW under the unit's ld.so;
- *   - the whole decode and VPP path against the unit's libmfxsw64 (the same
- *     MSDK release, software implementation): on the car's capture at its
- *     own 1920x900, 40 of 40 atlases equal ffmpeg's decoded planes byte for
- *     byte, and the decoder also scales it to 1088x480;
- *   - the NAL framing by test/nal_reader_test.cpp.
- * UNVERIFIED (CAR-ONLY): the hardware library's VA-API path (render node,
- * VA display, GPU surfaces, opaque decode-to-VPP), that it honours
- * DecodedOrder as the software library does, whether the phone's stream has
- * B frames, and throughput. The decoder has never run on the GPU. Frames
- * without a picture (decode synced alone, no VPP) are checked against
- * neither library. VP9 (use_vp9) is checked against neither: the unit's
- * libmfxsw64 has no VP9 and there is no software VP9 plugin. */
-#ifndef WOC_SCALE_DECODER_H
-#define WOC_SCALE_DECODER_H
+// rideani-aniscaler: the decoder (0.1.115): FFmpeg h264_qsv decodes (Intel Media SDK, owned by FFmpeg), FFmpeg's vpp_qsv
+// scales to the output size, the NV12 picture is copied into the encoder's own input. One QSV device, shared with the
+// encoder, so the scaler runs one Media SDK session.
+#pragma once
 
-#include <stddef.h>
-#include <stdint.h>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
-#include <vector>
+
+struct AVBufferRef;
 
 namespace woc {
 
 struct VideoFrame {
-    uint32_t w, h;        /* the output size (letterbox bars included; no_upscale: none) */
-    uint16_t corrupted;   /* MSDK's mfxFrameData::Corrupted flags; 0: decoded whole */
-    int64_t pts_ms;       /* the timestamp fed with this frame's access unit; -1 unknown */
-    /* NV12 planes, the decoder's buffer, valid until cb returns: a later
-     * frame reuses them. Null for a frame decoded without a picture. */
-    const uint8_t *y, *uv;
+    uint32_t w, h;        // the output size
+    uint16_t corrupted;   // 0: decoded whole (FFmpeg does not report damage here)
+    int64_t pts_ms;       // the timestamp fed with the access unit
+    const uint8_t *y, *uv;   // NV12 planes, valid until the sink returns
     uint32_t pitch;
 };
 
 class Decoder {
 public:
     using FrameSink = std::function<void(const VideoFrame &)>;
-    static const int kFailLimit = 30;
+    // Where the NV12 picture goes: called once per frame before it is handed on; returns the caller's buffers.
+    using BufferFn = std::function<bool(uint8_t **y, uint8_t **uv, uint32_t *pitch)>;
 
     Decoder();
     ~Decoder();
     Decoder(const Decoder &) = delete;
     Decoder &operator=(const Decoder &) = delete;
 
-    /* dev: the render node, "/dev/dri/renderD128". out_w/out_h: output size,
-     * even, or both 0 for the stream's own size. fill: crop the picture to
-     * fill out_w x out_h; otherwise fit it inside, black bars around.
-     * no_upscale: frames are the picture alone (no bars), at most the
-     * source's resolution, so their size follows the stream (fit.h). */
-    bool init(const char *dev, uint32_t out_w, uint32_t out_h, bool fill, bool no_upscale, std::string *err);
-
-    /* Feeds Annex-B bytes, split anywhere; cb gets each decoded frame.
-     * end_of_au: the bytes end exactly at the end of an access unit (one
-     * whole frame per call), so that frame is decoded now instead of when the
-     * next one starts. picture false: the frames that come out of this call
-     * have no atlas. Returns false, with *err, when an access unit failed
-     * to decode or a sequence could not start, or before init(). */
-    bool feed(const uint8_t *data, size_t len, const FrameSink &cb, std::string *err, bool end_of_au = false,
+    // out_w x out_h: even output size. Creates the QSV device and the h264_qsv decoder.
+    bool init(uint32_t out_w, uint32_t out_h, std::string *err);
+    // One access unit per call (end_of_au and picture are kept for the caller's interface; FFmpeg outputs every frame).
+    bool feed(const uint8_t *data, size_t len, const FrameSink &cb, std::string *err, bool end_of_au = true,
               bool picture = true, int64_t pts_ms = -1);
-
-    /* End of stream: decodes what is buffered and delivers every remaining
-     * frame. The next feed() starts a new stream at its first SPS. */
+    // End of stream: every buffered frame is delivered. The next feed starts a new stream.
     void flush(const FrameSink &cb);
-
     void shutdown();
-
-    /* Where VPP writes each picture: called once per picture, before its VPP task is submitted, and returns the NV12
-     * buffers (pitch in bytes). They must stay valid until the frame has been handed on (the FrameSink call), and
-     * the caller owns them. Set before feed(). */
-    using BufferFn = std::function<bool(uint8_t **y, uint8_t **uv, uint32_t *pitch)>;
     void set_buffers(BufferFn fn);
-
-    /* Initialised and holding a sequence: false before the first SPS and
-     * after a sequence was given up, until the next SPS. */
-    bool decoding() const;
-
-    /* VP9 instead of H.264, from now on: loads the unit's VP9 plugin
-     * (/usr/lib/mediasdk/libmfx_vp9d_hw64.so) and registers it in every
-     * session, as the MSDK dispatcher's MFXVideoUSER_Load does. Then each
-     * feed() is one whole VP9 frame (a superframe whole) with end_of_au, a
-     * keyframe starts a sequence (the SPS's role), no NAL framing. False,
-     * with *err, when the plugin does not load or register. */
-    bool use_vp9(std::string *err);
+    // The QSV device (owned here); the encoder takes its own reference to share the Media SDK session.
+    AVBufferRef *device() const;
 
 private:
+    bool drain(const FrameSink &cb, std::string *err);
+    bool frame_in(const FrameSink &cb, std::string *err);
+    bool pull_out(const FrameSink &cb, std::string *err);
+    bool emit(const FrameSink &cb, std::string *err);
+    bool build_graph(std::string *err);
+
     BufferFn buffers_;
     struct State;
     std::unique_ptr<State> s_;
 };
 
 }  // namespace woc
-
-#endif

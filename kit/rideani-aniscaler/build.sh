@@ -8,8 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 kit=$(cd "$here/.." && pwd)
 anidec="$kit/rideani-anidec"
 command -v docker >/dev/null 2>&1 || { echo "build.sh: docker is needed (the car's glibc 2.27 toolchain)" >&2; exit 1; }
-# the VA-API FFmpeg (ffmpeg/build.sh) is built first when it is missing, so this script is the only step
-if [ ! -f "$here/ffmpeg/build/ffmpeg-root/lib/libavcodec.a" ]; then
+# the QSV FFmpeg (ffmpeg/build.sh) is built first when it is missing, so this script is the only step
+if [ ! -f "$here/ffmpeg/build/ffmpeg-root/lib/libavfilter.a" ]; then
   echo "build.sh: ffmpeg-root missing, building it first (ffmpeg/build.sh)"
   sh "$here/ffmpeg/build.sh"
 fi

@@ -200,3 +200,31 @@
 - 0.1.112 차 로그(5Q5UDC3T): 인자 8개로 바꿔도 모든 `vaCreateSurfaces`가 status 14였습니다. 0.1.110 직접 호출과 같은 인자인데도 실패하므로, 래퍼가 가리키는 심볼이 0.1.110 호출과 다른 곳일 수 있습니다.
 - 이번 빌드: `dladdr`로 래퍼가 쓰는 `vaCreateSurfaces`가 어느 라이브러리에서 왔는지 `va wrapper: vaCreateSurfaces from ...` 줄로 남깁니다. 동작은 바꾸지 않았습니다.
 - 확인: PC에서는 FFmpeg 헤더가 없어 syntax 검사를 하지 못했습니다(빌드 스크립트 안의 docker에서 검사됩니다). 차에서 `va wrapper: vaCreateSurfaces from` 줄의 경로와 status를 확인합니다.
+
+## 0.1.114: 인코더를 FFmpeg h264_qsv로 바꾸고 디코더의 MFXInit 재시도를 없앰 (차에서 미검증)
+
+- 인코더: `h264_vaapi` 대신 FFmpeg `h264_qsv`를 씁니다. MSDK 세션(libmfxhw64)은 FFmpeg이 만들고 관리합니다. 입력은 시스템 메모리 NV12(854x480)입니다. CQP는 `global_quality` 28, CBR은 bit rate로 설정합니다.
+- FFmpeg 빌드: `ffmpeg/build.sh`에 `--enable-libmfx --enable-encoder=h264_qsv`를 넣고, `libmfx.pc`를 linkstub에 만듭니다(차의 libmfxhw64 스텁을 가리킵니다).
+- 디코더(`scale_decoder.cpp`): `MFXInitEx`가 실패하면 `MFXInit`을 한 번 더 부르던 재시도를 없앴습니다. 실패 상태 코드는 `MFXInitEx failed: status N` 줄로 남깁니다.
+- 확인: 이 PC에는 FFmpeg 헤더와 MSDK 런타임이 없어서 컴파일 검사를 하지 못했습니다. 빌드(build.sh)의 configure와 컴파일 결과, 차의 `h264_qsv opened` 줄과 `MFXInitEx failed` 줄로 확인합니다.
+- 남은 문제: 디코더와 인코더가 같은 프로세스에서 각각 MSDK 세션을 엽니다. 이 조합이 크래시의 원인인지는 아직 모릅니다.
+
+## 0.1.115: 디코더와 인코더를 모두 FFmpeg(h264_qsv, vpp_qsv)으로 (차에서 미검증)
+
+- 디코더(`scale_decoder.cpp`를 새로 씀): FFmpeg `h264_qsv` 디코드 → `vpp_qsv`로 854x480 NV12 스케일 → 시스템 메모리로 복사 → 인코더 입력에 복사. MSDK 직접 호출(MFXInit 등)은 없습니다.
+- 인코더(`encoder.cpp`를 새로 씀): FFmpeg `h264_qsv`, 입력은 시스템 메모리 NV12. 디코더의 QSV 장치를 `av_buffer_ref`로 같이 써서 MSDK 세션을 하나로 합칩니다.
+- VA 래퍼(`vaCreateSurfaces` 정의)와 VA 진단은 코드에서 뺐습니다. 시작할 때 VA 진단을 돌리지 않습니다.
+- `ffmpeg/build.sh`: `--enable-decoder=h264_qsv --enable-encoder=h264_qsv --enable-avfilter --enable-filter=buffer,buffersink,vpp_qsv`. 이미 있는 `libavfilter.a`가 없으면 FFmpeg을 다시 빌드합니다.
+- 바뀐 동작: vpp_qsv는 비율을 유지하지 않고 854x480으로 늘립니다. 기존 MSDK 경로는 letterbox(검은 띠)였습니다. 1280x720 원본은 찌그러져 나옵니다. 16:9 원본이면 차이가 거의 없습니다.
+- `--dev` 옵션을 뺐습니다(QSV 장치는 FFmpeg이 잡습니다).
+- 확인: PC에서 컴파일하지 못했습니다(FFmpeg 헤더와 libmfx가 없음). 차에서 `h264_qsv opened`, `vpp_qsv graph ready`, `done, N frames` 줄을 봅니다. 실패하면 줄 중에서 어느 단계인지 봅니다.
+
+## 0.1.115 (링크 순서): 스텁 라이브러리를 정적 FFmpeg 뒤로 옮김
+
+- 링크 에러: `libavutil.a`의 `hwcontext_vaapi.o`가 `vaGetImage`, `vaMapBuffer` 등을 찾지 못했습니다. 공유 스텁(`libva.so.1`)이 정적 라이브러리보다 앞에 있어서 심볼이 안 풀린 것입니다. 스텁을 정적 FFmpeg 뒤로 옮겼습니다. 심볼은 스텁에 다 있습니다(확인함).
+
+## 0.1.116: h264_qsv CQP와 링크 순서 (차에서 미검증)
+
+- 인코더: CQP는 `qscale` 코덱 플래그와 `global_quality` 28로 설정합니다(플래그가 없으면 `global_quality`는 ICQ를 고릅니다).
+- 빌드: 스텁 라이브러리를 정적 FFmpeg 뒤로 옮겨서 링크가 되게 했습니다.
+- 확인: 차에서 `h264_qsv opened`, `vpp_qsv graph ready`, `done, N frames` 줄을 봅니다.

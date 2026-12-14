@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // rideani-aniscaler: one chunk of Annex-B H.264 (its MGYI index says where each access unit is and its time) -> the same
 // picture at 480p, 800 kbit/s, Annex-B, with its own MGYI index (the new records' times are the source's).
-// Usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev /dev/dri/renderD128]
+// Usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800]
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -129,16 +129,14 @@ int main(int argc, char **argv)
     signal(SIGFPE, on_fatal);
     signal(SIGILL, on_fatal);
     if (argc < 5) {
-        fprintf(stderr, "usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800] [--dev D]\n");
+        fprintf(stderr, "usage: rideani-aniscaler <in.h264> <in.idx> <out.h264> <out.idx> [--h 480] [--kbps 800]\n");
         return 2;
     }
     const char *in_path = argv[1], *in_idx = argv[2], *out_path = argv[3], *out_idx = argv[4];
     uint32_t out_h = 480, kbps = 800;
-    const char *dev = "/dev/dri/renderD128";
     for (int i = 5; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--h")) out_h = (uint32_t)atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--kbps")) kbps = (uint32_t)atoi(argv[i + 1]);
-        else if (!strcmp(argv[i], "--dev")) dev = argv[i + 1];
         else { fprintf(stderr, "rideani-aniscaler: unknown option %s\n", argv[i]); return 2; }
     }
     const uint32_t out_w = (out_h * 16 / 9) & ~1u;   // 16:9 at 480: 854 x 480 (fit, bars when the shape differs)
@@ -153,9 +151,8 @@ int main(int argc, char **argv)
         if (r.pos + r.size > data.size()) { fprintf(stderr, "rideani-aniscaler: index past the end of %s\n", in_path); return 1; }
 
     const auto t_start = std::chrono::steady_clock::now();
-    va_probe_standalone();   // diagnostics (0.1.108): VA surfaces before the MSDK decoder starts
     Decoder dec;
-    if (!dec.init(dev, out_w, out_h, false, false, &err)) { fprintf(stderr, "rideani-aniscaler: decoder: %s\n", err.c_str()); return 1; }
+    if (!dec.init(out_w, out_h, &err)) { fprintf(stderr, "rideani-aniscaler: decoder: %s\n", err.c_str()); return 1; }
 
     Encoder enc;
     bool opened = false, ok = true;
@@ -183,7 +180,7 @@ int main(int argc, char **argv)
         efs.clear();
     };
 
-    if (!enc.open(out_w, out_h, kbps, &err)) { fprintf(stderr, "rideani-aniscaler: encoder: %s\n", err.c_str()); return 1; }
+    if (!enc.open(out_w, out_h, kbps, dec.device(), &err)) { fprintf(stderr, "rideani-aniscaler: encoder: %s\n", err.c_str()); return 1; }
     // VPP writes each picture into the encoder's own input (no copy): the encoder hands out its next buffer
     dec.set_buffers([&](uint8_t **y, uint8_t **uv, uint32_t *pitch) {
         std::string e;

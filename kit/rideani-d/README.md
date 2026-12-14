@@ -1395,3 +1395,20 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 스케일러가 쓰는 libva 심볼의 출처를 로그에 남깁니다. 인코딩 동작은 그대로입니다.
 - 확인: 차에서 `va wrapper: vaCreateSurfaces from` 줄로 확인합니다.
+
+## 0.1.114: 스케일러 인코더를 FFmpeg h264_qsv로 바꿈 (차에서 미검증)
+
+- 스케일러 인코더가 `h264_vaapi`에서 `h264_qsv`(FFmpeg이 MSDK를 관리)로 바뀌었습니다. 디코더의 MFXInit 재시도도 없어졌습니다. 인코딩 결과 형식은 그대로입니다.
+- 확인: 차에서 `h264_qsv opened` 줄과 인코더 결과(`done, N frames`), 그리고 `MFXInitEx failed` 줄이 있는지 봅니다.
+
+## 0.1.115: 스케일러 디코더와 인코더를 FFmpeg(h264_qsv, vpp_qsv)으로 (차에서 미검증)
+
+- 스케일러가 MSDK를 직접 쓰지 않고 FFmpeg의 QSV를 씁니다. 디코드, 스케일, 인코드가 한 QSV 장치를 나눠 씁니다.
+- 스케일 결과가 letterbox 대신 늘린 화면입니다(원본 비율이 854:480과 다르면 찌그러짐).
+- 확인: 차에서 `vpp_qsv graph ready`, `h264_qsv opened`, 인코더 결과(`done, N frames`) 줄로 확인합니다.
+
+## 0.1.116: h264_qsv CQP와 링크 순서 (차에서 미검증)
+
+- 스케일러 인코더: CQP는 `qscale` 코덱 플래그와 `global_quality` 28로 설정합니다(플래그가 없으면 `global_quality`는 ICQ를 고릅니다).
+- 스케일러 빌드: 스텁 라이브러리를 정적 FFmpeg 뒤로 옮겨서 링크가 되게 했습니다.
+- 확인: 차에서 `h264_qsv opened`, `vpp_qsv graph ready`, `done, N frames` 줄을 봅니다.
