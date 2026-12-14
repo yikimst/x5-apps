@@ -287,6 +287,9 @@ bool Decoder::build_graph(std::string *err) {
     par->width = f->width;
     par->height = f->height;
     par->time_base = AVRational{1, 1000};
+    // 0.1.129: the car log (H9UQ9RLF) showed buffersrc "fr:0/1" and vpp_qsv "Failed to create a qsvvpp: invalid video
+    // parameters (-15)". MSDK VPP needs a frame rate in FrameInfo; give the stream's 23.976 fps (ready line fps).
+    par->frame_rate = AVRational{24000, 1001};
     int rc = av_buffersrc_parameters_set(s.src, par);
     av_freep(&par);
     if (rc < 0 || avfilter_init_str(s.src, nullptr) < 0) {

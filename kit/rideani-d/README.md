@@ -1470,3 +1470,7 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.128
 
 - rideani-aniscaler 0.1.128: build fix only (libavutil/opt.h inside extern "C"). See kit/rideani-aniscaler/README.md 0.1.128.
+
+## 0.1.129
+
+- rideani-aniscaler 0.1.129: vpp_qsv needs a frame rate on the buffersrc (fixes "invalid video parameters (-15)"). See kit/rideani-aniscaler/README.md 0.1.129.

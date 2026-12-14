@@ -320,3 +320,8 @@
 ## 0.1.127 (build failed to link; see 0.1.128)
 
 - 0.1.127 build fix: `#include <libavutil/opt.h>` had been placed before the `extern "C"` block, which made av_strerror/av_log_set_level get C++ linkage (undefined reference at link). It is now inside the block.
+
+## 0.1.129
+
+- Fix for the 0.1.128 failure (log H9UQ9RLF, 17:34:21 local): `vpp_qsv` failed with `Failed to create a qsvvpp: invalid video parameters (-15)`. The buffersrc had `fr:0/1` (no frame rate), and MSDK VPP needs a frame rate. buffersrc now sets frame_rate 24000/1001 (the stream's 23.976 fps).
+- The VA surface error is gone in this build (the system-memory vpp path works up to the VPP config step).
