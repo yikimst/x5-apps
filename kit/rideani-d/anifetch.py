@@ -1545,7 +1545,7 @@ def scale_chunk(scaler, vpath, ipath, cancel=None):
     """0.2.0: rideani-aniscaler (MSDK decode, 480p, 800 kbit/s encode) replaces the chunk's picture and index in place. Both
     files are in the chunk's folder (the RAM disk). Returns the new picture's record count (the index's)."""
     vo, io_ = vpath + '.s', ipath + '.s'
-    p = subprocess.Popen([scaler, vpath, ipath, vo, io_, '--h', '480', '--kbps', '0'],
+    p = subprocess.Popen([scaler, vpath, ipath, vo, io_, '--h', '480', '--kbps', '800'],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     t0 = time.monotonic()
     while True:

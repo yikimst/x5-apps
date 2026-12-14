@@ -29,7 +29,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
-const VERSION = '0.1.139';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.140';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-13';
@@ -2380,7 +2380,7 @@ Daemon.prototype.onScale = function (c, child, m) {
     const vpath = path.resolve(m.vpath), ipath = path.resolve(m.ipath), vo = vpath + '.s', io = ipath + '.s';
     if (path.basename(vpath, '.h264') !== path.basename(ipath, '.idx')) { answer('scale_fail ' + n + ' bad request'); return; }
     let err = '';
-    const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '0'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = cp.spawn(this.scalerBin, [vpath, ipath, vo, io, '--h', '480', '--kbps', '800'], { cwd: '/', env: {}, stdio: ['ignore', 'ignore', 'pipe'] });
     const sc = this.scaling = { n: n, proc: proc, cancelled: false, t0: Date.now() };
     // 0.1.64: a transcode that does not end in 150 s is killed: the answer is scale_fail, with the reason in the log
     const killT = setTimeout(() => { if (this.scaling === sc) { this.log('scale ' + n + ': no end in 150 s, killed'); try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } } }, 150000);

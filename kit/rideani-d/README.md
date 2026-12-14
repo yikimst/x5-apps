@@ -1514,3 +1514,7 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.139
 
 - rideani-aniscaler 0.1.139: VPP runs asynchronously (4 pictures in flight) to cut the scaling time; a per-chunk input line for comparison with the output. See kit/rideani-aniscaler/README.md 0.1.139.
+
+## 0.1.140
+
+- rideani-d 0.1.140: the scaler's output is held to 800 kbit/s (CBR), as its 0.2.0 design said: the daemon and the fetcher pass `--kbps 800` (were `--kbps 0`, CQP qp28, which made 20 s chunks 22-60 MB, 5-10x the source). See kit/rideani-aniscaler/README.md 0.1.140.

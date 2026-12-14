@@ -402,3 +402,9 @@
 - Decoder: stop() waits for pictures still in VPP before the session closes; flush() delivers them first.
 - main.cpp: an input line per chunk: bytes, access units, keyframes, duration, bitrate, mean access unit size. Compare with the output line (bytes, frames, bitrate).
 - Not verified: that MSDK keeps an input surface locked while VPP still reads it (the decode loop picks only unlocked surfaces). Check the frame lines and the luma of the first frames.
+
+## 0.1.140
+
+- 데몬(`anid.js`)과 fetcher(`anifetch.py`)가 스케일러를 `--kbps 800`으로 부릅니다(이전: `--kbps 0`, CQP qp28). 0.1.82 이후 CQP였던 탓에 20초 chunk가 22~60MB(약 9~24 Mbit/s)가 되어 원본(약 4.7MB)의 5~10배였습니다. 800 kbit/s CBR이면 20초 chunk는 약 2MB입니다.
+- 스케일러 코드는 바뀌지 않았습니다. `--kbps 800`은 기존 CBR 경로(`encoder.cpp`의 `bit_rate`)입니다.
+- 차에서 검증 전입니다. 확인할 것: chunk 크기(약 2MB 안팎), 화질, 재생.
