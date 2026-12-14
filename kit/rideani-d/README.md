@@ -1434,3 +1434,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 0.1.119 차 로그: QSV 파생과 인코더는 성공했지만 디코더가 시스템 메모리로 나와 스케일 실패. 0.1.120은 스케일러 디코더 `get_format`을 QSV로 지정합니다.
 - 확인: 차 로그에서 스케일 완료 줄이 나오는지 봅니다.
+
+## 0.1.121: 스케일러 디코더 QSV 프레임 컨텍스트 생성 (차에서 미검증)
+
+- 0.1.120 차 로그: get_format은 QSV를 골랐지만 프레임 컨텍스트가 없어 시스템 메모리로 나왔습니다. 0.1.121은 get_format에서 QSV 프레임 컨텍스트를 만듭니다.
+- 확인: 차 로그에서 `QSV frames context ready`와 스케일 완료 줄을 봅니다.

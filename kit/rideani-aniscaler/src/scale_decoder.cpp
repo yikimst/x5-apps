@@ -36,6 +36,37 @@ std::string av_err(int rc) {
     av_strerror(rc, b, sizeof b);
     return std::string(b);
 }
+
+// 0.1.121: the decoder only makes video-memory (QSV) frames when avctx->hw_frames_ctx is set (qsvdec.c picks
+// MFX_IOPATTERN_OUT_SYSTEM_MEMORY otherwise). 0.1.120 chose AV_PIX_FMT_QSV but no frames context existed, so the
+// decoder output system memory. Create the frames context here, from the device, as FFmpeg documents.
+static enum AVPixelFormat qsv_get_format(AVCodecContext *c, const enum AVPixelFormat *fmts) {
+    bool offered = false;
+    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; ++p)
+        if (*p == AV_PIX_FMT_QSV) offered = true;
+    if (!offered) {
+        fprintf(stderr, "rideani-aniscaler: decoder: get_format: QSV not offered\n");
+        return AV_PIX_FMT_NONE;
+    }
+    if (!c->hw_frames_ctx) {
+        AVBufferRef *frames = nullptr;
+        int rc = avcodec_get_hw_frames_parameters(c, c->hw_device_ctx, AV_PIX_FMT_QSV, &frames);
+        if (rc < 0 || !frames) {
+            fprintf(stderr, "rideani-aniscaler: decoder: get_format: avcodec_get_hw_frames_parameters failed: rc %d (%s)\n", rc, av_err(rc).c_str());
+            return AV_PIX_FMT_NONE;
+        }
+        rc = av_hwframe_ctx_init(frames);
+        if (rc < 0) {
+            fprintf(stderr, "rideani-aniscaler: decoder: get_format: av_hwframe_ctx_init failed: rc %d (%s)\n", rc, av_err(rc).c_str());
+            av_buffer_unref(&frames);
+            return AV_PIX_FMT_NONE;
+        }
+        c->hw_frames_ctx = frames;
+        fprintf(stderr, "rideani-aniscaler: decoder: get_format: QSV frames context ready (pool %d)\n",
+                ((AVHWFramesContext *)frames->data)->initial_pool_size);
+    }
+    return AV_PIX_FMT_QSV;
+}
 }  // namespace
 
 struct Decoder::State {
@@ -153,11 +184,7 @@ bool Decoder::init(uint32_t out_w, uint32_t out_h, std::string *err) {
     s.dc->hw_device_ctx = av_buffer_ref(s.dev);
     // 0.1.120: without a get_format the decoder picked NV12 system memory (0.1.119 log: "Format nv12 chosen by get_format()"),
     // so vpp_qsv had no QSV frames. Pick AV_PIX_FMT_QSV when the decoder offers it.
-    s.dc->get_format = [](AVCodecContext *, const AVPixelFormat *fmts) -> AVPixelFormat {
-        for (const AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; ++p)
-            if (*p == AV_PIX_FMT_QSV) return AV_PIX_FMT_QSV;
-        return AV_PIX_FMT_NONE;
-    };
+    s.dc->get_format = &qsv_get_format;
     s.dc->pkt_timebase = AVRational{1, 1000};
     rc = avcodec_open2(s.dc, codec, nullptr);
     if (rc < 0) {

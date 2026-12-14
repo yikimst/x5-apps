@@ -262,3 +262,10 @@
 - 원인: `get_format` 콜백을 지정하지 않아 기본값(NV12)이 골랐습니다.
 - 수정: 디코더 `get_format`에서 `AV_PIX_FMT_QSV`를 고르게 했습니다. vpp_qsv가 QSV 프레임을 받습니다.
 - 확인: 차 로그에서 `Format qsv chosen`(또는 hardware frames 오류 없음), `vpp_qsv` 그래프 준비, `done` 줄을 봅니다.
+
+## 0.1.121: 디코더 QSV 프레임 컨텍스트 생성 (차에서 미검증)
+
+- 0.1.120 차 로그(CZKZ57QN): `Format qsv chosen by get_format()`인데도 `Decoder: output is system memory surface`, 그리고 `decoded frame has no hardware frames context`로 실패했습니다.
+- 원인: FFmpeg 4.4 `qsvdec.c`는 `avctx->hw_frames_ctx`가 없으면 `MFX_IOPATTERN_OUT_SYSTEM_MEMORY`로 엽니다. get_format이 QSV를 골라도 프레임 컨텍스트를 만들지 않았습니다.
+- 수정: `qsv_get_format`이 QSV를 고른 뒤 `avcodec_get_hw_frames_parameters` + `av_hwframe_ctx_init`으로 `avctx->hw_frames_ctx`를 만듭니다.
+- 확인: 차 로그에서 `QSV frames context ready`, `output is video memory`(또는 시스템 메모리 출력 줄이 없어짐), 스케일 완료 줄을 봅니다. 실패하면 `get_format:` 오류 줄에 rc가 찍힙니다.
