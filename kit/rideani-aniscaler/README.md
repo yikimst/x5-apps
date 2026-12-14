@@ -344,3 +344,54 @@
 - Step 1 of the plan: `async_depth` 8 on the h264_qsv decoder and the h264_qsv encoder, set before avcodec_open2 (FFmpeg 4.4 default is 4). The log prints the rc.
 - vpp_qsv: FFmpeg 4.4 has no async_depth option for it. qsvvpp.c sets AsyncDepth = 1 and calls MFXVideoCORE_SyncOperation after every RunFrameVPPAsync, so VPP is synchronous per frame. Not changed here.
 - Step 2 (zero-copy via anidec's allocator) is not started.
+
+## 0.1.133
+
+- Diagnostic only (no change to the output). Why: the player (anidec) decodes no video from scaled chunks (log F9Z36ZQB, video 0). Its seek_point (index.cpp) starts only from a keyframe whose access unit carries an SPS (NAL 7), and the MSDK decoder needs SPS/PPS to start. The scaler does not set AV_CODEC_FLAG_GLOBAL_HEADER, so SPS/PPS should be in-band, but that was not verified.
+- encoder.cpp: the first 3 keyframes are logged with their NAL types (SPS, PPS, IDR) and their first 5 bytes; close() logs the keyframe count, how many keyframes carry SPS and PPS, and the extradata size.
+- main.cpp: logs the chunk byte count and the index record count, to compare with the file size.
+- Not done yet: the MSDK decode/VPP port (planned as 0.1.134 after the diagnosis).
+- Next: build, run one chunk, and send the log. If keyframes lack SPS, the fix is to put SPS/PPS before each IDR in the encoder output.
+
+## 0.1.134
+
+- Decoder: the Intel Media SDK is called directly, as anidec does (rideani-anidec src/decoder_msdk.cpp), instead of FFmpeg's h264_qsv decoder and vpp_qsv filter. Decode uses opaque surfaces with GPU copy (MFXInitEx GPUCopy on, MFXVideoCORE_SetHandle with the VA display); VPP takes the opaque surfaces and writes system-memory NV12 at align16(out_w) x align16(out_h), with the crop set to out_w x out_h; the picture is copied into the encoder's input as before.
+- Decode AsyncDepth 4 (anidec uses 1): frames in flight inside MSDK. VPP AsyncDepth 1, one output surface, each run synchronised.
+- Kept: the VA display (vaGetDisplayDRM + vaInitialize), FFmpeg's VA-API device on it, and the QSV device derived from it for the encoder (device()). The encoder (FFmpeg h264_qsv, async_depth 8) is unchanged.
+- Makefile: -I$(ANIDEC)/abi/include for scale_decoder.o (mfx/mfxvideo.h).
+- Not changed: the encoder output. The 0.1.133 keyframe NAL diagnostics stay in place.
+- Limit: a picture size change inside a chunk stops the chunk with an error (anidec restarts the stream; the scaler does not).
+- Not built or run here (no FFmpeg headers and no QSV on this machine). Check: build, then the timing lines (decode, vpp) and the keyframe lines.
+
+## 0.1.135
+
+- Log only (no change to the output). After the chunk is written, main.cpp reads each keyframe's bytes back from the chunk file, using its index record (pos, size). For each keyframe it logs the record number, pts, pos, size, the bytes it could read, and the NAL types (SPS 7, PPS 8, IDR 5). A summary line gives the keyframes in the chunk and how many carry an SPS or a PPS.
+- Why: the player (anidec) starts only from a keyframe that carries an SPS (index.cpp seek_point). This log shows whether the encoder's keyframes do.
+
+## 0.1.136
+
+- Encoder: repeat_pps 1 (FFmpeg default 0 = MSDK RepeatPPS off). SPS and PPS are put in front of every IDR, so each keyframe can start a stream. Found by reading FFmpeg 4.4.2 qsvenc.c and qsvenc_h264.c: the option defaults to 0 and is passed as RepeatPPS. Check: the 0.1.135 keyframe lines should show SPS on every keyframe.
+- Encoder: 10 input slots (was 4), more than async_depth 8, so a slot is no longer still referenced by the encoder when it comes round (av_frame_make_writable copied the picture before).
+- Decoder: feed() checks the VA display, not the session. Before, a feed after flush() failed with "not initialised".
+- Decoder: a VPP run without a sync point is an error. Before, the frame was dropped silently and the sink's time queue went one frame short.
+- Decoder: FFmpeg log level WARNING (was DEBUG).
+- main.cpp: comment corrected to 852 x 480 (the value was already 852).
+- Not checked: a leak in the encoder's drain() on an error path. There is none: the packet is freed after the loop.
+
+## 0.1.137
+
+- Encoder: after encoding, each keyframe (IDR) is checked for SPS and PPS in its own bytes. If one is missing, the encoder's extradata (SPS and PPS) is put in front of that keyframe, and its index record counts the added bytes. A keyframe that already has both is not changed. If the extradata is not usable (not Annex-B, or without SPS and PPS), the encode fails with an error instead of writing a keyframe the player cannot start from.
+- The close line gives the number of keyframes that got the prefix ("prefixed").
+- Why conservative: the check runs on each keyframe, so nothing is duplicated where the encoder already put SPS and PPS in.
+- Not verified yet: that the encoder's extradata is Annex-B with both parameter sets (the code checks it at run time and fails loudly if not).
+
+## 0.1.138
+
+- Log only (no change to the output). The decoder now logs what the Media SDK does, to find the first failure:
+  - the session's API version and implementation (MFXQueryVersion, MFXQueryIMPL);
+  - the stream as DecodeHeader read it: status, codec, profile, level, picture size, crop, frame rate, chroma, FourCC, aspect ratio, DecodedOrder, the access unit's size and NAL types;
+  - the surface counts (decode and VPP suggestions, pool size), and the status of MFXVideoDECODE_Init and MFXVideoVPP_Init with the VPP output rect;
+  - the first 20 DecodeFrameAsync calls (status, output and sync present, bytes left), then any call that fails or returns a warning;
+  - decode warnings (first 20), and the first 5 frames (pts, corrupted flag, crop, pitch, mean luma);
+  - at flush, counters: access units, decode calls, MORE_DATA, MORE_SURFACE, device busy, warnings, VPP MORE_DATA.
+- Every MSDK error now carries the status name, not only the number.

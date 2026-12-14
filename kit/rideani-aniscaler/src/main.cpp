@@ -91,6 +91,44 @@ bool read_index(const char *path, uint16_t &fps_num, uint16_t &fps_den, std::vec
     return true;
 }
 
+// 0.1.135: NAL unit types present in an Annex-B buffer, as a bit mask (1 << type)
+uint32_t nal_types(const uint8_t *p, size_t n)
+{
+    uint32_t m = 0;
+    for (size_t i = 0; i + 3 < n; i++) {
+        if (p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1) {
+            m |= 1u << (p[i + 3] & 0x1f);
+            i += 2;
+        }
+    }
+    return m;
+}
+
+// 0.1.135: every keyframe of the written chunk: its index record, and the NAL types of its bytes (SPS 7, PPS 8, IDR 5)
+void log_keyframes(const char *path, const std::vector<Rec> &recs)
+{
+    std::ifstream rf(path, std::ios::binary);
+    size_t nk = 0, nsps = 0, npps = 0;
+    std::vector<uint8_t> kb;
+    for (size_t i = 0; i < recs.size(); i++) {
+        const Rec &r = recs[i];
+        if (!r.key) continue;
+        nk++;
+        kb.assign(r.size, 0);
+        rf.clear();
+        rf.seekg((std::streamoff)r.pos);
+        rf.read((char *)kb.data(), (std::streamsize)r.size);
+        const size_t got = (size_t)rf.gcount();
+        const uint32_t m = nal_types(kb.data(), got);
+        if (m & (1u << 7)) nsps++;
+        if (m & (1u << 8)) npps++;
+        fprintf(stderr, "rideani-aniscaler: keyframe rec %zu: pts %u ms, pos %llu, size %u (read %zu), NAL types 0x%x (SPS %d PPS %d IDR %d)\n",
+                i, r.pts_ms, (unsigned long long)r.pos, r.size, got, m, (m >> 7) & 1, (m >> 8) & 1, (m >> 5) & 1);
+    }
+    fprintf(stderr, "rideani-aniscaler: keyframes in chunk %zu, with SPS %zu, with PPS %zu (of %zu records)\n",
+            nk, nsps, npps, recs.size());
+}
+
 bool write_index(const char *path, uint16_t w, uint16_t h, uint16_t fps_num, uint16_t fps_den,
                  const std::vector<Rec> &recs, std::string &err)
 {
@@ -139,7 +177,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--kbps")) kbps = (uint32_t)atoi(argv[i + 1]);
         else { fprintf(stderr, "rideani-aniscaler: unknown option %s\n", argv[i]); return 2; }
     }
-    const uint32_t out_w = (out_h * 16 / 9) & ~1u;   // 16:9 at 480: 854 x 480 (fit, bars when the shape differs)
+    const uint32_t out_w = (out_h * 16 / 9) & ~1u;   // 16:9 at 480: 852 x 480 (fit, bars when the shape differs)
 
     std::string err;
     std::vector<uint8_t> data;
@@ -219,11 +257,14 @@ int main(int argc, char **argv)
         if (!enc.flush(chunk, efs, &e)) { err = "flush: " + e; ok = false; }
         else take();
     }
+    fprintf(stderr, "rideani-aniscaler: chunk bytes %llu, index records %zu\n",
+            (unsigned long long)out_pos, out_recs.size());
     fout.close();
     enc.close();
     dec.shutdown();
     if (!ok) { fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str()); return 1; }
     if (!opened) { fprintf(stderr, "rideani-aniscaler: no picture decoded\n"); return 1; }
+    log_keyframes(out_path, out_recs);
     if (!write_index(out_idx, (uint16_t)out_w, (uint16_t)out_h, fps_num, fps_den, out_recs, err)) {
         fprintf(stderr, "rideani-aniscaler: %s\n", err.c_str());
         return 1;

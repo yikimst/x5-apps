@@ -1486,3 +1486,27 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.132
 
 - rideani-aniscaler 0.1.132: CPU-time timers and async_depth 8 on the QSV decoder and encoder. See kit/rideani-aniscaler/README.md 0.1.132.
+
+## 0.1.133
+
+- rideani-aniscaler 0.1.133: encoder keyframe NAL diagnostics (SPS/PPS per keyframe, extradata size) and chunk byte/record counts in the log. No change to the output. See kit/rideani-aniscaler/README.md 0.1.133.
+
+## 0.1.134
+
+- rideani-aniscaler 0.1.134: the decoder calls the Intel Media SDK directly (as anidec does) instead of FFmpeg's h264_qsv decoder and vpp_qsv. The encoder is unchanged. See kit/rideani-aniscaler/README.md 0.1.134.
+
+## 0.1.135
+
+- rideani-aniscaler 0.1.135: log of every keyframe in the scaled chunk (index record, pts, pos, size, NAL types incl. SPS/PPS). No change to the output. See kit/rideani-aniscaler/README.md 0.1.135.
+
+## 0.1.136
+
+- rideani-aniscaler 0.1.136: encoder repeat_pps 1 (SPS/PPS before every IDR), 10 input slots, decoder fixes (feed after flush, VPP without sync is an error), FFmpeg log level WARNING. See kit/rideani-aniscaler/README.md 0.1.136.
+
+## 0.1.137
+
+- rideani-aniscaler 0.1.137: each keyframe without SPS/PPS gets the encoder's extradata (SPS/PPS) in front; keyframes that have them are unchanged. See kit/rideani-aniscaler/README.md 0.1.137.
+
+## 0.1.138
+
+- rideani-aniscaler 0.1.138: decoder log of the Media SDK status (session version, stream info, surfaces, init statuses, first decode calls, warnings, counters). No change to the output. See kit/rideani-aniscaler/README.md 0.1.138.

@@ -22,7 +22,7 @@ $(T)/encoder.o: src/encoder.cpp src/encoder.h | $(T)
 
 # the scaler's own copy of anidec's decoder (pipelined, scale_decoder.h), built against anidec's MSDK header copy (abi/include)
 $(T)/scale_decoder.o: src/scale_decoder.cpp src/scale_decoder.h | $(T)
-	$(CXX) $(CXXFLAGS) -I$(FFMPEG)/include -I$(LIBVA) -Isrc -c $< -o $@
+	$(CXX) $(CXXFLAGS) -I$(FFMPEG)/include -I$(LIBVA) -I$(ANIDEC)/abi/include -Isrc -c $< -o $@
 
 $(T)/nal_reader.o: $(ANIDEC)/src/nal_reader.cpp | $(T)
 	$(CXX) $(CXXFLAGS) -I$(ANIDEC)/src -c $< -o $@
