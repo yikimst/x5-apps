@@ -1100,7 +1100,7 @@ def mp4(a):
     try:
         import animp4
         import chunks
-        import source
+        import source2 as source
     except ImportError as e:
         fail(f'mp4: animp4 not installed ({e})')
 

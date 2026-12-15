@@ -4,7 +4,7 @@ range, its times and whether it is a keyframe; and each sample as Annex B H.264,
 Nothing here plays anything yet: this is the reader the player will use (see README)."""
 
 import mp4
-import source
+import source2 as source
 
 
 class Video:

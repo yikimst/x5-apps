@@ -1660,3 +1660,9 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 슬립(Suspend) 대응: `TimeoutStopSec`를 3초로 줄였습니다(`systemd/rideani-d.service`). 전원 관리 워치독은 3초 안에 멈추지 않는 서비스를 절전 실패로 봅니다.
 - `anid.js`의 종료 대기를 4초에서 2초로 줄였습니다. systemd가 SIGKILL을 보내기 전에 스스로 끝나게 하려는 것입니다.
 - 확인 안 됨: 차에서 절전 진입이 성공하는지.
+
+## 0.1.160
+
+- mp4 가져오기: 차에 설치되는 animp4 파일을 `animp4/source2.py`로 바꿨습니다(kit/animp4/source.py 0.2.8과 같은 내용). `animp4.py`와 `anifetch.py`의 import와 `component.json`의 files 항목도 같이 바꿨습니다.
+- 옛 `animp4/source.py`(urllib 경로, 0.2.3)는 삭제했습니다. 차에서 urlopen 오류가 나던 파일입니다.
+- 확인 안 됨: 차에서 mp4 재생이 되는지.
