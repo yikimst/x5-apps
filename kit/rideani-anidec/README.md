@@ -245,7 +245,3 @@ order, timestamps and planes are right.
 
 - `log_line`이 TZ를 `PST8PDT,M3.2.0,M11.1.0`으로 맞춰 Los Angeles 시간으로 찍습니다. 차에서 쓰려면 `build_wsl.sh`로 다시 빌드해 `rideani-d/build/anidec`을 바꾸고 커밋해야 합니다.
 - 확인: 이 환경에서는 컴파일하지 않았습니다(MSDK 스텁 없음). 빌드 후 로그 한 줄로 확인하세요.
-
-## 0.1.98
-
-- 버전 규칙과 빌드 규칙을 README에 추가했습니다(맨 위 섹션). 코드 변경 없음.
