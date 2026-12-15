@@ -73,3 +73,8 @@ RideAni가 라이브러리 항목을 재생할 때 항목의 mediaType으로 갈
 
 - `source.py`: `HttpSource.read_at`이 Range 요청을 최대 3번 시도합니다(사이 1초, 3초 대기; hls의 `HLS_TRIES`/`HLS_BACKOFF`와 같은 값). 네트워크 오류, 시간 초과, 5xx, 짧은 응답은 다시 요청하고, 4xx와 거부된 리다이렉트는 다시 요청하지 않습니다.
 - 테스트: `test/test_source_retry.py`(503, 연결 끊김, 짧은 응답은 재시도 후 성공, 3번 실패는 오류, 404는 1번만).
+
+
+## 0.2.4
+
+HttpSource runs each Range request through `mp4get.js` (Node https) instead of urllib. The headers (the token) go in on stdin. Redirects are still refused.

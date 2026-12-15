@@ -1602,3 +1602,8 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 
 - 자막 명령 `subtitle`을 추가했습니다(위 표). `CAPS`에 `subtitle`을 넣어 앱이 `can('subtitle')`로 확인합니다.
 - 확인 안 됨: 차에서의 자막 표시(앱 0.1.38). 커밋하지 않았습니다.
+
+
+## 0.1.153
+
+The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper, instead of Python urllib. The series, episode and thumbnail requests already used Node, so the MP4 path now uses the same trust. The car-side CA file is no longer needed for MP4.
