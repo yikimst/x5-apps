@@ -1,11 +1,11 @@
 # 커밋 규칙 (x5-apps 전체)
 
-이 저장소의 `apps/*`(cluster_eta, cluster_probe, lane_change_alert, rideani, stalk_probe, traffic_guidance 등)와 `kit/*`는 모두 사용자의 작업물입니다. 아래 규칙은 저장소 전체에 적용됩니다. 커밋 전에 이 목록을 확인합니다. 사용자가 "커밋해"라고 하면 아래를 모두 한 뒤 커밋합니다.
+이 저장소의 `apps/*`(cluster_eta, cluster_probe, lane_change_alert, rideani, traffic_guidance 등)와 `kit/*`는 모두 사용자의 작업물입니다. 아래 규칙은 저장소 전체에 적용됩니다. 커밋 전에 이 목록을 확인합니다. 사용자가 "커밋해"라고 하면 아래를 모두 한 뒤 커밋합니다.
 
 0. 바꾼 프로젝트의 README 맨 위 "필독: 배포 방식" 항목을 먼저 읽습니다. 배포는 GitHub → MGU Store → 차 순서이고, 차에서 빌드하므로 저장소의 소스가 곧 배포 내용입니다. 빌드 결과(예: `kit/rideani-d/build/anidec`, `build/anidlp.pyz`)를 새로 만들었으면 `build/`에 복사해서 같이 커밋합니다.
 
 1. 바뀐 프로젝트마다 버전을 올립니다. 버전 위치는 프로젝트마다 다릅니다.
-   - `apps/*`: `app.json`의 version, README 섹션. 예: apps/cluster_eta 0.1.52, apps/traffic_guidance 0.6.90, apps/lane_change_alert 0.1.133, apps/cluster_probe 0.1.4, apps/stalk_probe 0.1.2.
+   - `apps/*`: `app.json`의 version, README 섹션. 예: apps/cluster_eta 0.1.52, apps/traffic_guidance 0.6.90, apps/lane_change_alert 0.1.133, apps/cluster_probe 0.1.4.
    - `kit/*`: `component.json`의 version 또는 `VERSION`, README 섹션.
    - 앱 코드가 없고 배포만 바꿔도 버전은 올립니다.
    - `kit/rideani-d/`를 건드렸으면 `anid.js`의 VERSION과 `component.json`의 version을 같은 값으로 올리고, README 맨 아래에 새 섹션을 씁니다.
