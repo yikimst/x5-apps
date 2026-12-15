@@ -105,3 +105,7 @@ HttpSource runs each Range request through `mp4get.js` (Node https) instead of u
 ### 확인 안 됨
 
 - 차에서 Range 요청이 `anid.js --fetch`로 나가는지, mp4 재생이 되는지는 확인하지 못했습니다.
+
+## 0.2.7
+
+- 버전 규칙과 빌드 규칙을 README에 추가했습니다(모든 프로젝트 README 맨 위 섹션). 코드 변경 없음.

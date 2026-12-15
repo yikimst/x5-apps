@@ -1641,3 +1641,7 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 ### 확인 안 됨
 
 - 차에서 mp4 재생이 되는지는 확인하지 못했습니다. 설치 후 로그에 `urlopen` 오류가 더 나오지 않는지가 확인 기준입니다.
+
+## 0.1.156
+
+- 버전 규칙과 빌드 규칙을 README에 추가했습니다(모든 프로젝트 README 맨 위 섹션). 코드 변경 없음.

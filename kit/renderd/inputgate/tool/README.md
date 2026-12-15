@@ -41,3 +41,7 @@ with the words `knob`, `press`, `tilt`; the parts not named stay the HMI's. An e
 words, holds all three. Renderers that only touch the file, the older gates and the apps in this repository (they
 never name parts) keep holding the whole controller, as before. The library carries `mgu-inputgate-hold:` so
 mgu-store's mgu-render can offer `controllerHold` to the apps that want it.
+
+## 1.2.2
+
+- 버전 규칙과 빌드 규칙을 README에 추가했습니다(모든 프로젝트 README 맨 위 섹션). 코드 변경 없음.
