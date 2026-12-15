@@ -9,6 +9,8 @@ Requires=lane-camera-sidecar.socket
 After=lane-camera-sidecar.socket
 
 [Service]
+# Power management needs a stop within 3 s; a longer wait makes the suspend fail.
+TimeoutStopSec=3
 ExecStart=/var/opt/lane-camera-sidecar/current/lane-camera-sidecar
 User=root
 Group=root

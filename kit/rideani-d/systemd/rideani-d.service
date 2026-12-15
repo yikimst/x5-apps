@@ -24,8 +24,9 @@ RuntimeDirectoryMode=0755
 Restart=on-failure
 # 3 s keeps clear of systemd's 5-starts-in-10-s limit.
 RestartSec=3
-# SIGTERM releases the audio connection, then exits (4 s cap in anid.js).
-TimeoutStopSec=5
+# SIGTERM releases the audio connection, then exits (2 s cap in anid.js). Power management needs a
+# stop within 3 s, so this stays at 3 (a longer wait makes the suspend fail).
+TimeoutStopSec=3
 # 1, not 0: with a pipe core_pattern the kernel still pipes a core at limit 0 and skips
 # only at 1 (its recursion guard), so the crash handler never sees anid.js or anidec.
 # mgu-deploy adds the same LimitCORE=1 drop-in to every tool unit.

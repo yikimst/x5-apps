@@ -1654,3 +1654,9 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 ## 0.1.158
 
 - 버전을 다시 올렸습니다(버전 규칙 확인). 코드 변경 없음.
+
+## 0.1.159
+
+- 슬립(Suspend) 대응: `TimeoutStopSec`를 3초로 줄였습니다(`systemd/rideani-d.service`). 전원 관리 워치독은 3초 안에 멈추지 않는 서비스를 절전 실패로 봅니다.
+- `anid.js`의 종료 대기를 4초에서 2초로 줄였습니다. systemd가 SIGKILL을 보내기 전에 스스로 끝나게 하려는 것입니다.
+- 확인 안 됨: 차에서 절전 진입이 성공하는지.

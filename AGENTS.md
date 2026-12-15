@@ -18,3 +18,4 @@
 5. git 잠금 파일(`index.lock`, `HEAD.lock`)은 실행 중인 git이 없을 때만 `.git` 안에서 `stale-...`로 옮깁니다. 삭제하지 않습니다.
 7. lane_change_alert 규칙(README "작업 규칙"): 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 버전을 올리고, README 맨 아래에 새 절을 쓰고, `component.json` 또는 `app.json`의 version을 같이 올립니다. 바이너리를 바꿨으면 `tools/rebuild_ov.sh`로 다시 만들고 `lane-camera-sidecar`에 복사한 뒤 `cmp`로 같은 파일인지 확인합니다. 커밋 전 `git status`로 바뀐 파일을 모두 확인합니다.
 6. `apps/rideani/icon_bak.png`, `kit/rideani-aniscaler/third_party/libva-1.8.3/`, `kit/rideani-d/test/test_skip_loading.js`, `kit/rideani-d/undefined.stdin`은 커밋에 넣지 않습니다.
+8. 서비스(systemd unit)를 등록할 때는 `[Service]`에 `TimeoutStopSec=3`을 넣습니다. 전원 관리 워치독은 3초 안에 멈추지 않는 서비스를 절전 실패로 보고 시스템을 강제 종료합니다. 데몬이 종료 시 자체 대기 시간을 가지면 3초보다 짧게 맞춥니다.
