@@ -1,14 +1,6 @@
-"""animp4 0.2.4: the Range requests go through mp4get.js (Node https, the same trust as the library's list and thumbnails).
+"""animp4 0.2.5: the Range requests go through the library's fetch helper (anid.js --fetch, the same path as the list), set by the daemon in MGU_ANI_FETCH_CMD."""
 
-animp4 0.2.3: where the bytes of an MP4 come from. An HTTP(S) URL is read with Range requests (206 Partial Content);
-a local file is read directly (tests, the same interface). read_at(off, n) returns exactly n bytes or raises.
-
-0.2.1: HttpSource takes headers (the library's X-Api-Token) and refuses redirects, so the token never goes to another
-host by way of a redirect.
-
-0.2.3: read_at retries a range up to TRIES times (the wait BACKOFF seconds between), as anifetch's hls does for segments:
-a network error, a timeout, a 5xx or a short read is retried; a 4xx answer (and a refused redirect) is not."""
-
+import base64
 import json
 import os
 import subprocess
@@ -16,7 +8,6 @@ import time
 import urllib.error
 import urllib.request
 
-HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'mp4get.js')
 
 
 class SourceError(Exception):
@@ -43,26 +34,26 @@ class HttpSource:
         self.total = self._probe()
 
     def _get(self, off, n):
-        """one Range request through mp4get.js; returns (status, Content-Range, body). The headers (the token)
-        go in on stdin, not in the argument list."""
-        args = ['node', HELPER, self.url, 'bytes=%d-%d' % (off, off + n - 1), str(self.timeout)]
+        """one Range request through the library's own fetch helper (anid.js --fetch, the list's path)"""
+        cmd = json.loads(os.environ.get('MGU_ANI_FETCH_CMD') or '[]')
+        if not cmd:
+            raise SourceError('no MGU_ANI_FETCH_CMD: the fetch helper is not set')
+        headers = dict(self.headers)
+        headers['Range'] = 'bytes=%d-%d' % (off, off + n - 1)
+        req = {'method': 'GET', 'url': self.url, 'headers': headers, 'timeoutMs': int(self.timeout * 1000), 'binary': True}
         try:
-            p = subprocess.run(args, input=json.dumps(self.headers).encode('utf-8'), capture_output=True, timeout=self.timeout + 10)
+            p = subprocess.run(cmd, input=json.dumps(req).encode('utf-8'), capture_output=True, timeout=self.timeout + 10)
         except subprocess.TimeoutExpired:
             raise _Retryable('range %d+%d: timeout' % (off, n))
         except OSError as e:
-            raise SourceError('node: %s' % e)
-        err = p.stderr.decode('utf-8', 'replace').strip()
-        if p.returncode == 3:
-            raise SourceError('redirect refused (%s)' % err)
-        if p.returncode != 0:
-            raise _Retryable('range %d+%d: %s' % (off, n, err or 'exit %d' % p.returncode))
-        head, _, body = p.stdout.partition(b'\n')
+            raise SourceError('fetch helper: %s' % e)
         try:
-            info = json.loads(head.decode('utf-8'))
+            info = json.loads(p.stdout.decode('utf-8'))
         except ValueError:
-            raise _Retryable('range %d+%d: no answer head' % (off, n))
-        return int(info['status']), info.get('content-range', ''), body
+            raise _Retryable('range %d+%d: no answer from the fetch helper' % (off, n))
+        if 'error' in info:
+            raise _Retryable('range %d+%d: %s' % (off, n, info['error']))
+        return int(info['status']), info.get('range', ''), base64.b64decode(info['body'])
 
     def _probe(self):
         """the file's total size, from the Content-Range of a one-byte request"""

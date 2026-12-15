@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.153';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.154';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-15';
@@ -458,7 +458,7 @@ function httpRequest(method, url, headers, body, timeoutMs, lookup, via, binary)
                     done = true;
                     clearTimeout(timer);
                     const all = Buffer.concat(chunks);
-                    resolve({ status: res.statusCode, body: binary ? all : all.toString('utf8') });
+                    resolve({ status: res.statusCode, body: binary ? all : all.toString('utf8'), range: res.headers['content-range'] || '' });
                 });
                 res.on('error', fail);
             });
@@ -2476,7 +2476,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             fs.chmodSync(vram, VIDEO_DIR_MODE);
             this.chownFetch(vram);
         }
-        const child = this.spawnJob(this.fetchJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin() });
+        const child = this.spawnJob(this.fetchJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin(), MGU_ANI_FETCH_CMD: JSON.stringify(this.opts.fetchCmd) });
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
         this.sendFetchPos();   // 0.1.66: where the play is now (the fetch starts at it)
@@ -3325,7 +3325,7 @@ if (require.main === module && process.argv[2] === '--someip-gen') {
         try { q = JSON.parse(input); } catch (e) { return out({ error: 'bad request' }); }
         const bin = !!q.binary;   // a thumb: the body goes back base64 (JSON cannot carry bytes)
         return httpRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, uplinkLookup(), proxy.fromEnv(), bin).then(function (r) {
-            return out(bin ? { status: r.status, body: Buffer.from(r.body).toString('base64') } : r);
+            return out(bin ? { status: r.status, body: Buffer.from(r.body).toString('base64'), range: r.range || '' } : r);
         }, (e) => out({ error: e.message }));
     });
 } else if (require.main === module) {

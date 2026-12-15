@@ -1607,3 +1607,9 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 ## 0.1.153
 
 The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper, instead of Python urllib. The series, episode and thumbnail requests already used Node, so the MP4 path now uses the same trust. The car-side CA file is no longer needed for MP4.
+
+## 0.1.154
+
+- MP4 Range requests now use the same fetch helper as the series and episode list (`anid.js --fetch`, Node https, proxy env, fetch uid). The daemon passes the command in `MGU_ANI_FETCH_CMD`.
+- The helper now also returns `range` (Content-Range) for the MP4 Range reads.
+- `mp4get.js` is no longer used; the file stays in the folder (it could not be deleted here) and is no longer listed in component.json.

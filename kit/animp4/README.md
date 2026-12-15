@@ -78,3 +78,7 @@ RideAni가 라이브러리 항목을 재생할 때 항목의 mediaType으로 갈
 ## 0.2.4
 
 HttpSource runs each Range request through `mp4get.js` (Node https) instead of urllib. The headers (the token) go in on stdin. Redirects are still refused.
+
+## 0.2.5
+
+- HttpSource sends each Range request through the fetch helper in `MGU_ANI_FETCH_CMD` (the list's path), instead of its own helper. Redirects are still refused.
