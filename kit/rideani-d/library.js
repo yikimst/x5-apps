@@ -204,6 +204,22 @@ Library.prototype.item = function (id) {
     return this.get('/api/library/items/' + n);
 };
 
+// 0.1.151: the item's subtitle (SRT text) from the server, kept as stateDir/library/<n>/subtitle.srt; null when the
+// server has none (404). A failure other than 404 throws; the kept copy stays as it was.
+Library.prototype.subtitle = function (id) {
+    let n;
+    try { n = validId(id); } catch (e) { return Promise.reject(e); }
+    const self = this;
+    return this.get('/api/library/items/' + n + '/subtitle', 'text/plain').then((t) => {
+        const text = String(t);
+        writeAtomic(path.join(self.stateDir, 'library', String(n), 'subtitle.srt'), text, 0o644);
+        return text;
+    }, (e) => {
+        if (e && e.status === 404) return null;
+        throw e;
+    });
+};
+
 // the m3u8 text, as the server keeps it (segment URLs are absolute and stay so)
 Library.prototype.playlist = function (id) {
     let n;
@@ -292,23 +308,34 @@ function fit(src, sw, sh, w, h) {
 
 // Reads a movie or episode and its m3u8, checks the playlist (m3u8.js: VOD only, fMP4 or MPEG-TS) and keeps both under
 // stateDir/library/<id>/ for the player (playlist.m3u8, meta.json). Nothing is fetched here; the segments come later.
+// 0.2.0: mediaType from the server ("m3u8" | "mp4" | null). An mp4 item keeps no playlist: its video is read by
+// anifetch's mp4 job (Range on items/<id>/video) when it plays; only meta.json is kept here.
 Library.prototype.prepare = function (id) {
     let n;
     try { n = validId(id); } catch (e) { return Promise.reject(e); }
     const self = this;
-    return Promise.all([this.item(n), this.playlist(n)]).then((r) => {
-        const info = r[0] || {};
-        const text = r[1];
-        const plist = m3u8.parse(text);   // throws unsupported / encrypted
+    return this.item(n).then((info) => {
+        info = info || {};
         const dir = path.join(self.stateDir, 'library', String(n));
         mkdirp(dir);
-        writeAtomic(path.join(dir, 'playlist.m3u8'), text, 0o644);   // the player reads it (0.1.6)
-        const meta = {
-            id: n, type: info.type || null, title: String(info.title || ''),
-            durationMs: plist.durationMs, segments: plist.segments.length, savedAt: new Date().toISOString()
-        };
-        writeAtomic(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
-        return { id: n, title: meta.title, durationMs: meta.durationMs, segments: meta.segments };
+        if (info.mediaType === 'mp4') {
+            const meta = {
+                id: n, type: info.type || null, title: String(info.title || ''), mediaType: 'mp4',
+                durationMs: null, segments: 0, savedAt: new Date().toISOString()
+            };
+            writeAtomic(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
+            return { id: n, title: meta.title, durationMs: null, segments: 0, mediaType: 'mp4' };
+        }
+        return self.playlist(n).then((text) => {
+            const plist = m3u8.parse(text);   // throws unsupported / encrypted
+            writeAtomic(path.join(dir, 'playlist.m3u8'), text, 0o644);   // the player reads it (0.1.6)
+            const meta = {
+                id: n, type: info.type || null, title: String(info.title || ''), mediaType: 'm3u8',
+                durationMs: plist.durationMs, segments: plist.segments.length, savedAt: new Date().toISOString()
+            };
+            writeAtomic(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
+            return { id: n, title: meta.title, durationMs: meta.durationMs, segments: meta.segments, mediaType: 'm3u8' };
+        });
     });
 };
 

@@ -30,13 +30,13 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.149';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.152';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-12-13';
+const BUILT = '2026-12-15';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
-const CAPS = ['health', 'proxy', 'library', 'clear_cache'];
+const CAPS = ['health', 'proxy', 'library', 'clear_cache', 'subtitle'];
 const LANG_RE = /^[a-z]{2}$/, REGION_RE = /^[A-Z]{2}$/;   // hello's lang ("ru") and region ("RU")
 // the log relay (send_logs posts <REPORT_URL>/v1/report): the only place reports go. MGU_ANI_REPORT_URL or opts.reportUrl override it
 const REPORT_URL = '';   // 0.1.39: none here: the reports go to the library's server and token (library.js cfg), MGU_ANI_REPORT_URL/TOKEN override
@@ -1646,6 +1646,7 @@ Daemon.prototype.onLine = function (line) {
     case 'library_item': return this.libraryCall('item', () => this.lib().item(m.id), { id: m.id });
     case 'library_search': return this.libraryCall('search', () => this.lib().search(m.q, m.limit), { q: m.q });
     case 'library_thumb': return this.libraryThumb(m);
+    case 'subtitle': return this.subtitleCmd(m.id);
     case 'library_prepare': return this.libraryCall('prepare', () => this.lib().prepare(m.id), { id: m.id });
     default: return this.emit({ ev: 'error', msg: 'unknown cmd ' + m.cmd });
     }
@@ -2303,9 +2304,38 @@ function chunkAt(chunks, ms) {
     const c = chunks[i];
     return { i: i, file: c.file, offsetMs: Math.max(0, ms - c.start_ms), endMs: c.start_ms + c.dur_ms };
 }
+// 0.1.151: SRT text -> cues [startMs, endMs, text] for the app's overlay (the text one line of 200 at most, \n kept)
+function parseSrt(text) {
+    const cues = [];
+    const blocks = String(text).replace(/\r/g, '').split(/\n\s*\n/);
+    const toMs = (h, mi, s, f) => ((Number(h) * 60 + Number(mi)) * 60 + Number(s)) * 1000 + Number(f);
+    for (const b of blocks) {
+        const lines = b.split('\n').filter((l) => l.trim().length > 0);
+        const ti = lines.findIndex((l) => l.indexOf('-->') >= 0);
+        if (ti < 0) continue;
+        const m = lines[ti].match(/(\d+):(\d+):(\d+),(\d+)\s*-->\s*(\d+):(\d+):(\d+),(\d+)/);
+        if (!m) continue;
+        const body = lines.slice(ti + 1).join('\n').trim().slice(0, 200);
+        if (!body) continue;
+        cues.push([toMs(m[1], m[2], m[3], m[4]), toMs(m[5], m[6], m[7], m[8]), body]);
+    }
+    return cues.slice(0, 5000);
+}
+// 0.1.151: the app asks for a library item's subtitles when it plays. Fetched from the server when not kept; with
+// none, cues is []. Never fails: the app just shows no subtitles.
+Daemon.prototype.subtitleCmd = async function (id) {
+    let n;
+    try { n = libNo(id); } catch (e) { return this.emit({ ev: 'subtitle', id: id, cues: [], error: 'bad id' }); }
+    try { await this.lib().subtitle(n); } catch (e) { this.log('subtitle ' + n + ': ' + e.message); }
+    let text = '';
+    try { text = fs.readFileSync(this.libFile(n, 'subtitle.srt'), 'utf8'); } catch (e) { text = ''; }
+    return this.emit({ ev: 'subtitle', id: id, cues: text ? parseSrt(text) : [] });
+};
 Daemon.prototype.libraryReady = async function (id) {
     const n = libNo(id);
-    if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && readJson(this.libFile(n, 'meta.json'))) {
+    const kept = readJson(this.libFile(n, 'meta.json'));
+    if (kept && kept.mediaType === 'mp4') return undefined;   // 0.2.0: an mp4 item keeps only its meta (the video is read on play)
+    if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && kept) {
         // 0.1.7: a playlist kept by 0.1.5 is 0600 (root only): the player's uid could not read it. Made readable here.
         try { fs.chmodSync(this.libFile(n, 'playlist.m3u8'), 0o644); fs.chmodSync(this.libFile(n, 'meta.json'), 0o644); } catch (e) { /* gone: prepared again below */ }
         if (fs.existsSync(this.libFile(n, 'playlist.m3u8'))) return undefined;
@@ -2389,6 +2419,19 @@ Daemon.prototype.onScale = function (c, child, m) {
         answer('scaled ' + n + ' ' + frames);
     });
 };
+// 0.2.0: the job for a library item by its mediaType: an mp4 item is cut by anifetch's mp4 job (chunk files, the same
+// as hls --chunks); anything else is the m3u8 path as before
+Daemon.prototype.fetchJob = function (id, dir) {
+    const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
+    return meta.mediaType === 'mp4' ? this.mp4Job(id, dir) : this.hlsJob(id, dir);
+};
+Daemon.prototype.mp4Job = function (id, dir) {
+    const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
+    const origin = this.libOrigin().replace(/\/+$/, '');
+    return ['mp4', id, dir, '--cache-dir', this.ytc(), '--url', origin + '/api/library/items/' + libNo(id) + '/video',
+        '--title=' + String(meta.title || ''), '--chunks', '--chunk-dir', this.chunkRootFor(id, dir),
+        '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs];   // as hls: the chunks near the play position
+};
 Daemon.prototype.hlsJob = function (id, dir) {
     const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
     // 0.1.15: --stream: fetched as the playback position asks (pos on stdin), in chunks of sound (audio/)
@@ -2433,7 +2476,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             fs.chmodSync(vram, VIDEO_DIR_MODE);
             this.chownFetch(vram);
         }
-        const child = this.spawnJob(this.hlsJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin() });
+        const child = this.spawnJob(this.fetchJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin() });
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
         this.sendFetchPos();   // 0.1.66: where the play is now (the fetch starts at it)

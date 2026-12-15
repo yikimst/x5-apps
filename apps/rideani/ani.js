@@ -200,6 +200,8 @@ class Model {
             this.caps = Array.isArray(m.caps) ? m.caps.filter((x) => typeof x === 'string') : [];
             this.ev_clock(m);
             if (this.can('proxy')) this.send({ cmd: 'proxy', mode: 'store' });   // the MGU Store's proxy when the Store sets one (no setting)
+        } else if (m.ev === 'subtitle') {
+            if (m.id === this.id) this.subs = Array.isArray(m.cues) ? m.cues : [];
         } else if (m.ev === 'time') {
             if (typeof m.elapsed === 'number') this.elapsed = m.elapsed;
             if (typeof m.total === 'number') this.total = m.total;
@@ -252,12 +254,21 @@ class Model {
     /** a search with no answer after ms: an error, never a screen waiting for ever */
     /** it: the tile tapped ({title, channel}), else the lists' item: shown until the daemon says its own title */
     /** o: { quality, skip, noUpscale } (the settings; noUpscale: frames at the video's size), sent as they are */
+    /** the subtitle line at ms of the playing video ('' when none): the daemon's cues [start, end, text] */
+    subtitleAt(ms) {
+        const cues = this.subs;
+        if (!cues || !cues.length) return '';
+        for (const c of cues) if (ms >= c[0] && ms < c[1]) return String(c[2]);
+        return '';
+    }
     play(id, rect, fill, it, o) {
         const r = it || this.item(id);
         this.id = id; this.title = r ? String(r.title || '') : ''; this.channel = r ? String(r.channel || '') : ''; this.state = 'preparing'; this.pct = 0; this.elapsed = 0; this.total = 0; this.error = null; this.retry = 0;
         this.resumeWait = true; this.resumed = null;
         this._changed();
         // the account's own resume point (the tile's), used by the daemon when this car never played it
+        this.subs = null;   // 0.2.0: the library item's subtitles, asked with the play (the daemon fetches them when not kept)
+        if (String(id).indexOf('lib-') === 0 && this.can('subtitle')) this.send({ cmd: 'subtitle', id });
         return this.send(Object.assign({ cmd: 'play', id, rect, fill: !!fill }, r && r.start_s > 0 ? { at: r.start_s * 1000 } : {}, o || {}));
     }
     toggle() {

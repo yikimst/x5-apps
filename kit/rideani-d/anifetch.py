@@ -1076,6 +1076,96 @@ def hls(a):
     return 0
 
 
+# ---------------------------------------------------------------- mp4 (library item, already 480p) -> chunk files (animp4)
+# mp4 <id> <dir> --url <video URL> [--chunk-dir D] [--title T]: the item's MP4 (GET items/<id>/video, Range) is read the way
+# animp4 reads it: the header first (its keyframes give the 20 s chunks), then each chunk's bytes by Range requests, with the sound separated
+# into video/NNNNNN.h264 + .idx and audio/NNNNNN.m4a. The files and the events (plan, chunk, video, done) are those of
+# hls --chunks, so anidec and the daemon read them unchanged. No scaling: the source is 480p. The library token goes
+# only to the library server (MGU_LIB_ORIGIN) and a redirect is refused (animp4 source.py).
+
+ANIMP4_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'animp4')
+
+
+def mp4(a):
+    if not a.url:
+        fail('usage: mp4 <id> <dir> --url <video URL>')
+    os.umask(0o022)
+    install_dns(a.lease)
+    origin = os.environ.get('MGU_LIB_ORIGIN', '').rstrip('/')
+    token = os.environ.get('MGU_LIB_TOKEN', '')
+    if not origin or not a.url.startswith(origin + '/'):
+        fail('mp4: the video URL is not on the library server')
+    if ANIMP4_DIR not in sys.path:
+        sys.path.insert(0, ANIMP4_DIR)
+    try:
+        import animp4
+        import chunks
+        import source
+    except ImportError as e:
+        fail(f'mp4: animp4 not installed ({e})')
+
+    meta = {'id': a.id, 'title': a.title or '', 'channel': None, 'duration_s': None, 'chapters': []}
+    plan_by_n = {}
+    total = {'n': 0, 'ms': 0, 'frames': 0}
+
+    def write_meta(duration_s):
+        meta['duration_s'] = duration_s
+        with open(os.path.join(a.dir, 'meta.json.tmp'), 'w') as f:
+            json.dump(meta, f)
+        os.replace(os.path.join(a.dir, 'meta.json.tmp'), os.path.join(a.dir, 'meta.json'))
+        emit(ev='meta', title=meta['title'], duration_s=duration_s, chapters=[])
+
+    def on_event(e):
+        if e['ev'] == 'plan':
+            cs = e['chunks']
+            plan_by_n.update({c['n']: c for c in cs})
+            total['n'] = len(cs)
+            ms = sum(c['dur_ms'] for c in cs)
+            write_meta(ms / 1000.0)
+            emit(ev='plan', chunks=[{'n': c['n'], 'file': c['file'], 'video': c['video'], 'index': c['index'],
+                                     'start_ms': c['start_ms'], 'dur_ms': c['dur_ms'], 'done': c['done']} for c in cs],
+                 total_ms=ms)
+            return
+        c = plan_by_n[e['n']]
+        total['frames'] = e['rec_end']
+        emit(ev='chunk', file=c['file'], start_ms=c['start_ms'], dur_ms=c['dur_ms'], video=c['video'],
+             index=c['index'], n=c['n'])
+        emit(ev='video', ms=c['start_ms'] + c['dur_ms'], frames=e['rec_end'], bytes=0,
+             pct=min(100, round(100 * (e['n'] + 1) / max(1, total['n']))))
+
+    # --stream AHEAD,BEHIND (as hls): the daemon's "pos <ms>" and "seek <ms>" lines on stdin decide which chunks are fetched
+    # (chunks.build_stream); without it every chunk is fetched in order (chunks.build)
+    window = None
+    if a.stream:
+        window = Window(a.stream[0], a.stream[1])
+        window.listen(sys.stdin)
+    else:
+        def drain():
+            try:
+                for _ in sys.stdin:
+                    pass
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=drain, daemon=True).start()
+
+    try:
+        src = source.HttpSource(a.url, headers={'X-Api-Token': token} if token else {})
+        video = animp4.Video(src)
+        out = a.chunk_dir or a.dir
+        if window is not None:
+            cs = chunks.build_stream(video, src, out, window, on_event=on_event)
+        else:
+            cs = chunks.build(video, src, out, on_event=on_event)
+    except Exception as e:  # noqa: BLE001 - every failure ends the job with its text
+        fail('mp4: ' + (str(e) or type(e).__name__))
+    if not all(c['done'] for c in cs):
+        return 0   # stdin went away before every chunk was needed: the daemon stopped this job
+    last = cs[-1]
+    emit(ev='video', ms=last['end_ms'], frames=total['frames'], bytes=0, pct=100)
+    emit(ev='done')
+    return 0
+
+
 # ---------------------------------------------------------------- m3u8 of MPEG-TS segments -> video.h264 + index.bin + audio.m4a
 # A playlist without EXT-X-MAP is MPEG-TS: each segment is a transport stream (PAT and PMT, then PES packets). The video
 # PES is H.264 in Annex B already and is kept as it is (SPS and PPS go before an IDR that has none). The audio PES is AAC
@@ -1970,13 +2060,14 @@ def request_cmd():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('cmd', choices=('hls', 'request'))
+    ap.add_argument('cmd', choices=('hls', 'mp4', 'request'))
     ap.add_argument('id', nargs='?')
     ap.add_argument('dir', nargs='?')
     ap.add_argument('--cache-dir', required=True)
     ap.add_argument('--lease', default=LEASE)
     ap.add_argument('--stream', type=lambda s: tuple(int(x) for x in s.split(',')), metavar='AHEAD_MS,BEHIND_MS')
     ap.add_argument('--m3u8', help='hls: the saved playlist (VOD fMP4)')
+    ap.add_argument('--url', help='mp4: the library item video URL (Range)')
     ap.add_argument('--title', help='hls: the title for meta.json')
     ap.add_argument('--chunks', action='store_true', help='hls: chunk files (video/, audio/, chunks.json)')
     ap.add_argument('--chunk-dir', help='hls --chunks: the chunk files go here (the RAM disk), not the video folder')
@@ -1993,6 +2084,8 @@ def main(argv=None):
     if a.cmd == 'request':
         install_dns(a.lease)
         return request_cmd()
+    if a.cmd == 'mp4':
+        return mp4(a)
     return hls(a)
 
 

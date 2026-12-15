@@ -1118,6 +1118,14 @@ mgu.run({
             cv.fillRect(0, TOP, W, H - TOP, videoShown ? '#000000' : C.bg);
             if (videoShown) cv.fillRect(BOX.x, BOX.y, BOX.w, BOX.h, '#000000');
             if (videoShown) cv.video(VID, ...vbox(BOX.x, BOX.y, BOX.w, BOX.h), 0);
+            // 0.2.0: the subtitle line at the play position, over a dark strip near the bottom (text only)
+            const subLines = videoShown && model.subtitleAt ? String(model.subtitleAt(model.elapsed) || '').split('\n') : [];
+            if (subLines.length) {
+                const size = 34, lh = 44, stripH = subLines.length * lh + 20;
+                const top = BOX.y + BOX.h - 60 - stripH;
+                cv.fillRect(BOX.x, top, BOX.w, stripH, '#000000a0');
+                subLines.forEach((ln, i) => cv.text(fit(cv, ln, size, BOX.w - 80, LIT), BOX.x + 40, top + 10 + size + i * lh, size, '#ffffff', LIT));
+            }
             const cx = BOX.x + BOX.w / 2, cy = BOX.y + BOX.h / 2 - 10, bot = BOX.y + BOX.h;
             // the title and channel over a scrim at the top
             if (model.title) {

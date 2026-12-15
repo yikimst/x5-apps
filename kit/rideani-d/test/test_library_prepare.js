@@ -14,10 +14,11 @@ const M3U8 = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-PLAYLIST-TYPE:VOD',
     '#EXTINF:3.500,', 'https://cdn.example.com/v/s2.m4s', '#EXT-X-ENDLIST', ''].join('\n');
 let playlistBody = M3U8;
 let itemStatus = 200;
+let itemMediaType = 'm3u8';   // 0.2.0: the server's mediaType (m3u8 | mp4)
 const request = (method, url) => {
     if (/\/items\/\d+\/playlist\.m3u8$/.test(url)) return Promise.resolve({ status: 200, body: playlistBody });
     if (/\/items\/\d+$/.test(url)) {
-        return Promise.resolve({ status: itemStatus, body: JSON.stringify({ id: 42, type: 'episode', title: 'Ep 3', seriesTitle: 'S' }) });
+        return Promise.resolve({ status: itemStatus, body: JSON.stringify({ id: 42, type: 'episode', title: 'Ep 3', seriesTitle: 'S', mediaType: itemMediaType }) });
     }
     return Promise.resolve({ status: 404, body: '{}' });
 };
@@ -27,7 +28,7 @@ const ok = (name) => { n++; console.log('ok ' + n + ' - ' + name); };
 
 lib.configure('https://ani.example.com', 'tok');
 lib.prepare(42).then((r) => {
-    assert.deepStrictEqual(r, { id: 42, title: 'Ep 3', durationMs: 8500, segments: 2 });
+    assert.deepStrictEqual(r, { id: 42, title: 'Ep 3', durationMs: 8500, segments: 2, mediaType: 'm3u8' });
     const d = path.join(state, 'library', '42');
     assert.strictEqual(fs.readFileSync(path.join(d, 'playlist.m3u8'), 'utf8'), M3U8);
     const meta = JSON.parse(fs.readFileSync(path.join(d, 'meta.json'), 'utf8'));
@@ -55,6 +56,17 @@ lib.prepare(42).then((r) => {
     return lib.prepare('../x').then(() => { throw new Error('x'); }, (e) => assert.strictEqual(e.code, 'bad_request'));
 }).then(() => {
     ok('bad id rejected before any request');
+    itemStatus = 200;
+    itemMediaType = 'mp4';
+    playlistBody = null;   // 0.2.0: an mp4 item asks for no playlist
+    return lib.prepare(43).then((r) => {
+        assert.deepStrictEqual(r, { id: 43, title: 'Ep 3', durationMs: null, segments: 0, mediaType: 'mp4' });
+        const meta = JSON.parse(fs.readFileSync(path.join(state, 'library', '43', 'meta.json'), 'utf8'));
+        assert.strictEqual(meta.mediaType, 'mp4');
+        assert.ok(!fs.existsSync(path.join(state, 'library', '43', 'playlist.m3u8')));
+    });
+}).then(() => {
+    ok('mp4 item: meta.json with mediaType mp4, no playlist');
     console.log('all ' + n + ' prepare tests passed');
 }).catch((e) => { console.error('FAIL', e); process.exitCode = 1; })
 .then(() => { if (fs.rmSync) fs.rmSync(dir, { recursive: true, force: true }); });

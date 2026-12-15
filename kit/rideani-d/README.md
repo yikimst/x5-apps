@@ -222,6 +222,7 @@ App → daemon (every `case` of `onLine` in `anid.js`, no more, no fewer: `test_
 | `{"cmd":"library"}` | 0.5.0, cap `download`: → `library` (below) |
 | `{"cmd":"download","id":"..","meta":{"title","channel","duration_s"},"quality":q}` | 0.5.0, cap `download`: keeps the video on the car (`cache/saved/<id>`, root's) → `library`. Fetched one at a time by `anifetch.py fetch` as the fetch uid, into the video's folder as a play fetches it, at `quality`'s height (as `play`); never while a play starts, plays or is paused (a play stops the download, which starts again from scratch later), and only with 4 GB free in the cache's file system (else its item says `not enough space`). After 3 failures (1 for a refused video) it is given up: `download failed` (asked again: tried again). Kept until `remove`: the cleanup after a play and the thumbnails' cap skip it. A downloaded video plays from its files, with no network. `meta` (the tile's) names it until the fetch's own `meta.json` |
 | `{"cmd":"remove","id":".."}` | 0.5.0, cap `download`: forgets the download, stops it if it is being fetched, deletes its files (the one playing: once it stops) and its thumbnail → `library` |
+| `{"cmd":"subtitle","id":"lib-N"}` | 0.1.152, cap `subtitle`: the library item's subtitle (the server's SRT, kept as `library/<n>/subtitle.srt`, fetched when missing) → `{"ev":"subtitle","id","cues":[[startMs,endMs,text],...]}` (`cues` []: none, or the server failed); text one line of 200 at most, up to 5000 cues |
 | `{"cmd":"auto_download","max":N}` | 0.5.0, cap `download`: auto-downloads (kept in `state/autodl.json`; absent: off): `max` 0 (off) to 10, the newest Subscriptions videos not watched to the end (no Shorts, live or members-only videos, up to 1 hour), looked for every 30 min while signed in and on Wi-Fi (the uplink lease's `wlan*`: never on phone data, never with no lease) → `{"ev":"auto_download","max"}`. Their items carry `auto: true`; one goes once watched, when newer videos push it out, or when `max` goes down |
 | `{"cmd":"proxy","mode":"store\|off"}` | 0.5.3, cap `proxy`: the app's "Use the MGU Store's proxy" switch. `store` (the default) uses the Store's proxy when one is set there, `off` goes direct; kept in `state/proxy.json` → `{"ev":"proxy","mode","store"}` (`store`: whether the Store has a proxy set, a wrong one included; also sent when that changes, so the app's switch can follow the Store until the user flips it). Any other mode: `error` `bad proxy mode`. Only on or off: the address is the Store's alone (below, "Through the MGU Store's proxy"), so no client of the socket can send the account's traffic somewhere else |
 
@@ -1570,3 +1571,34 @@ Overrides (tests): `MGU_ANI_SOMEIP`, `MGU_ANI_SRCGEN`, `MGU_ANI_ANIDEC`, `MGU_AN
 - 이 줄들은 데몬 로그(journal)와 `send_logs` 보고서의 링버퍼에 들어가지 않습니다. 보고서에 실패 원인이 덜 남으면 위 줄을 다시 켜 보세요.
 - anidec의 `anidec.log`(1 MiB에서 `.1`로 롤링)는 바꾸지 않았습니다.
 - 버전만 올렸습니다: `anid.js`의 `VERSION`과 `component.json`을 0.1.149로 맞췄습니다.
+
+## 0.1.150
+
+- mp4 라이브러리 항목을 재생할 수 있게 했습니다. 서버의 항목 상세(`GET api/library/items/{id}`)에 `mediaType`("m3u8" | "mp4" | null)이 들어가고, 데몬은 그 값으로 경로를 고릅니다.
+  - `m3u8`: 0.1.149까지와 같습니다. 플레이리스트를 저장하고 `hls --chunks`로 청크를 만듭니다.
+  - `mp4`: 플레이리스트를 받지 않고 `meta.json`(`mediaType: "mp4"`)만 저장합니다. 재생할 때 `anifetch.py mp4`가 `GET items/{id}/video`(Range)로 MP4를 읽습니다.
+- `anifetch.py mp4 <id> <dir> --url <video URL> --chunks --chunk-dir <root> [--title T]` (새 명령). Range 요청은 animp4 0.2.3대로 최대 3번까지 다시 요청합니다(5xx·끊김·짧은 응답만, 4xx는 안 함):
+  1. MP4 헤더(moov)만 읽어 키프레임 기준 청크 계획을 세웁니다. 청크는 키프레임에서 시작하고, 20초 이상 지난 첫 키프레임에서 끝납니다.
+  2. 청크마다 필요한 바이트를 HTTP Range로 받고, 영상은 `video/NNNNNN.h264` + `.idx`(MGYI)로, 소리는 `audio/NNNNNN.m4a`(원본 stsd 그대로, 재인코딩 없음)로 나눕니다.
+  3. 파일과 이벤트(`plan`, `chunk`, `video`, `done`, `meta`)는 `hls --chunks`와 같으므로 anidec과 데몬은 바꾸지 않은 방식으로 읽습니다. 480p이므로 스케일러는 거치지 않습니다.
+  - 토큰(`MGU_LIB_TOKEN`)은 `MGU_LIB_ORIGIN`(라이브러리 서버)으로 가는 요청에만 붙고, 리다이렉트는 거부합니다. 주소가 서버 origin이 아니면 실패합니다.
+  - `--stream AHEAD,BEHIND`(hls와 같은 값, 데몬의 `streamAheadMs`/`streamBehindMs`)를 주면 재생 위치 근처의 청크만 받습니다. 표준 입력의 `pos <ms>`로 재생 위치를 받고, 구간 `[pos - BEHIND, pos + AHEAD]`에 걸치고 아직 없는 첫 청크를 받습니다. `seek <ms>`는 그 시각을 포함한 청크를 창 밖이어도 바로 받습니다. 할 일이 없으면 기다리고, 표준 입력이 닫히면 끝납니다. 모든 청크가 있으면 `done`을 보냅니다.
+  - `--stream`이 없으면 모든 청크를 차례로 받습니다(`chunks.build`).
+  - 테스트: `test/test_mp4_stream.py`(45 s MP4, `pos 0`에서 청크 0, 1만 받고 청크 2는 기다립니다. `seek 40000`에 청크 2를 받고 `done`이 나옵니다).
+- `anid.js`: `libraryReady`는 mp4 항목이면 플레이리스트를 기다리지 않고, `fetchJob`이 mediaType으로 `hlsJob`/`mp4Job`을 고릅니다.
+- `library.js`: `prepare`가 `mediaType`을 보고 mp4면 `meta.json`만, m3u8이면 기존대로 씁니다.
+- `animp4/`: kit/animp4 0.2.1의 `animp4.py`, `chunks.py`, `mp4.py`, `source.py`를 복사해 넣었습니다. 패키지에 함께 실립니다(`component.json` `files`). kit/animp4를 고치면 여기도 같이 복사해야 합니다.
+- 확인(이 PC): `anifetch.py mp4`를 로컬 Range 서버(토큰 검사 포함)에 대고 실행했습니다. 45초 MP4에서 청크 3개(20 s, 20 s, 5 s), 영상 1080프레임, 청크 파일 형식과 이벤트가 hls와 같은 모양으로 나왔습니다. animp4 테스트(`test_animp4.py`, `test_chunks.py`) 통과.
+- 확인 안 됨: 차에서의 재생(anidec 디코딩, 소리 재생), 건너뛰기 동작, 서버 쪽 빌드(.NET은 이 환경에 없음), 큰 파일(수 GB)의 Range 읽기 시간. 커밋하지 않았습니다.
+
+## 0.1.151
+
+- 자막: 라이브러리 항목의 자막(서버가 가진 SRT)을 차로 가져와 앱이 재생 위치에 맞춰 텍스트로 그립니다.
+- `library.js`: `subtitle(id)`가 `items/<n>/subtitle`을 받아 `stateDir/library/<n>/subtitle.srt`로 저장합니다. 서버에 없으면(404) null이고 저장된 파일은 그대로 둡니다.
+- `anid.js`: 앱의 `{cmd:"subtitle", id}`에 `{ev:"subtitle", id, cues:[[startMs, endMs, text], ...]}`로 답합니다. SRT를 읽어 한 줄 200자까지, 최대 5000개 큐입니다. 실패해도 큐는 []입니다.
+- 확인 안 됨: 차에서 자막이 영상 위에 맞는 시간에 나오는지, 한국어 글꼴 표시, 컨트롤(일시정지 막대)과 겹치는지. 서버 엔드포인트(`GET api/library/items/{id}/subtitle`)는 아직 .NET으로 빌드하지 않았습니다. 커밋하지 않았습니다.
+
+## 0.1.152
+
+- 자막 명령 `subtitle`을 추가했습니다(위 표). `CAPS`에 `subtitle`을 넣어 앱이 `can('subtitle')`로 확인합니다.
+- 확인 안 됨: 차에서의 자막 표시(앱 0.1.38). 커밋하지 않았습니다.
