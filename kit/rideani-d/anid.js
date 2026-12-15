@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.154';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.155';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-15';

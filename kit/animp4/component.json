@@ -1,7 +1,7 @@
 {
   "id": "animp4",
   "kind": "tool",
-  "version": "0.2.3",
+  "version": "0.2.6",
   "license": "GPL-3.0-or-later",
   "title": "animp4 MP4 reader",
   "description": "MP4 (URL with HTTP Range, or file) read for RideAni: the video samples, their times and keyframes, H.264 as Annex B for anidec, and MP4 read into 20 s chunks (video, index, sound) from the header's keyframes. Library only; not a service yet. Reads the video and the AAC sound track.",

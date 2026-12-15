@@ -1613,3 +1613,24 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - MP4 Range requests now use the same fetch helper as the series and episode list (`anid.js --fetch`, Node https, proxy env, fetch uid). The daemon passes the command in `MGU_ANI_FETCH_CMD`.
 - The helper now also returns `range` (Content-Range) for the MP4 Range reads.
 - `mp4get.js` is no longer used; the file stays in the folder (it could not be deleted here) and is no longer listed in component.json.
+
+## 0.1.155
+
+### 왜 올렸나
+
+- 차 로그(RideAni 로그 보고서 8WGAGFCJ, 2026-12-15 20:56 UTC)에서 mp4 가져오기가 계속 `urlopen` 오류로 실패했습니다(`CERTIFICATE_VERIFY_FAILED ... unable to get local issuer certificate`, 12:55:41, 12:55:47, 12:55:57). 0.1.154의 mp4 Range 경로(`anid.js --fetch`)였다면 `urlopen` 오류가 나올 수 없습니다. 차에 올라간 `animp4/source.py`가 예전 버전(urllib)이었을 가능성이 큽니다. 어느 파일이 차에 있는지는 차에서 확인하지 못했습니다.
+- 그래서 버전을 올려 패키지를 다시 설치하게 합니다. 이 버전이 설치돼야 animp4 0.2.6(`source.py`)이 차에 들어갑니다.
+
+### 바뀐 것
+
+- `anid.js`의 VERSION과 `component.json`의 version을 0.1.155로 올렸습니다. 코드 변경은 없습니다.
+- `animp4`는 0.2.6입니다(`animp4/component.json`, `animp4/source.py`). 자세한 내용은 `kit/animp4/README.md`의 0.2.6 절입니다.
+
+### 필요한 것
+
+- MP4 Range 요청은 `anid.js --fetch`로 나갑니다. 데몬이 `MGU_ANI_FETCH_CMD`에 그 명령을 넣어 `anifetch.py`에 넘깁니다.
+- 이 버전을 차에 설치한 뒤 mp4 재생을 다시 해야 합니다.
+
+### 확인 안 됨
+
+- 차에서 mp4 재생이 되는지는 확인하지 못했습니다. 설치 후 로그에 `urlopen` 오류가 더 나오지 않는지가 확인 기준입니다.

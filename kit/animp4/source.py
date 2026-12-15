@@ -1,4 +1,4 @@
-"""animp4 0.2.5: the Range requests go through the library's fetch helper (anid.js --fetch, the same path as the list), set by the daemon in MGU_ANI_FETCH_CMD."""
+"""animp4 0.2.6: the Range requests go through the library's fetch helper (anid.js --fetch, the same path as the list), set by the daemon in MGU_ANI_FETCH_CMD."""
 
 import base64
 import json

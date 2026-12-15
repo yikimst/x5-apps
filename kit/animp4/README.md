@@ -82,3 +82,19 @@ HttpSource runs each Range request through `mp4get.js` (Node https) instead of u
 ## 0.2.5
 
 - HttpSource sends each Range request through the fetch helper in `MGU_ANI_FETCH_CMD` (the list's path), instead of its own helper. Redirects are still refused.
+
+## 0.2.6
+
+### 왜 올렸나
+
+- 차 로그(RideAni 로그 보고서 8WGAGFCJ)에 `urlopen` 오류가 남았습니다. 0.2.5 `source.py`의 Range 요청은 `urllib`을 쓰지 않으므로, 차에 올라간 것이 예전 `source.py`였을 가능성이 큽니다. 0.2.6은 버전만 올려서 다시 설치되게 합니다.
+
+### 바뀐 것
+
+- `source.py`: 독스트링 버전을 0.2.6으로 바꿨습니다. 코드 변경은 없습니다. Range 요청은 0.2.5와 같이 `MGU_ANI_FETCH_CMD`(`anid.js --fetch`)로 나갑니다.
+- `component.json`: version을 0.2.6으로 올렸습니다.
+- 0.2.4의 `mp4get.js` 방식은 0.2.5에서 없어졌습니다. `mp4get.js`는 저장소에 남아 있지만 `component.json`에 없고 쓰이지 않습니다.
+
+### 확인 안 됨
+
+- 차에서 Range 요청이 `anid.js --fetch`로 나가는지, mp4 재생이 되는지는 확인하지 못했습니다.
