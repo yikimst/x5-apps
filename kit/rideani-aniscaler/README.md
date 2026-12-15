@@ -5,6 +5,7 @@
 - 소스를 고치면 버전을 올립니다. 소스 쪽 버전 표기(예: `anid.js`의 VERSION, `source.py` 독스트링)와 `component.json`(또는 `app.json`, `VERSION`)의 version을 **같은 값으로 같이** 올립니다. 하나만 올리면 안 됩니다.
 - README 맨 아래에 새 버전 절을 씁니다(왜 올렸는지, 바뀐 것, 확인 안 된 것).
 - 커밋 메시지에 버전을 적습니다.
+- **빌드 요청이 오면** 먼저 이 README의 "필독: 배포 방식"을 다시 읽습니다. 빌드 결과물(예: `build/anidec`, `build/anidlp.pyz`)은 `build/`에 복사해서 Git에 같이 커밋합니다. 빌드 절차(`build_wsl.sh`, `tools/build_pyz.sh`, `tools/rebuild_ov.sh` 등)는 필독 항목과 해당 README에 적힌 대로 따릅니다.
 
 1분 청크(Annex-B H.264, 원본 해상도)를 받아 480p, 800 kbit/s H.264로 다시 인코딩하는 헬퍼입니다. 디코드는 anidec과 같은 `decoder_msdk.cpp`(MSDK VPP로 854x480에 맞춤), 인코드는 MSDK 인코더(`encoder.cpp`, 시스템 메모리 입출력)입니다. 소리는 건드리지 않습니다(fetcher가 원본 AAC를 그대로 자릅니다).
 
