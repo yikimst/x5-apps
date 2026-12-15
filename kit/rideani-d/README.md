@@ -1645,3 +1645,8 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 ## 0.1.156
 
 - 버전 규칙과 빌드 규칙을 README에 추가했습니다(모든 프로젝트 README 맨 위 섹션). 코드 변경 없음.
+
+## 0.1.157
+
+- `build/anidec`, `build/rideani-aniscaler`는 이 데몬의 부품이라 따로 버전이 없습니다. 두 README에 버전 규칙을 추가하면서(커밋 `f32d792`) 데몬 버전을 올렸습니다.
+- 코드 변경 없음.
