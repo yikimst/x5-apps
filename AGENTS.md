@@ -9,7 +9,7 @@
    - `kit/*`: `component.json`의 version 또는 `VERSION`, README 섹션.
    - 앱 코드가 없고 배포만 바꿔도 버전은 올립니다.
    - `kit/rideani-d/`를 건드렸으면 `anid.js`의 VERSION과 `component.json`의 version을 같은 값으로 올리고, README 맨 아래에 새 섹션을 씁니다.
-   - `kit/animp4/`를 건드렸으면 animp4 버전(source.py 독스트링 등)을 올리고 README에 섹션을 씁니다.
+   - `kit/animp4/`를 건드렸으면 `component.json`의 version과 `source.py` 등 소스의 버전 표기를 같은 값으로 올리고, README에 섹션을 씁니다. 둘 중 하나만 올리면 안 됩니다.
    - `apps/rideani/`를 건드렸으면 `app.json`의 version을 올리고 README에 섹션을 씁니다. 앱 코드가 안 바뀌었어도 버전은 올립니다.
 2. 커밋 메시지에 바뀐 버전을 적고, 끝에 `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`과 `Claude-Session: https://claude.ai/code/session_01WuG4EQdP6t3r986Av4CqsP`를 씁니다.
 3. 작성자는 `git -c user.name="Yongil" -c user.email="wjsap@wjncompany.com"`로 지정합니다.
