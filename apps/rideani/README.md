@@ -1,5 +1,11 @@
 # RideAni
 
+## 버전 규칙 (매 커밋)
+
+- 소스를 고치면 버전을 올립니다. 소스 쪽 버전 표기(예: `anid.js`의 VERSION, `source.py` 독스트링)와 `component.json`(또는 `app.json`, `VERSION`)의 version을 **같은 값으로 같이** 올립니다. 하나만 올리면 안 됩니다.
+- README 맨 아래에 새 버전 절을 씁니다(왜 올렸는지, 바뀐 것, 확인 안 된 것).
+- 커밋 메시지에 버전을 적습니다.
+
 ## 필독: 배포 방식 (GitHub → MGU Store → 차)
 
 - GitHub에 올리면 MGU Store가 소스를 내려받아 **차에서 빌드하고 설치**합니다.

@@ -1,5 +1,11 @@
 # rideani-aniscaler
 
+## 버전 규칙 (매 커밋)
+
+- 소스를 고치면 버전을 올립니다. 소스 쪽 버전 표기(예: `anid.js`의 VERSION, `source.py` 독스트링)와 `component.json`(또는 `app.json`, `VERSION`)의 version을 **같은 값으로 같이** 올립니다. 하나만 올리면 안 됩니다.
+- README 맨 아래에 새 버전 절을 씁니다(왜 올렸는지, 바뀐 것, 확인 안 된 것).
+- 커밋 메시지에 버전을 적습니다.
+
 1분 청크(Annex-B H.264, 원본 해상도)를 받아 480p, 800 kbit/s H.264로 다시 인코딩하는 헬퍼입니다. 디코드는 anidec과 같은 `decoder_msdk.cpp`(MSDK VPP로 854x480에 맞춤), 인코드는 MSDK 인코더(`encoder.cpp`, 시스템 메모리 입출력)입니다. 소리는 건드리지 않습니다(fetcher가 원본 AAC를 그대로 자릅니다).
 
 ## 현재 단계: 1단계 (헬퍼 한 개, 청크 한 개)
