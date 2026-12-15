@@ -423,3 +423,7 @@
 ## 0.1.143
 
 - No aniscaler change. The version is bumped with the rideani-d daemon (the seek wait end fix in `anid.js`).
+
+## 0.1.144
+
+- 버전 규칙과 빌드 규칙을 README에 추가했습니다(맨 위 섹션). 코드 변경 없음.
