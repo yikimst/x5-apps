@@ -15,4 +15,5 @@
 3. 작성자는 `git -c user.name="Yongil" -c user.email="wjsap@wjncompany.com"`로 지정합니다.
 4. push는 사용자가 요청할 때만 합니다.
 5. git 잠금 파일(`index.lock`, `HEAD.lock`)은 실행 중인 git이 없을 때만 `.git` 안에서 `stale-...`로 옮깁니다. 삭제하지 않습니다.
+7. lane_change_alert 규칙(README "작업 규칙"): 코드(.cpp, .h, .js, .py, 설정 JSON)를 하나라도 고치면 버전을 올리고, README 맨 아래에 새 절을 쓰고, `component.json` 또는 `app.json`의 version을 같이 올립니다. 바이너리를 바꿨으면 `tools/rebuild_ov.sh`로 다시 만들고 `lane-camera-sidecar`에 복사한 뒤 `cmp`로 같은 파일인지 확인합니다. 커밋 전 `git status`로 바뀐 파일을 모두 확인합니다.
 6. `apps/rideani/icon_bak.png`, `kit/rideani-aniscaler/third_party/libva-1.8.3/`, `kit/rideani-d/test/test_skip_loading.js`, `kit/rideani-d/undefined.stdin`은 커밋에 넣지 않습니다.
