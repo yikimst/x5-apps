@@ -109,3 +109,7 @@ HttpSource runs each Range request through `mp4get.js` (Node https) instead of u
 ## 0.2.7
 
 - 버전 규칙과 빌드 규칙을 README에 추가했습니다(모든 프로젝트 README 맨 위 섹션). 코드 변경 없음.
+
+## 0.2.8
+
+- 버전을 다시 올렸습니다(버전 규칙 확인). 코드 변경 없음.

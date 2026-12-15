@@ -484,3 +484,7 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 ## 0.1.134
 
 - 버전 규칙과 빌드 규칙을 README에 추가했습니다(모든 프로젝트 README 맨 위 섹션). 코드 변경 없음.
+
+## 0.1.135
+
+- 버전을 다시 올렸습니다(버전 규칙 확인). 코드 변경 없음.
