@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.176';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.182';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -973,8 +973,9 @@ Audio.prototype.beforePlayFile = function () {
 };
 // playFile again on the live connection: after a STOP the player needs the file, not PLAY
 Audio.prototype.replay = function (file) {
+    const t0 = Date.now();   // 0.1.182: how long the player takes to open the file (the silence at a chunk switch)
     const p = this.beforePlayFile().then(() => this.mp.callMethod('playFile', { path: file, languageCode: 7695972 }, 5000)).then((r) => {
-        this.opts.log('replay ' + JSON.stringify(r));
+        this.opts.log('replay ' + JSON.stringify(r) + ' in ' + (Date.now() - t0) + ' ms');
         if (!r || r.EntError !== 'OK') throw new Error('playFile: ' + (r && r.EntError));
     });
     this.pending = p.catch(() => {}); // release() waits for it, as for play()
@@ -2036,6 +2037,39 @@ Daemon.prototype.chunkCovers = function (ms) {
     const k = chunkAt(list, Math.max(0, ms));
     return !!k && !!list[k.i].done && ms < list[k.i].start_ms + list[k.i].dur_ms;
 };
+// 0.1.177: the video's end is the end of its last planned chunk. The plan has every chunk, done or not: a chunk skipped by a
+// seek or removed from RAM is not fetched again while playing forward, so "every chunk done" (allSplit) never came true.
+Daemon.prototype.libAtEnd = function (ms) {
+    const c = this.cur;
+    if (!c || !isLib(c.id) || !c.planN) return false;
+    const list = c.chunks || [];
+    if (!list.length || list.length !== c.planN) return false;
+    const last = Math.max.apply(null, list.map(function (x) { return x.start_ms + x.dur_ms; }));
+    return ms >= last - 1000;
+};
+// 0.1.178: the switch to the next sound chunk, libSwitchMs before the chunk's end (see onTime). The timer checks again when it
+// fires: the same chunk still plays, not switching, not paused, the next chunk is there; else it is dropped (or re-armed).
+Daemon.prototype.armLibSwitch = function () {
+    if (this.libSwitchTimer) return;
+    const at = this.chunkEnd;
+    const now = () => this.elapsed + (this.paused || this.seekWait ? 0 : Date.now() - this.lastTickAt);
+    const due = Math.max(0, at - now() - this.opts.libSwitchMs);
+    this.libSwitchTimer = setTimeout(() => {
+        this.libSwitchTimer = null;
+        if (!this.cur || !isLib(this.cur.id) || this.chunkEnd !== at || this.switching || this.paused || this.seekWait || this.nextWait) return;
+        if (!this.chunkCovers(at)) return;
+        const left = at - now();
+        if (left > this.opts.libSwitchMs + 50) { this.armLibSwitch(); return; }
+        this.libBoundary().catch((e) => this.log('chunk: ' + e));
+    }, due);
+};
+// the library video ended: the same stop as any other video's end (ended: the app's Finished and Play again)
+Daemon.prototype.libEnded = function () {
+    if (!this.cur || this.cur.stopped) return undefined;
+    this.log('video: the end at ' + this.elapsed + ' ms (the last chunk played)');
+    this.stop('ended').catch((e) => this.log('stop: ' + e));
+    return undefined;
+};
 // 0.1.24: the picture (anidec, on its frames) reached the end of the playing sound chunk: the next chunk starts now, the
 // sound file changes here. No clock: the chunk's end is anidec's report. Not while paused or waiting (onChunk does that)
 // 0.1.25: a report that comes while a switch is under way is kept (boundaryDue) and taken when the switch ends (dueBoundary);
@@ -2110,8 +2144,29 @@ Daemon.prototype.openVideo = function (i, force) {
     const k = list[i];
     this.toYtdec('open ' + i + ' ' + path.join(this.chunkDirFor(this.cur), k.video) + ' ' + path.join(this.chunkDirFor(this.cur), k.index));
     this.videoChunk = i;
+    // 0.1.180: the picture's own clock: the chunk's start, at the moment it is opened (the picture runs on from there)
+    const st = Number(k.start_ms) || 0, sk = this.vidSeek;
+    this.vidSeek = null;
+    this.vidAnchor = { ms: sk !== null && sk !== undefined && sk >= st && sk < st + (Number(k.dur_ms) || 0) ? sk : st, wall: Date.now(), run: !this.paused };
     this.log('video: chunk ' + i + ' open');
     return true;
+};
+// 0.1.180: where the picture is now, on the video's clock (from its own open, not from the sound's ticks); null before any open
+// 0.1.181: the clock runs or holds (a pause holds it at its place; a resume starts it again from there)
+Daemon.prototype.videoPos = function () {
+    const a = this.vidAnchor;
+    if (!a) return null;
+    return a.run ? a.ms + (Date.now() - a.wall) : a.ms;
+};
+Daemon.prototype.vidPause = function () {
+    const a = this.vidAnchor;
+    if (!a || !a.run) return;
+    a.ms = a.ms + (Date.now() - a.wall); a.wall = Date.now(); a.run = false;
+};
+Daemon.prototype.vidRun = function () {
+    const a = this.vidAnchor;
+    if (!a || a.run) return;
+    a.wall = Date.now(); a.run = true;
 };
 // anidec showed the last frame of chunk id: the next sound chunk and the next video chunk start now (libBoundary).
 // Kept while a switch runs or the player waits or is paused (dueBoundary, onChunk).
@@ -2187,7 +2242,7 @@ Daemon.prototype.onChunk = function (c, m) {
 Daemon.prototype.libBoundary = async function () {
     if (!this.cur) return undefined;
     if (!this.chunkCovers(this.chunkEnd)) {
-        if (this.cur && this.cur.allSplit) return undefined;   // every chunk of the video is cut: this was its last one (the video's end)
+        if (this.libAtEnd(this.chunkEnd) || (this.cur && this.cur.allSplit)) return this.libEnded();   // 0.1.177: the last chunk's end is the video's end
         // 0.1.47: the next chunk (its picture and sound together) is awaited without pausing the sound path's own pause;
         // onChunk resumes the boundary when it is cut. The fetch is not asked to seek here.
         this.nextWait = true; this.bufPct = 0; this.log('chunk: waiting for the next chunk at ' + this.chunkEnd); this.sendFetchPos(); this.checkBuffering();
@@ -2245,21 +2300,34 @@ Daemon.prototype.switchToChunk = async function () {
     const held = Date.now() - this.lastTickAt > this.opts.tickGapMaxMs;
     const next = this.libNext;   // 0.1.21: a library boundary's switch: the next chunk's start, not the early clock
     this.libNext = null;
-    let target;
-    try {
-        const est = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
-        await this.audio.replay(this.audioPathFor(next !== null && next !== undefined ? Math.max(est, next) : est, false));
-        if (gen !== this.gen) return undefined;
-        target = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
-        if (next !== null && next !== undefined && target < next) target = next;
-        if (this.total) target = Math.min(target, Math.max(0, this.total - 1000));
-        await this.audio.seek(this.localMs(target));
-    } catch (e) {
-        if (gen !== this.gen) return undefined;
-        this.switching = false;
-        return this.failPlayback('audio switch: ' + e.message);
+    let target = null;
+    // 0.1.179: a sound switch that fails is tried again (3 times, 300 ms apart). A failure that stays is not the picture's:
+    // the picture goes on (its clock extrapolates on), and the next boundary tries the sound again.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const est = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
+            await this.audio.replay(this.audioPathFor(next !== null && next !== undefined ? Math.max(est, next) : est, false));
+            if (gen !== this.gen) return undefined;
+            // 0.1.180: the video is the reference: the sound goes to where the picture is now (its own clock), not to the sound's ticks
+            const vp = this.videoPos();
+            target = vp !== null ? vp : (held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt));
+            if (next !== null && next !== undefined && target < next) target = next;
+            if (this.total) target = Math.min(target, Math.max(0, this.total - 1000));
+            await this.audio.seek(this.localMs(target));
+            break;
+        } catch (e) {
+            if (gen !== this.gen) return undefined;
+            target = null;
+            this.log('audio switch ' + attempt + ' failed: ' + e.message + (attempt < 3 ? ', again' : ''));
+            if (attempt < 3) await new Promise((r) => setTimeout(r, 300));
+        }
     }
     if (gen !== this.gen) return undefined;
+    if (target === null) {
+        this.switching = false;
+        this.log('audio switch: given up at ' + (next !== null && next !== undefined ? next : this.elapsed) + ' ms, the picture goes on; the next boundary tries again');
+        return undefined;
+    }
     this.switching = false;
     this.elapsed = target;
     this.lastTickAt = Date.now();
@@ -2772,6 +2840,7 @@ Daemon.prototype.pause = async function () {
     if (this.waiting()) return;
     if (this.state !== 'playing') return;
     this.paused = true;
+    this.vidPause();   // 0.1.181: the picture's clock holds
     this.toYtdec('pause');
     this.setState('paused'); // at once: the button's reply can take seconds, and a second tap must not send it twice
     // the MediaPlayer answers OK to PAUSE (and PLAY) and plays on (car, 2026-11-03); STOP does stop it, and resume()
@@ -2823,6 +2892,7 @@ Daemon.prototype.resume = async function () {
     if (this.waiting()) return;
     if (this.state !== 'paused') return;
     this.paused = false;
+    this.vidRun();   // 0.1.181: the picture's clock runs again from where it held
     this.heldAt = null;
     this.lastProgress = Date.now(); this.played = 0;
     this.setState('playing');
@@ -2906,6 +2976,9 @@ Daemon.prototype.seek = async function (ms) {
     if (this.state !== 'playing' && this.state !== 'paused') { this.elapsed = ms; this.log('seek ' + ms + ': taken in state ' + this.state + ' as the new place'); return; }
     if (this.total) ms = Math.min(ms, Math.max(0, this.total - 1000));
     this.elapsed = ms;
+    // 0.1.181: the picture's clock jumps to the seek's place (a library chunk: the chunk opened next takes it from here)
+    this.vidSeek = ms;
+    if (this.vidAnchor) this.vidAnchor = { ms: ms, wall: Date.now(), run: !this.paused };
     this.lastProgress = Date.now(); this.played = 0;
     this.lastTickAt = Date.now();
     this.settle = null; // a seek back right after the switch: its times are ours
@@ -2952,6 +3025,9 @@ Daemon.prototype.onTime = function (v) {
     if (!this.ticking || !v || typeof v.elapsed !== 'number') return;
     if (!(v.total > 1)) return; // {elapsed:0,total:1} right after playFile
     if (this.cur && isLib(this.cur.id)) v = Object.assign({}, v, { elapsed: v.elapsed + (this.chunkBase || 0) });   // 0.1.15: the chunk's own clock, on the video's
+    // 0.1.181: the video is the reference: in a library chunk the clock (and what is sent to anidec) is the picture's own; the
+    // sound's ticks only show that it plays. The sound is set to the picture at each chunk switch (switchToChunk).
+    if (this.cur && isLib(this.cur.id) && this.chunkMode() && this.vidAnchor) v = Object.assign({}, v, { elapsed: this.videoPos() });
     // 0.1.66: the fetch's play position follows the player's clock every 5 s, video on or off (no timer: the clock's own ticks)
     if (this.cur && isLib(this.cur.id) && (this.videoSeekPending === null || this.videoSeekPending === undefined) && Math.abs(v.elapsed - (this.posSent || 0)) >= 5000) this.sendFetchPos(v.elapsed);
     if (this.tickWaiter) { this.tickWaiter(); return; } // resume(): the restarted file plays, its setTime can follow
@@ -2972,6 +3048,13 @@ Daemon.prototype.onTime = function (v) {
     this.elapsed = v.elapsed;
     this.lastTickAt = Date.now();
     this.total = this.cur && this.cur.chunks ? (this.cur.durationMs || v.total) : v.total; // 0.1.88: a chunk video's is its index's
+    // 0.1.178: the next sound chunk's switch starts libSwitchMs before this chunk's end (0.1.21's design). It used to start only
+    // on the picture's chunk_done, which can come after the player ran out: the sound stopped at its file's end, then silence
+    // until playFile was done. Only when the next chunk is there (else libBoundary would wait for it on every tick).
+    // The ticks come about once a second, so a check on them alone would miss the 300 ms window: within 3 s of the end a timer
+    // fires at the switch's time (it re-checks the clock and the chunk when it fires; a seek or a pause cancels it).
+    if (this.cur && isLib(this.cur.id) && this.chunkMode() && this.chunkEnd !== null && this.chunkEnd !== undefined &&
+        this.chunkEnd - this.elapsed <= 3000 && this.chunkEnd - this.elapsed > 0) this.armLibSwitch();
     if (this.restart) { // the play's start: where it was left (or the quality restart's place), paused if asked meanwhile
         const r = this.restart, at = Math.floor(r.ms) || 0;
         this.restart = null;
@@ -3009,6 +3092,7 @@ Daemon.prototype.onPlayerState = function (v) {
         // 0.1.29: a library's sound stop never touches the video. The car stops the sound at the end of its file, and the
         // picture's chunk_end (anidec, the video side) starts the next sound chunk; until then the sound is silent and the
         // picture plays on. A stop here used to pause the video (0.1.24-0.1.28), and the switch then never came.
+        if (this.cur && isLib(this.cur.id) && this.libAtEnd(this.chunkEnd)) return this.libEnded();   // 0.1.177: the last sound chunk ended
         if (this.cur && isLib(this.cur.id)) {
             this.log('audio: the sound stopped at ' + this.elapsed + ' (chunk end ' + this.chunkEnd + '): the video is not touched; the chunk_end moves the sound on');
             return undefined;
