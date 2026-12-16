@@ -1414,8 +1414,12 @@ mgu.run({
                 // beside it: the logs page (an arrow going up, out of the car)
                 ctl('ov:logs', lx, cy, 42, openLogs, (c) => { cv.line(lx, cy + 15, lx, cy - 14, 5, c); cv.polyline([[lx - 12, cy - 2], [lx, cy - 14], [lx + 12, cy - 2]], 5, c); });
                 cv.text(whole('Send logs'), lx, cy + 100, 26, '#dddddd', { literal: true, align: 'center' });
+            } else if (model.state === 'ended' && model.id) {
+                // 0.1.52: the video ended: a play button shows again, the same video from its start (the list stays behind Close)
+                ctl('ov:play', cx, cy, 58, again, (c) => tri(cv, cx + 5, cy, 46, c));
+                cv.text(translate('Play again'), cx, cy + 100, 26, '#dddddd', { literal: true, align: 'center' });
             }
-            if (mid) cv.text(fit(cv, mid, 30, SW - 2 * LX, LIT), cx, model.state === 'preparing' || live || up || (model.state === 'error' && model.id) ? cy + 150 : cy + 10, 30, '#ffffff', { literal: true, align: 'center' });
+            if (mid) cv.text(fit(cv, mid, 30, SW - 2 * LX, LIT), cx, model.state === 'preparing' || live || up || ((model.state === 'error' || model.state === 'ended') && model.id) ? cy + 150 : cy + 10, 30, '#ffffff', { literal: true, align: 'center' });
             if (mid && offlineHint()) cv.text(fit(cv, offlineHint(), 26, SW - 2 * LX, LIT), cx, model.id ? cy + 196 : cy + 56, 26, '#ffd27a', { literal: true, align: 'center' });
             // bottom: the progress bar (the track, the part played, the scrubber) and the times; its target recorded
             // last (after Skip and Start over): the knob seeks there, so turning ends on it
