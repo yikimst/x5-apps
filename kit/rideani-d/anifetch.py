@@ -22,6 +22,7 @@ fast probes (yt-dlp, DNS, TLS), one JSON line each: the daemon's health command 
 import argparse
 import base64
 import copy
+import gzip
 import http.client
 import io
 import json
@@ -1087,7 +1088,7 @@ def fetch_server_index(video_url, out, total, token):
     if not cmd:
         return False
     headers = {'X-Api-Token': token} if token else {}
-    req = {'method': 'GET', 'url': video_url[:-len('/video')] + '/chunks', 'headers': headers,
+    req = {'method': 'GET', 'url': video_url[:-len('/video')] + '/chunks?gz=1', 'headers': headers,
            'timeoutMs': 30000, 'binary': True}
     t0 = time.monotonic()
     try:
@@ -1097,8 +1098,10 @@ def fetch_server_index(video_url, out, total, token):
             emit(ev='note', msg='mp4 chunks.json: the server has none (%s), made here' % (info.get('error') or info.get('status')))
             return False
         raw = base64.b64decode(info['body'])
+        if raw[:2] == b'\x1f\x8b':   # gzip (the server's ?gz=1 answer); a plain JSON answer is read as it is
+            raw = gzip.decompress(raw)
         doc = json.loads(raw.decode('utf-8'))
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+    except Exception as e:
         emit(ev='note', msg='mp4 chunks.json: no answer from the server (%s), made here' % e)
         return False
     if doc.get('total') != total or 'chunks' not in doc or 'avc' not in doc:

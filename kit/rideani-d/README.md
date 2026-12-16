@@ -1713,3 +1713,9 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - mp4 재생의 청크 색인(chunks.json)을 차에서 만들지 않고 서버에서 받습니다. 서버가 `GET /api/library/items/<n>/chunks`로 내려주며, MP4 변환이 끝날 때 만들어 MP4와 같은 이름(토렌트키_파일명.json)으로 저장해 둡니다. 없으면 처음 요청 때 만듭니다. 차는 RAM 폴더에 받아 쓰고, 서버가 없거나 응답이 맞지 않으면 지금처럼 차에서 만듭니다(moov 약 6 s + 색인 약 1 s).
 - 로그: `mp4 chunks.json from the server: N chunks, B B, S s` 또는 `mp4 chunks.json: the server has none (...), made here`.
 - 확인 안 됨: 서버 빌드 후 실제 차에서 시작 시간이 줄었는지, 그리고 서버 색인이 차 색인과 같은지(같은 MP4에 대해 서버 출력과 차 출력이 바이트 단위로 같아야 합니다).
+
+## 0.1.169
+
+- 청크 색인을 서버에서 gzip으로 받습니다(`/chunks?gz=1`). JSON 약 1.8 MB가 약 0.5 MB로 줄어 전송 시간이 줄어듭니다. 서버가 압축 없이 보내도 그대로 읽습니다.
+- 확인 안 됨: 차에서 받는 시간이 실제로 얼마나 줄었는지(로그의 `from the server ... s`).
+
