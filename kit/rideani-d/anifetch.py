@@ -20,6 +20,7 @@ check is the owner's self-test, run as root over ssh (it drops to the fetch uid 
 fast probes (yt-dlp, DNS, TLS), one JSON line each: the daemon's health command runs it as the fetch uid.
 """
 import argparse
+import base64
 import copy
 import http.client
 import io
@@ -1076,6 +1077,43 @@ def hls(a):
     return 0
 
 
+def fetch_server_index(video_url, out, total, token):
+    """the server's chunk index (GET .../items/<n>/chunks, made there once and kept): written to out/chunks.json when it
+    is for a file of this size. True when it was written; False (the car makes its own index) when the server has none,
+    the answer is not a chunk index, or the fetch fails. Same helper as the Range requests (MGU_ANI_FETCH_CMD)."""
+    if not video_url.endswith('/video'):
+        return False
+    cmd = json.loads(os.environ.get('MGU_ANI_FETCH_CMD') or '[]')
+    if not cmd:
+        return False
+    headers = {'X-Api-Token': token} if token else {}
+    req = {'method': 'GET', 'url': video_url[:-len('/video')] + '/chunks', 'headers': headers,
+           'timeoutMs': 30000, 'binary': True}
+    t0 = time.monotonic()
+    try:
+        p = subprocess.run(cmd, input=json.dumps(req).encode('utf-8'), capture_output=True, timeout=40)
+        info = json.loads(p.stdout.decode('utf-8'))
+        if 'error' in info or int(info.get('status', 0)) != 200:
+            emit(ev='note', msg='mp4 chunks.json: the server has none (%s), made here' % (info.get('error') or info.get('status')))
+            return False
+        raw = base64.b64decode(info['body'])
+        doc = json.loads(raw.decode('utf-8'))
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        emit(ev='note', msg='mp4 chunks.json: no answer from the server (%s), made here' % e)
+        return False
+    if doc.get('total') != total or 'chunks' not in doc or 'avc' not in doc:
+        emit(ev='note', msg='mp4 chunks.json: the server sent another file\'s index, made here')
+        return False
+    os.makedirs(out, exist_ok=True)
+    dst = os.path.join(out, 'chunks.json')
+    with open(dst + '.part', 'wb') as f:
+        f.write(raw)
+    os.replace(dst + '.part', dst)
+    emit(ev='note', msg='mp4 chunks.json from the server: %d chunks, %d B, %.2f s'
+         % (len(doc['chunks']), len(raw), time.monotonic() - t0))
+    return True
+
+
 # ---------------------------------------------------------------- mp4 (library item, already 480p) -> chunk files (animp4)
 # mp4 <id> <dir> --url <video URL> [--chunk-dir D] [--title T]: the item's MP4 (GET items/<id>/video, Range) is read the way
 # animp4 reads it: the header first (its keyframes give the 20 s chunks), then each chunk's bytes by Range requests, with the sound separated
@@ -1154,6 +1192,8 @@ def mp4(a):
         # the chunk index (chunks.json) is made once per file from the moov; a later play reads it back
         t0 = time.monotonic()
         ix = chunks.load_index(out, src.total)
+        if ix is None and fetch_server_index(a.url, out, src.total, token):
+            ix = chunks.load_index(out, src.total)
         if ix is None:
             video = animp4.Video(src)
             t1 = time.monotonic()
