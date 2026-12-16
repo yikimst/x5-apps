@@ -1146,6 +1146,7 @@ mgu.run({
             } else if (model.state === 'error') mid = translate('Error: ') + (model.error ? whole(model.error) : translate('playback stopped'));
             else if (!model.active()) mid = model.state === 'ended' ? translate('Finished') : translate('Pick a video on Home or Search');
             else if (noVideo()) mid = translate('Video stops while driving - the sound plays on');
+            else if (model.state === 'playing' && model.videoFailed) mid = translate('Error: ') + translate('the picture failed - sound only');
             else if (model.state === 'playing' && model.buffering) mid = translate('Loading...');   // 0.1.24
             else if (!cv.place || !gpu()) mid = translate('The picture needs the GPU renderer (mgu-render) - the sound plays');
             else if (!videoShown) mid = translate('Starting the picture...');
@@ -1343,6 +1344,7 @@ mgu.run({
             } else if (!act && model.state !== 'error') mid = model.state === 'ended' ? translate('Finished') : translate('Pick a video on Home or Search');
             else if (noVideo()) mid = translate('Video stops while driving - the sound plays on');
             else if (!gpu()) mid = translate('The picture needs the GPU renderer (mgu-render) - the sound plays');
+            else if (live && model.videoFailed) mid = translate('Error: ') + translate('the picture failed - sound only');
             else if (live && model.buffering) mid = translate('Loading...');   // 0.1.24: the sound is not there yet
             else if (live && !videoShown) mid = translate('Starting the picture...');
             if (model.state === 'preparing') {
@@ -1367,7 +1369,7 @@ mgu.run({
                 skip('ov:rw', cx - 210, -1);
                 ctl('ov:play', cx, cy, 58, () => model.toggle(), (c) => {
                     if (model.state === 'paused') tri(cv, cx + 5, cy, 46, c);
-                    else if (model.buffering) cv.arc(cx, cy, 20, 27, 0, 300, c);   // 0.1.24: loading, not a pause
+                    else if (model.buffering && !model.videoFailed) cv.arc(cx, cy, 20, 27, 0, 300, c);   // 0.1.24: loading, not a pause
                     else { cv.roundRect(cx - 17, cy - 22, 12, 44, 3, c); cv.roundRect(cx + 5, cy - 22, 12, 44, 3, c); }
                 });
                 skip('ov:ff', cx + 210, 1);

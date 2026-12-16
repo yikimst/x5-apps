@@ -182,6 +182,8 @@ class Model {
             if (t && (t !== this.id || !this.title)) this.title = t;
             if (this.state !== 'error') this.error = null;
             if (this.state !== 'preparing') this.retry = 0;
+            // a new play starts with its picture: the failed-picture note goes with the last one
+            if (this.state === 'idle' || this.state === 'preparing') this.videoFailed = false;
             if (this.state === 'idle' || (was !== 'preparing' && this.state === 'preparing')) { this.elapsed = 0; this.total = 0; }
             // a fresh anidec starts with video on: tell it again where we are
             if (this.state === 'playing' && was !== 'playing' && was !== 'paused') { this.videoOn = null; this._video(); }
@@ -219,6 +221,8 @@ class Model {
             }
             this.error = String(m.msg || 'error').replace(/^fetch: /, '');   // the service's stage name means nothing to a driver
             this.errorOffline = m.offline === true;
+            // the daemon gave up on the picture (anidec died twice): the sound goes on, the screen says so instead of "Loading..."
+            if (m.msg === 'video failed, audio only') this.videoFailed = true;
         } else if (typeof this['ev_' + m.ev] === 'function') this['ev_' + m.ev](m);   // events of later packages: an ev_<name> method
         else return;
         this._changed();
