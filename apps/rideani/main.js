@@ -1126,6 +1126,8 @@ mgu.run({
                 cv.fillRect(BOX.x, top, BOX.w, stripH, '#000000a0');
                 subLines.forEach((ln, i) => cv.text(fit(cv, ln, size, BOX.w - 80, LIT), BOX.x + 40, top + 10 + size + i * lh, size, '#ffffff', LIT));
             }
+            // 0.1.45 (debug): the subtitle count the app holds and the play position, top left of the picture
+            if (videoShown) cv.text('subs ' + (model.subs ? model.subs.length : 'none') + ' t=' + Math.round(model.elapsed || 0) + ' ms', BOX.x + 20, BOX.y + 40, 26, '#ffff00', LIT);
             const cx = BOX.x + BOX.w / 2, cy = BOX.y + BOX.h / 2 - 10, bot = BOX.y + BOX.h;
             // the title and channel over a scrim at the top
             if (model.title) {
