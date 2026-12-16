@@ -1062,7 +1062,7 @@ def hls(a):
                                          'start_ms': c['start_ms'], 'dur_ms': c['dur_ms'], 'done': c['done']} for c in chunks],
                                 total_ms=sum(c['dur_ms'] for c in chunks))
             _, ms, frames = hls_chunks(plist, a.chunk_dir or a.dir, hls_get, progress, cut_chunk, window, plan_event,
-                                       scaler=a.scaler)
+                                       scaler=a.scaler, on_evict=lambda e: emit(ev='evict', n=e['n']))   # 0.1.173
             nbytes = 0
         else:   # 0.1.92: every video is chunk mode; a playlist without chunk files is not read
             raise HlsRefused('unsupported', 'chunk mode only: the daemon asks for chunk files')
@@ -1159,6 +1159,9 @@ def mp4(a):
     def on_event(e):
         if e['ev'] == 'progress':   # 0.1.170: the chunk's fetch (its share of the bytes): 10..60 % of the loading ring
             emit(ev='progress', pct=round(10 + 50 * float(e['frac']), 1))
+            return
+        if e['ev'] == 'evict':   # 0.1.173: an old chunk removed from RAM (the limit): the daemon makes it not done
+            emit(ev='evict', n=e['n'])
             return
         if e['ev'] == 'plan':
             cs = e['chunks']
@@ -1717,7 +1720,7 @@ def scale_chunk(scaler, vpath, ipath, cancel=None):
     return struct.unpack_from('<I', head, 16)[0]
 
 
-def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, scaler=None):
+def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, scaler=None, on_evict=None):
     """the playlist's MPEG-TS segments into chunk files under d; on_cut(entry) per chunk, as it is cut.
     0.1.32: the whole plan (plan_chunks: every chunk's files and planned times, done false) is written to chunks.json and
     passed to on_plan before the first segment; a chunk is cut at its planned segment's first keyframe and marked done
@@ -1795,7 +1798,7 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
         nonlocal frames
         run = 0
         for e in chunks:
-            if not e['done']:
+            if not e['done'] and not e.get('known'):   # 0.1.173: an evicted chunk keeps its frames
                 break
             run += e['frames']
             e['rec_end'] = run
@@ -1935,7 +1938,7 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                         k = plan[t]['seg_start']
                         continue
                     cur_v, cur_s, cur_a = [], [], []
-                holes = [p['n'] for p in plan if not chunks[p['n']]['done']]
+                holes = [p['n'] for p in plan if not chunks[p['n']]['done'] and not chunks[p['n']].get('known')]   # 0.1.173: evicted: on a seek only
                 if not holes or base is None:
                     break
                 reset_to(holes[0])
@@ -1959,6 +1962,10 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
                 window.wait_room(lambda: True)
                 if window.jump is not None and base is not None:
                     continue   # a seek came while waiting for room: handled at the top
+            if window is not None:   # 0.1.173: the chunk files stay within 100 MB before this segment is fetched
+                import chunks as _chunks
+                done_sizes = [_chunks._chunk_size(d, p['n']) for p in chunks if p['done']]
+                _chunks._room(chunks, chunks, d, window, on_evict, need=max(done_sizes or [0]), save=write_table)
             split.seg = k
             _t0 = time.time()
             WATCH['seg'], WATCH['nseg'] = k, nseg
@@ -2027,10 +2034,10 @@ def hls_chunks(plist, d, get, on_progress, on_cut, window=None, on_plan=None, sc
     recount()
     if not frames:
         raise ValueError('video: no frames')
-    write_table(d, chunks, True)
+    write_table(d, chunks, all(c['done'] for c in chunks))   # 0.1.173: an evicted chunk is not done: not complete
     # the same listing the sound-chunk path writes (the hls command checks it for the sound)
     with open(os.path.join(d, 'audio', 'index.json.part'), 'w') as f:
-        json.dump([{'file': c['file'], 'start_ms': c['start_ms'], 'dur_ms': c['dur_ms']} for c in chunks], f)
+        json.dump([{'file': c['file'], 'start_ms': c['start_ms'], 'dur_ms': c['dur_ms']} for c in chunks if c['done']], f)
     os.replace(os.path.join(d, 'audio', 'index.json.part'), os.path.join(d, 'audio', 'index.json'))
     return chunks, chunks[-1]['start_ms'] + chunks[-1]['dur_ms'], frames
 

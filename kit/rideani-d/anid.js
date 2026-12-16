@@ -30,10 +30,10 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.171';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.174';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-12-15';
+const BUILT = '2026-12-16';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
 const CAPS = ['health', 'proxy', 'library', 'clear_cache', 'subtitle'];
@@ -2563,6 +2563,11 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 if (this.scaling && this.scaling.n === Number(m.n)) { this.scaling.cancelled = true; try { this.scaling.proc.kill(); } catch (e) { /* done */ } }
             } else if (m.ev === 'plan') {   // 0.1.32: every chunk of the library video, planned from the playlist
                 this.onPlan(c, m);
+            } else if (m.ev === 'evict') {   // 0.1.173: the fetcher removed an old chunk (RAM limit): it is not done any more
+                const k = (c.chunks || []).find((x) => x.n === Number(m.n));
+                if (k) k.done = false;
+                c.allSplit = false;   // a chunk not done is not every chunk split
+                this.log('fetch: chunk ' + m.n + ' removed from RAM (limit), to fetch again when needed');
             } else if (m.ev === 'chunk') {   // 0.1.15: a sound chunk of a library video is ready
                 this.onChunk(c, m);
                 this.log('chunk ' + m.n + ': start ' + m.start_ms + ' ms, dur ' + m.dur_ms + ' ms, sound chunks done ' + ((c.chunks || []).filter((x) => x.done).length) + '/' + ((c.chunks || []).length));   // 0.1.166
@@ -2585,7 +2590,11 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                     this.sendState();
                 } else pct(60 * Number(m.got) / Math.max(1, Number(m.need)));
             }
-            else if (m.ev === 'progress') pct(Number(m.pct) || 0);   // 0.1.170: the index (1..8 %) and the first chunk's fetch (10..60 %)
+            else if (m.ev === 'progress') {   // 0.1.170: the index (1..8 %) and the first chunk's fetch (10..60 %); 0.1.172: while the next chunk is awaited, the buffering ring
+                const p = Math.max(0, Math.min(59, Math.round(Number(m.pct) || 0)));
+                if (this.isBuffering() && this.cur === c) { if (p > this.bufPct) { this.bufPct = p; this.sendState(); } }
+                else pct(p);
+            }
             else if (m.ev === 'audio') pct(0.7 * (Number(m.pct) || 0));
             else if (m.ev === 'video') {
                 this.fetchedMs = Number(m.ms) || 0;

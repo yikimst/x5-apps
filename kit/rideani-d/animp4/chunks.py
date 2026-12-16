@@ -25,6 +25,7 @@ from fractions import Fraction
 import mp4
 
 CHUNK_MS = 20000
+CACHE_MAX = 100 * 1024 * 1024   # 0.1.173: the chunk files on disk before the next chunk is fetched (the RAM is 250 MB)
 GAP_MAX = 512 * 1024          # two byte ranges closer than this are fetched as one Range request
 HDR = struct.Struct('<4sHHHHHxxI4s8x')   # MGYI: magic, version, w, h, fps num, fps den, count (offset 16), 4 bytes
 REC = struct.Struct('<IQIB')             # time ms, position in the chunk's video file, size, key
@@ -349,12 +350,77 @@ def build(ix, src, d, on_event=None):
     return chunks
 
 
+def _dir_bytes(d):
+    """0.1.173: the bytes of the chunk files (video/ and audio/) now on disk"""
+    total = 0
+    for sub in ('video', 'audio'):
+        for root, _, names in os.walk(os.path.join(d, sub)):
+            for nm in names:
+                try: total += os.path.getsize(os.path.join(root, nm))
+                except OSError: pass
+    return total
+
+
+def _chunk_files(d, n):
+    name = '%06d' % n
+    return [os.path.join(d, 'video', name + '.h264'), os.path.join(d, 'video', name + '.idx'),
+            os.path.join(d, 'audio', name + '.m4a')]
+
+
+def _chunk_size(d, n):
+    """0.1.173: the bytes of one chunk's files now on disk"""
+    t = 0
+    for f in _chunk_files(d, n):
+        try: t += os.path.getsize(f)
+        except OSError: pass
+    return t
+
+
+def _span_need(e):
+    """0.1.173: the bytes a chunk will take on disk, from its index (its video and sound byte ranges), with a margin for
+    the sample headers and the picture index"""
+    vb = max(o + z for o, z in zip(e['voff'], e['vsz'])) - min(e['voff'])
+    ab = (max(o + z for o, z in zip(e['aoff'], e['asz'])) - min(e['aoff'])) if e.get('aoff') else 0
+    return int((vb + ab) * 1.05) + 65536
+
+
+def _room(spans, chunks, d, window, on_event=None, need=0, save=None):
+    """0.1.173: the chunk files on disk, with the next chunk (need bytes), stay within CACHE_MAX (100 MB). While they would
+    not, a done chunk goes: the oldest one outside the playback window first; when every done chunk is inside it, the one
+    farthest from the play position, never the one playing. Its files are removed and it is not done any more; its frames
+    stay known, so the picture count after it is the same when it is fetched again. save(d, chunks, False) writes the table
+    (chunks.json's writer by default)."""
+    save = save or write_table
+    total = _dir_bytes(d)
+    while total + need > CACHE_MAX:
+        play = window.play
+        lo, hi = play - window.behind, play + window.ahead
+        done = [e for e in spans if chunks[e['n']]['done']]
+        far = [e for e in done if not (e['end_ms'] > lo and e['start_ms'] <= hi)]
+        if far:
+            e = min(far, key=lambda x: x['start_ms'])
+        else:
+            near = [e for e in done if not (e['start_ms'] <= play < e['end_ms'])]
+            if not near:
+                break
+            e = max(near, key=lambda x: abs((x['start_ms'] + x['end_ms']) / 2.0 - play))
+        n = e['n']
+        for f in _chunk_files(d, n):
+            try: os.remove(f)
+            except OSError: pass
+        total = _dir_bytes(d)
+        chunks[n].update({'done': False, 'known': True})
+        save(d, chunks, False)
+        if on_event:
+            on_event({'ev': 'evict', 'n': n})
+
+
 def _recount(chunks):
     """rec_end: the picture records up to each chunk's end, counted from the first chunk; only where every chunk before
     it is done (a window can fetch out of order). Returns the frames counted so far."""
     run = 0
     for e in chunks:
-        if not e['done']:
+        if not e['done'] and not e.get('known'):
             break
         run += e['frames']
         e['rec_end'] = run
@@ -410,6 +476,7 @@ def build_stream(ix, src, d, window, on_event=None, poll_s=0.5):
                     window.cv.wait(poll_s)
             continue
         e, c = spans[n], chunks[n]
+        _room(spans, chunks, d, window, on_event, need=_span_need(e))   # 0.1.173: room for this chunk first
         frames = get_chunk_ix(ix, src, e, d, prog=_prog(on_event, c['n']))
         c.update({'frames': frames, 'done': True})
         frames_total = _recount(chunks)
