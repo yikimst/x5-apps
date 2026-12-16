@@ -1691,3 +1691,8 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 플래시(SSD)에 아무것도 쓰지 않습니다. 라이브러리 항목의 playlist(`playlist-<n>.m3u8`)와 meta(`meta-<n>.json`)도 RAM 폴더 바로 아래에 씁니다(자막과 같은 방식). RAM 폴더가 없으면 재생하지 않습니다(`library: no RAM folder`).
 - `library.js`의 `prepare(id, dir)`와 `subtitle(id, dir)`는 dir이 없으면 아무것도 쓰지 않습니다.
 - 확인 안 됨: 차에서 재생과 자막이 나오는지.
+
+## 0.1.165
+
+- 자막 진단 로그를 더했습니다(동작은 그대로). `subtitle N: start`(RAM 폴더), `server ...`(서버가 보낸 자막 글자 수 또는 404), `file ..., N chars, cues K`(읽은 파일과 파싱된 큐 수, 첫 큐 또는 파일 앞 80자)를 로그에 남깁니다.
+- 확인 안 됨: 차에서 자막이 화면에 나오는지.

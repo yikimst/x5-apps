@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.164';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.165';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-15';
@@ -2330,10 +2330,23 @@ Daemon.prototype.subtitleCmd = async function (id) {
     try { n = libNo(id); } catch (e) { return this.emit({ ev: 'subtitle', id: id, cues: [], error: 'bad id' }); }
     // 0.1.163: the subtitle goes to the RAM folder of the video's chunks, as chunks.json does (flash when no RAM folder)
     const sdir = this.ram || null;
-    try { await this.lib().subtitle(n, sdir); } catch (e) { this.log('subtitle ' + n + ': ' + e.message); }
+    // 0.1.165: every step logged, so a report shows where the subtitle stopped
+    this.log('subtitle ' + n + ': start, ram ' + (sdir || 'NONE'));
+    let got = null, failed = false;
+    try { got = await this.lib().subtitle(n, sdir); } catch (e) { failed = true; this.log('subtitle ' + n + ': server error: ' + e.message); }
+    if (!failed) this.log('subtitle ' + n + ': server ' + (got === null ? 'has none (404)' : 'sent ' + String(got).length + ' chars'));
+    const file = sdir ? path.join(sdir, 'subtitle-' + n + '.srt') : null;
     let text = '';
-    try { text = this.ram ? fs.readFileSync(path.join(this.ram, 'subtitle-' + n + '.srt'), 'utf8') : ''; } catch (e) { text = ''; }
-    return this.emit({ ev: 'subtitle', id: id, cues: text ? parseSrt(text) : [] });
+    if (file) { try { text = fs.readFileSync(file, 'utf8'); } catch (e) { this.log('subtitle ' + n + ': read ' + file + ': ' + e.message); } }
+    const cues = text ? parseSrt(text) : [];
+    this.log('subtitle ' + n + ': file ' + (file || 'none') + ', ' + text.length + ' chars, cues ' + cues.length +
+        (cues.length ? ', first ' + JSON.stringify(cues[0]).slice(0, 120) : ', head ' + JSON.stringify(text.slice(0, 80))));
+    // 0.1.165: the RAM folder's entries that matter here, the cues' span and the playback clock, all in one line
+    let ramNames = [];
+    if (sdir) { try { ramNames = fs.readdirSync(sdir).filter((x) => /^(subtitle|playlist|meta)-/.test(x)); } catch (e) { ramNames = ['read error: ' + e.message]; } }
+    const span = cues.length ? 'span ' + cues[0][0] + '..' + cues[cues.length - 1][1] + ' ms' : 'no span';
+    this.log('subtitle ' + n + ': ram files ' + (ramNames.join(',') || 'none') + ', ' + span + ', clock ' + (this.elapsed || 0) + ' ms');
+    return this.emit({ ev: 'subtitle', id: id, cues: cues });
 };
 Daemon.prototype.libraryReady = async function (id) {
     const n = libNo(id);
