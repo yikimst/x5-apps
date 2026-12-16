@@ -55,6 +55,13 @@ const G = require('./kit/gauges');
 const QR = require('./kit/qr');
 const { t: translate, plural, dict, getLanguage } = require('./kit/i18n');   // one language: the build's (Korean)
 
+// 0.1.51: subtitle text = white, with a black outline around it (8 offsets), so it reads on any picture
+function subText(cv, t, x, y, size, font) {
+    const d = Math.max(2, Math.round(size / 18));
+    [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, -d], [-d, d], [d, d]].forEach(([dx, dy]) => cv.text(t, x + dx, y + dy, size, '#000000', font));
+    cv.text(t, x, y, size, '#ffffff', font);
+}
+
 function message(key, values) {
     return translate(key).replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
 }
@@ -1125,11 +1132,9 @@ mgu.run({
                 const size = 42, lh = 54, top = BOX.y + BOX.h - 60 - subLines.length * lh;   // 0.1.50: 42
                 subLines.forEach((ln, i) => {
                     const t = fit(cv, ln, size, BOX.w - 80, LIT);
-                    cv.text(t, BOX.x + Math.round((BOX.w - cv.textWidth(t, size, LIT)) / 2), top + size + i * lh, size, '#ffffff', LIT);
+                    subText(cv, t, BOX.x + Math.round((BOX.w - cv.textWidth(t, size, LIT)) / 2), top + size + i * lh, size, LIT);
                 });
             }
-            // 0.1.45 (debug): the subtitle count the app holds and the play position, top left of the picture
-            if (videoShown) cv.text('subs ' + (model.subs ? model.subs.length : 'none') + ' t=' + Math.round(model.elapsed || 0) + ' ms', BOX.x + 20, BOX.y + 40, 26, '#ffff00', LIT);
             const cx = BOX.x + BOX.w / 2, cy = BOX.y + BOX.h / 2 - 10, bot = BOX.y + BOX.h;
             // the title and channel over a scrim at the top
             if (model.title) {
@@ -1293,10 +1298,8 @@ mgu.run({
                 const top = pl.h - Math.round(60 * s) - subs.length * flh;
                 subs.forEach((ln, i) => {
                     const t = fit(cv, ln, fsz, SW * s - Math.round(80 * s), LIT);
-                    cv.text(t, Math.round((SW * s - cv.textWidth(t, fsz, LIT)) / 2), top + fsz + i * flh, fsz, '#ffffff', LIT);
+                    subText(cv, t, Math.round((SW * s - cv.textWidth(t, fsz, LIT)) / 2), top + fsz + i * flh, fsz, LIT);
                 });
-                // 0.1.46 (debug): the subtitle count and the play position, top left
-                cv.text('subs ' + (model.subs ? model.subs.length : 'none') + ' t=' + Math.round(model.elapsed || 0) + ' ms', Math.round(20 * s), Math.round(40 * s), Math.round(26 * s), '#ffff00', LIT);
             }
             if (!overlay() && !pod) {
                 cv.xf(); ovKeys().forEach((k) => tg(0, 0, SW, SH, wake, k, 0, k === 'ov:bar' ? turnSeek : undefined));
