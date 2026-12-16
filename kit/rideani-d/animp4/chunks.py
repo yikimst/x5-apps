@@ -15,6 +15,8 @@ so anidec and the daemon read them without change.
 
 No scaling here: the source is 480p already. Python 3.10+ (the car runs 3.12). No third-party packages."""
 
+import base64
+import bisect
 import json
 import os
 import struct
@@ -132,79 +134,188 @@ def write_m4a(dst, ts, stsd, durs, data_parts):
     os.replace(tmp, dst)
 
 
-def _fps(video):
-    n = len(video.samples)
-    f = Fraction(n * video.timescale, video.track['duration_ticks'] or 1).limit_denominator(1000)
-    return f.numerator, f.denominator
+def _read_table(d):
+    try:
+        with open(os.path.join(d, 'chunks.json')) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
-def get_chunk(video, src, entry, d):
-    """one planned chunk: its Range reads, then video/NNNNNN.h264 + .idx and audio/NNNNNN.m4a under d. Returns the
-    number of video frames written. Each file is written under a .part name and renamed when whole."""
-    name = '%06d' % entry['n']
-    vs = video.samples[entry['first']:entry['end']]
-    au = []
+def write_table(d, chunks, complete):
+    """chunks.json, atomically: the saved index keys stay; "complete" and "chunks" are set"""
+    p = os.path.join(d, 'chunks.json')
+    out = _read_table(d)
+    out['complete'], out['chunks'] = complete, chunks
+    os.makedirs(d, exist_ok=True)
+    with open(p + '.part', 'w') as f:
+        json.dump(_enc(out), f)
+    os.replace(p + '.part', p)
+
+
+def _enc(o):
+    if isinstance(o, bytes):
+        return {'__b': base64.b64encode(o).decode('ascii')}
+    if isinstance(o, dict):
+        return {k: _enc(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_enc(v) for v in o]
+    return o
+
+
+def _dec(o):
+    if isinstance(o, dict):
+        if set(o) == {'__b'}:
+            return base64.b64decode(o['__b'])
+        return {k: _dec(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_dec(v) for v in o]
+    return o
+
+
+def _fetch_span(src, offs, sizes):
+    """the bytes from the first sample to the end of the last one, in one Range request (the samples of a track are
+    not back to back: the other track's samples sit between them). Returns (start, bytes)."""
+    if not offs:
+        raise ChunkError('empty chunk')
+    start = min(offs)
+    end = max(o + z for o, z in zip(offs, sizes))
+    return start, src.read_at(start, end - start)
+
+
+def _runs(runs):
+    """[(count, value)] -> (first sample index of each run, value of each run)"""
+    starts, vals, pos = [], [], 0
+    for cnt, val in runs:
+        starts.append(pos)
+        vals.append(val)
+        pos += cnt
+    return starts, vals
+
+
+def _ct_at(starts, vals, i):
+    """the composition offset (ticks) of sample i; 0 past the table"""
+    k = bisect.bisect_right(starts, i) - 1
+    return vals[k] if k >= 0 else 0
+
+
+def make_index(video):
+    """the chunk index of a parsed MP4 (the only place the sample table is read): per chunk its frame range, its time
+    span, its video byte range and the frame sizes inside it, and its sound's byte range, sizes and durations.
+    Frame times come from the constant frame duration; the key flag comes from the NAL units (get_chunk_ix)."""
+    samples = video.samples
+    durs = {s['dur'] for s in samples}
+    if len(durs) != 1:
+        raise ChunkError('frame durations are not constant')
+    dur, ts = durs.pop(), video.timescale
+    ctts = [[int(c), int(v)] for c, v in video.track.get('ctts', [])]   # composition offsets: a few runs
+    starts, vals = _runs(ctts)
+    for i, s in enumerate(samples):
+        if s['pts_ms'] != (i * dur + _ct_at(starts, vals, i)) * 1000 // ts:
+            raise ChunkError('a presentation time does not follow the stored runs')
+    fn, fd = Fraction(len(samples) * ts, video.track['duration_ticks'] or 1).limit_denominator(1000).as_integer_ratio()
+    chunks = []
+    for e in plan(video):
+        vs = samples[e['first']:e['end']]
+        c = {'n': e['n'], 'first': e['first'], 'end': e['end'], 'start_ms': e['start_ms'], 'end_ms': e['end_ms'],
+             'dur_ms': e['dur_ms'], 'last': e['last'], 'voff': [s['offset'] for s in vs], 'vsz': [s['size'] for s in vs],
+             'video': 'video/%06d.h264' % e['n'], 'index': 'video/%06d.idx' % e['n'],
+             'audio': None, 'file': None, 'frames': 0, 'rec_end': 0, 'done': False}
+        if video.audio is not None:
+            stop = float('inf') if e['last'] else e['end_ms']
+            au = [s for s in video.audio['samples'] if e['start_ms'] <= s['dts_ms'] < stop]
+            adurs = [s['dur'] for s in au]
+            c.update({'audio': 'audio/%06d.m4a' % e['n'], 'file': '%06d.m4a' % e['n'],
+                      'aoff': [s['offset'] for s in au], 'asz': [s['size'] for s in au],
+                      'adur': adurs[0] if len(set(adurs)) == 1 else adurs})
+        chunks.append(c)
+    ix = {'timescale': ts, 'dur_ticks': dur, 'ctts': ctts, 'fps': [fn, fd], 'avc': video.avc, 'chunks': chunks, 'audio': None}
     if video.audio is not None:
-        # the last chunk takes the sound to its end: the sound can run past the picture's end by a frame or so
-        stop = float('inf') if entry['last'] else entry['end_ms']
-        au = [s for s in video.audio['samples'] if entry['start_ms'] <= s['dts_ms'] < stop]
-    blobs = fetch(src, [(s['offset'], s['size']) for s in vs] + [(s['offset'], s['size']) for s in au])
+        ix['audio'] = {'timescale': video.audio['timescale'], 'stsd': video.audio['stsd']}
+    return ix
 
+
+def save_index(d, ix):
+    """chunks.json: the index (ix['total'] is the source file's size) with every chunk's done state"""
+    os.makedirs(d, exist_ok=True)
+    out = dict(ix, complete=all(c['done'] for c in ix['chunks']))
+    p = os.path.join(d, 'chunks.json')
+    with open(p + '.part', 'w') as f:
+        json.dump(_enc(out), f)
+    os.replace(p + '.part', p)
+
+
+def load_index(d, total):
+    """the index saved by save_index, if it is for a file of this size; else None"""
+    t = _read_table(d)
+    if t.get('total') != total or 'chunks' not in t or 'avc' not in t:
+        return None
+    return _dec(t)
+
+
+def _has_idr(frame, nal_len):
+    """an IDR picture (NAL type 5) is in this access unit: a key frame"""
+    p = 0
+    while p + nal_len <= len(frame):
+        ln = int.from_bytes(frame[p:p + nal_len], 'big')
+        if p + nal_len < len(frame) and frame[p + nal_len] & 0x1f == 5:
+            return True
+        p += nal_len + ln
+    return False
+
+
+def get_chunk_ix(ix, src, e, d):
+    """one chunk from the index: its video byte range (one Range request), cut into frames by the stored sizes, and
+    its sound byte range cut by the stored sizes. Writes the same files as get_chunk. Returns the frame count."""
+    name = '%06d' % e['n']
+    avc = ix['avc']
+    base, data = _fetch_span(src, e['voff'], e['vsz'])
     h264, recs, pos = [], [], 0
-    for s in vs:
-        out = mp4.annexb(piece(blobs, s['offset'], s['size']), video.avc, s['key'])
-        recs.append(REC.pack(s['pts_ms'], pos, len(out), 1 if s['key'] else 0))
+    starts, vals = _runs(ix['ctts'])
+    for k, (o, sz) in enumerate(zip(e['voff'], e['vsz'])):
+        fb = data[o - base:o - base + sz]
+        key = _has_idr(fb, avc['nal_len'])
+        out = mp4.annexb(fb, avc, key)
+        g = e['first'] + k
+        pts = (g * ix['dur_ticks'] + _ct_at(starts, vals, g)) * 1000 // ix['timescale']
+        recs.append(REC.pack(pts, pos, len(out), 1 if key else 0))
         h264.append(out)
         pos += len(out)
     vpath = os.path.join(d, 'video', name + '.h264')
     with open(vpath + '.part', 'wb') as f:
         f.write(b''.join(h264))
     os.replace(vpath + '.part', vpath)
-    fn, fd = _fps(video)
+    fn, fd = ix['fps']
     ipath = os.path.join(d, 'video', name + '.idx')
     with open(ipath + '.part', 'wb') as f:
-        f.write(HDR.pack(b'MGYI', 1, video.avc['w'], video.avc['h'], fn, fd, len(recs), bytes(4)))
+        f.write(HDR.pack(b'MGYI', 1, avc['w'], avc['h'], fn, fd, len(recs), bytes(4)))
         f.write(b''.join(recs))
     os.replace(ipath + '.part', ipath)
 
-    if au:
-        parts = [piece(blobs, s['offset'], s['size']) for s in au]
-        write_m4a(os.path.join(d, 'audio', name + '.m4a'), video.audio['timescale'], video.audio['stsd'],
-                  [s['dur'] for s in au], parts)
-    return len(vs)
+    if e.get('aoff') is not None:
+        abase, adata = _fetch_span(src, e['aoff'], e['asz'])
+        parts = [adata[o - abase:o - abase + sz] for o, sz in zip(e['aoff'], e['asz'])]
+        durs = e['adur'] if isinstance(e['adur'], list) else [e['adur']] * len(e['asz'])
+        write_m4a(os.path.join(d, 'audio', name + '.m4a'), ix['audio']['timescale'], ix['audio']['stsd'], durs, parts)
+    return len(e['vsz'])
 
 
-def _entry(e, video):
-    has_audio = video.audio is not None
-    return {'n': e['n'], 'video': 'video/%06d.h264' % e['n'], 'index': 'video/%06d.idx' % e['n'],
-            'audio': 'audio/%06d.m4a' % e['n'] if has_audio else None,
-            'file': '%06d.m4a' % e['n'] if has_audio else None,
-            'start_ms': e['start_ms'], 'end_ms': e['end_ms'], 'dur_ms': e['dur_ms'],
-            'frames': 0, 'rec_end': 0, 'done': False}
-
-
-def write_table(d, chunks, complete):
-    """chunks.json, atomically: {"complete", "chunks": [...]}"""
-    p = os.path.join(d, 'chunks.json')
-    with open(p + '.part', 'w') as f:
-        json.dump({'complete': complete, 'chunks': chunks}, f)
-    os.replace(p + '.part', p)
-
-
-def build(video, src, d, on_event=None):
-    """the whole MP4 into chunk files under d. on_event(dict) for each step: plan, then chunk (as each is fetched).
-    Returns the chunk list."""
+def build(ix, src, d, on_event=None):
+    """the whole MP4 into chunk files under d from the index: each chunk fetched in order (done true), chunks.json
+    complete at the end. Chunks already done (a play before) are not fetched again. Returns the chunk list."""
     os.makedirs(os.path.join(d, 'video'), exist_ok=True)
     os.makedirs(os.path.join(d, 'audio'), exist_ok=True)
-    spans = plan(video)
-    chunks = [_entry(e, video) for e in spans]
+    chunks = ix['chunks']
     write_table(d, chunks, False)
     if on_event:
         on_event({'ev': 'plan', 'chunks': [dict(c) for c in chunks]})
     frames = 0
-    for e, c in zip(spans, chunks):
-        frames += get_chunk(video, src, e, d)
-        c.update({'frames': e['end'] - e['first'], 'rec_end': frames, 'done': True})
+    for c in chunks:
+        if not c['done']:
+            n = get_chunk_ix(ix, src, c, d)
+            c.update({'frames': n, 'done': True})
+        frames += c['frames']
+        c['rec_end'] = frames
         write_table(d, chunks, False)
         if on_event:
             on_event({'ev': 'chunk', 'n': c['n'], 'start_ms': c['start_ms'], 'dur_ms': c['dur_ms'],
@@ -245,15 +356,15 @@ def _pick(spans, chunks, play, ahead, behind):
     return None
 
 
-def build_stream(video, src, d, window, on_event=None, poll_s=0.5):
+def build_stream(ix, src, d, window, on_event=None, poll_s=0.5):
     """build, but only the chunks the playback needs: window is anifetch's Window (play, fetched, ahead, behind, jump,
     gone, cv). A chunk is fetched when it overlaps [play - behind, play + ahead]; a seek (window.take_jump) fetches the chunk
     holding that time at once, even beyond the window. Waits on window.cv while nothing is needed. Ends when every
     chunk is done or stdin is gone. Returns the chunk list (complete only when every chunk is done)."""
     os.makedirs(os.path.join(d, 'video'), exist_ok=True)
     os.makedirs(os.path.join(d, 'audio'), exist_ok=True)
-    spans = plan(video)
-    chunks = [_entry(e, video) for e in spans]
+    chunks = ix['chunks']
+    spans = chunks
     write_table(d, chunks, False)
     if on_event:
         on_event({'ev': 'plan', 'chunks': [dict(c) for c in chunks]})
@@ -274,7 +385,7 @@ def build_stream(video, src, d, window, on_event=None, poll_s=0.5):
                     window.cv.wait(poll_s)
             continue
         e, c = spans[n], chunks[n]
-        frames = get_chunk(video, src, e, d)
+        frames = get_chunk_ix(ix, src, e, d)
         c.update({'frames': frames, 'done': True})
         frames_total = _recount(chunks)
         window.fetched = max([x['end_ms'] for x in spans if chunks[x['n']]['done']] or [0])

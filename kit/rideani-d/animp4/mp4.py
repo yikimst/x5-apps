@@ -125,7 +125,7 @@ def _track(read_at, mdia, stbl, handler):
     samples = _samples(stts, ctts, stsc, sizes, offsets, keys, timescale)
     total = sum(smp['dur'] for smp in samples)
     return {'timescale': timescale, 'handler': handler, 'desc': desc, 'samples': samples,
-            'stsd': stsd_raw, 'duration_ticks': total}
+            'stsd': stsd_raw, 'duration_ticks': total, 'ctts': ctts}
 
 
 def _avc_config(read_at, stsd):
@@ -283,15 +283,16 @@ def _samples(stts, ctts, stsc, sizes, offsets, keys, timescale):
     """the sample table: for each sample in decode order, its file offset, size, decode and presentation time (ms)
     and whether it is a keyframe"""
     out = []
+    keys = set(keys)   # a set: 'i in keys' per sample was a scan of the whole list (O(n^2) on a long film)
     # the sample-to-chunk runs: chunk i (1-based) holds samples_per_chunk of the run it falls in
     s = 0
     runs = stsc
+    r = 0   # runs are in chunk order: the run of chunk_no moves forward, never back (a scan per chunk was O(n^2))
     for ci, chunk_off in enumerate(offsets):
         chunk_no = ci + 1
-        per = 0
-        for j, (first, spc, _) in enumerate(runs):
-            if chunk_no >= first:
-                per = spc
+        while r + 1 < len(runs) and chunk_no >= runs[r + 1][0]:
+            r += 1
+        per = runs[r][1] if runs and chunk_no >= runs[r][0] else 0
         off = chunk_off
         for _ in range(per):
             if s >= len(sizes):

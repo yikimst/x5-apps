@@ -1666,3 +1666,12 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - mp4 가져오기: 차에 설치되는 animp4 파일을 `animp4/source2.py`로 바꿨습니다(kit/animp4/source.py 0.2.8과 같은 내용). `animp4.py`와 `anifetch.py`의 import와 `component.json`의 files 항목도 같이 바꿨습니다.
 - 옛 `animp4/source.py`(urllib 경로, 0.2.3)는 삭제했습니다. 차에서 urlopen 오류가 나던 파일입니다.
 - 확인 안 됨: 차에서 mp4 재생이 되는지.
+
+## 0.1.161
+
+- mp4 인덱스: 재생 시작 때 moov를 한 번만 읽어 `chunks.json`을 만듭니다. 청크마다 시작·끝 바이트, 프레임 번호, 재생 시간(fps는 파일에서 읽음)과 프레임별 오프셋·크기를 담습니다. 샘플 전체 목록은 담지 않습니다.
+- 다음 재생부터는 `chunks.json`을 재사용해 moov를 다시 받지 않습니다. 파일 크기(total)가 같을 때만 재사용합니다.
+- `animp4/mp4.py`: 샘플 계산의 O(n²) 스캔을 포인터 방식으로 바꿔 moov 파싱 시간을 줄였습니다(로컬 실측 14.4초 → 0.65초, 샘플 목록 동일).
+- 로컬 검증: 실제 KonoSuba 파일(68청크)을 Range 서버로 빌드해 옛 코드 결과와 파일 바이트가 모두 같았습니다. 재시작은 요청 1회, 스트림 pos/seek 청크 순서(0, 28·29, 57)도 맞았습니다.
+- 확인 안 됨: 차에서 mp4 재생이 끝까지 되는지.
+

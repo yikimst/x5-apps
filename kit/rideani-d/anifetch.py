@@ -1150,12 +1150,18 @@ def mp4(a):
 
     try:
         src = source.HttpSource(a.url, headers={'X-Api-Token': token} if token else {})
-        video = animp4.Video(src)
         out = a.chunk_dir or a.dir
+        # the chunk index (chunks.json) is made once per file from the moov; a later play reads it back
+        ix = chunks.load_index(out, src.total)
+        if ix is None:
+            video = animp4.Video(src)
+            ix = chunks.make_index(video)
+            ix['total'] = src.total
+            chunks.save_index(out, ix)
         if window is not None:
-            cs = chunks.build_stream(video, src, out, window, on_event=on_event)
+            cs = chunks.build_stream(ix, src, out, window, on_event=on_event)
         else:
-            cs = chunks.build(video, src, out, on_event=on_event)
+            cs = chunks.build(ix, src, out, on_event=on_event)
     except Exception as e:  # noqa: BLE001 - every failure ends the job with its text
         fail('mp4: ' + (str(e) or type(e).__name__))
     if not all(c['done'] for c in cs):
