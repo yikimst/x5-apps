@@ -174,24 +174,33 @@ def _dec(o):
     return o
 
 
-PIECE = 256 * 1024   # 0.1.171: a span is read in pieces of this size (each one a range; progress after each)
+PIECE = 256 * 1024
+FETCH_PARALLEL = 4   # 0.1.176: pieces asked at once (the answers are joined in order)   # 0.1.171: a span is read in pieces of this size (each one a range; progress after each)
 
 
 def _fetch_span(src, offs, sizes, on_piece=None):
     """the bytes from the first sample to the end of the last one (the samples of a track are not back to back: the other
-    track's samples sit between them), read in PIECE-sized ranges. on_piece(got): the bytes so far, after each piece.
+    track's samples sit between them), read in PIECE-sized ranges, FETCH_PARALLEL at a time (0.1.176: the source's
+    read_many when it has one). on_piece(got): the bytes so far, after each piece.
     Returns (start, bytes)."""
     if not offs:
         raise ChunkError('empty chunk')
     start = min(offs)
     end = max(o + z for o, z in zip(offs, sizes))
-    parts, pos = [], start
+    pieces, pos = [], start
     while pos < end:
         k = min(PIECE, end - pos)
-        parts.append(src.read_at(pos, k))
+        pieces.append((pos, k))
         pos += k
-        if on_piece:
-            on_piece(pos - start)
+    parts = []
+    for i in range(0, len(pieces), FETCH_PARALLEL):
+        batch = pieces[i:i + FETCH_PARALLEL]
+        many = getattr(src, 'read_many', None)
+        got = many(batch) if many else [src.read_at(o, k) for o, k in batch]
+        for (o, k), data in zip(batch, got):
+            parts.append(data)
+            if on_piece:
+                on_piece(o + k - start)
     return start, b''.join(parts)
 
 

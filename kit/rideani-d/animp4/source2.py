@@ -33,11 +33,44 @@ class _Helper:
         self.cmd = cmd
         self.p = None
         self.seq = 0
+        self.rbuf = b''   # 0.1.176: the bytes read past the last answer (several answers can come in one read)
 
-    def request(self, req, timeout):
+    def _spawn(self):
         if self.p is None or self.p.poll() is not None:
             self.close()
             self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+            self.rbuf = b''
+
+    def request_many(self, reqs, timeout):
+        """0.1.176: several requests at once; their answers come back by id (the helper runs them in parallel).
+        Returns the answers in the order of reqs. Raises _Retryable when the helper fails or a answer is missing."""
+        self._spawn()
+        ids = []
+        try:
+            for req in reqs:
+                self.seq += 1
+                ids.append(self.seq)
+                data = memoryview((json.dumps(dict(req, id=self.seq)) + '\n').encode('utf-8'))
+                while data:
+                    data = data[self.p.stdin.write(data):]
+            got = {}
+            while len(got) < len(ids):
+                ans = self._read_line(timeout)
+                if ans is None:
+                    raise _Retryable('fetch helper: no answer in %d s' % timeout)
+                if ans.get('id') not in ids:
+                    raise _Retryable('fetch helper: answer %s for requests %s' % (ans.get('id'), ids))
+                got[ans['id']] = ans
+        except (OSError, ValueError) as e:
+            self.close()
+            raise _Retryable('fetch helper: %s' % e)
+        except _Retryable:
+            self.close()
+            raise
+        return [got[i] for i in ids]
+
+    def request(self, req, timeout):
+        self._spawn()
         self.seq += 1
         rid = self.seq
         try:
@@ -58,22 +91,23 @@ class _Helper:
 
     def _read_line(self, timeout):
         fd = self.p.stdout.fileno()
-        buf = b''
         deadline = time.monotonic() + timeout
         while True:
+            i = self.rbuf.find(b'\n')
+            if i >= 0:
+                line, self.rbuf = self.rbuf[:i], self.rbuf[i + 1:]
+                return json.loads(line.decode('utf-8'))
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([fd], [], [], left)[0]:
                 return None
-            got = os.read(fd, 65536)
+            got = os.read(fd, 262144)
             if not got:
                 raise OSError('fetch helper closed its output')
-            buf += got
-            i = buf.find(b'\n')
-            if i >= 0:
-                return json.loads(buf[:i].decode('utf-8'))
+            self.rbuf += got
 
     def close(self):
         p, self.p = self.p, None
+        self.rbuf = b''
         if p is None:
             return
         try:
@@ -153,6 +187,31 @@ class HttpSource:
         if len(data) != n:
             raise _Retryable('range %d+%d: got %d bytes' % (off, n, len(data)))
         return data
+
+    def read_many(self, ranges):
+        """0.1.176: several ranges [(off, n)] at once through the helper (in parallel). A range that fails is read again
+        one by one with read_at (its own retries). Returns the bytes in the order of ranges."""
+        cmd = json.loads(os.environ.get('MGU_ANI_FETCH_CMD') or '[]')
+        if not cmd or cmd[-1] != '--fetch':
+            return [self.read_at(off, n) for off, n in ranges]
+        reqs = []
+        for off, n in ranges:
+            headers = dict(self.headers)
+            headers['Range'] = 'bytes=%d-%d' % (off, off + n - 1)
+            reqs.append({'method': 'GET', 'url': self.url, 'headers': headers, 'timeoutMs': int(self.timeout * 1000), 'binary': True})
+        try:
+            infos = _helper_for(cmd[:-1] + ['--fetch-serve']).request_many(reqs, self.timeout + 10)
+        except _Retryable:
+            infos = [None] * len(ranges)
+        out = []
+        for (off, n), info in zip(ranges, infos):
+            data = None
+            if info is not None and 'error' not in info and int(info.get('status', 0)) == 206:
+                data = base64.b64decode(info['body'])
+                if len(data) != n:
+                    data = None
+            out.append(data if data is not None else self.read_at(off, n))
+        return out
 
     def read_at(self, off, n):
         if n <= 0:

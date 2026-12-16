@@ -1762,3 +1762,11 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 개발 PC 테스트 (127.0.0.1 Range 서버, 샘플 MP4): 지속 헬퍼 응답 바이트가 원본과 같음, 4개 Range 0.11 s (한 번짜리 헬퍼 0.64 s), 청크 하나를 조각으로 받은 결과 파일이 파일 원본 기준과 바이트 단위로 같음, 진행률 0→1.
 - 확인 안 됨: 차(Node v8.16.2)에서 요청당 시간이 얼마나 줄었는지, 그리고 조각 크기 256 KB가 적당한지. 차 로그로 확인할 것.
 
+## 0.1.176: 256 KB 조각 Range 요청을 동시에 보낸다
+
+- 배경: 0.1.171 이후 조각 요청은 헬퍼(`anid.js --fetch-serve`)가 한 번에 하나씩 처리해서, 조각마다 왕복 지연이 그대로 쌓였다. 진행률을 보이려고 256 KB 단위는 유지한다.
+- `anid.js --fetch-serve`: 최대 `FETCH_INFLIGHT`(4)개를 동시에 처리한다. 응답은 요청 `id`로 돌아오므로 순서가 바뀌어도 된다. keep-alive 연결은 그대로 유지한다.
+- `animp4/source2.py`: `_Helper.request_many()`가 여러 요청을 한꺼번에 보내고 `id`로 응답을 맞춘다. 한 번의 read에 여러 줄이 들어와도 남은 바이트를 `rbuf`에 보관한다(이전에는 첫 줄 뒤를 버렸다). `HttpSource.read_many()`는 조각마다 206과 길이를 확인하고, 실패한 조각만 `read_at`(재시도 포함)으로 다시 읽는다.
+- `animp4/chunks.py`: `_fetch_span`은 `FETCH_PARALLEL`(4)개 조각 단위로 읽고, 조각이 들어올 때마다 `on_piece`를 부른다. 진행률 갱신 단위는 256 KB 그대로지만 배치 안의 조각은 한꺼번에 도착한다. FileSource 경로는 바뀌지 않는다.
+- 확인된 것: `node --check anid.js`, `py_compile` 통과.
+- 확인 안 된 것: 차에서 실제 지연 개선 폭(로그로 청크당 시간 비교 필요), 서버가 동시 Range를 제대로 처리하는지(ani-downloader는 `enableRangeProcessing`으로 동시 요청 처리 가능하나 디스크 I/O 부하는 미측정), Node 8.16.2에서의 동작(`process.stdout.write` 콜백과 keep-alive 동시 소켓 수).

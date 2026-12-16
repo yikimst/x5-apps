@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.175';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.176';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -3368,26 +3368,29 @@ if (require.main === module && process.argv[2] === '--someip-gen') {
     });
 } else if (require.main === module && process.argv[2] === '--fetch-serve') {
     // 0.1.171: the fetch helper kept alive for one fetch job. One JSON request per line on stdin; one JSON answer per line
-    // on stdout, with the request's id. Requests run one at a time; the keep-alive connections stay open between them
+    // on stdout, with the request's id. 0.1.176: up to FETCH_INFLIGHT requests run at once; the keep-alive connections stay open between them
     // (no new helper process and no new TLS handshake for each range). Ends when stdin ends and the last answer is out.
     const agents = { http: new (require('http').Agent)({ keepAlive: true }), https: new https.Agent({ keepAlive: true }) };
     const lookup = uplinkLookup(), via = proxy.fromEnv();
     const queue = [];
-    let buf = '', busy = false, ended = false;
+    let buf = '', inflight = 0, ended = false;
+    const FETCH_INFLIGHT = 4;   // 0.1.176: requests in flight at once (their answers come back by id, in any order)
     const reply = (o, after) => process.stdout.write(JSON.stringify(o) + '\n', after);
     const next = () => {
-        if (busy) return;
-        if (!queue.length) { if (ended) process.exit(0); return; }
-        busy = true;
-        const free = () => { busy = false; next(); };
+        while (inflight < FETCH_INFLIGHT && queue.length) serve(queue.shift());
+        if (ended && !queue.length && !inflight) process.exit(0);   // the last answer is out (its write callback ran)
+    };
+    const serve = (line) => {
+        inflight++;
+        const done = () => { inflight--; next(); };
         let q = null;
-        try { q = JSON.parse(queue.shift()); } catch (e) { q = null; }
-        if (!q) return reply({ id: null, error: 'bad request' }, free);
+        try { q = JSON.parse(line); } catch (e) { q = null; }
+        if (!q) return reply({ id: null, error: 'bad request' }, done);
         const bin = !!q.binary;
         httpRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, lookup, via, bin, via ? null : agents).then(function (r) {
             const o = { id: q.id, status: r.status, range: r.range || '', body: bin ? Buffer.from(r.body).toString('base64') : r.body };
-            return reply(o, free);
-        }, (e) => reply({ id: q.id, error: e.message }, free));
+            return reply(o, done);
+        }, (e) => reply({ id: q.id, error: e.message }, done));
     };
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (d) => {
