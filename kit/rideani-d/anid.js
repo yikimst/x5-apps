@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.169';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.171';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-15';
@@ -430,7 +430,7 @@ const TV_UA = 'Mozilla/5.0 (Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like G
 
 // method, url, headers, body (JSON or null) -> {status, body (utf8)}; no redirects (none seen on these URLs).
 // via (proxy.js fromEnv's): the TLS goes through its tunnel, the name looked up there; { error } fails every request
-function httpRequest(method, url, headers, body, timeoutMs, lookup, via, binary) {
+function httpRequest(method, url, headers, body, timeoutMs, lookup, via, binary, agents) {
     return new Promise(function (resolve, reject) {
         const u = require('url').parse(url);
         const data = body ? Buffer.from(JSON.stringify(body)) : null;
@@ -446,6 +446,7 @@ function httpRequest(method, url, headers, body, timeoutMs, lookup, via, binary)
             // a custom connection has no agent to give the default port: Host would say :80 (istt1899's fork found it)
             const o = { hostname: u.hostname, port: u.port, path: u.path, method: method, headers: h, lookup: lookup };
             if (cc) Object.assign(o, { port: Number(u.port) || 443, defaultPort: 443, createConnection: cc });
+            else if (agents) o.agent = loop ? agents.http : agents.https;   // 0.1.171: the fetch helper kept alive reuses its connection
             req = (loop ? require('http') : https).request(o, function (res) {
                 const chunks = [];
                 res.on('data', function (c) {
@@ -2506,6 +2507,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             p = Math.min(99, Math.max(this.pct, Math.round(p)));
             if (p !== this.pct && this.state === 'preparing') { this.pct = p; this.sendState(); }
         };
+        pct(1);   // 0.1.170: the loading ring shows progress from the start (the index comes first)
         let gateMsg = '';
         const check = () => {
             // 0.1.166: why the start waits, logged each time the answer changes (stream: the position it starts from)
@@ -2583,6 +2585,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                     this.sendState();
                 } else pct(60 * Number(m.got) / Math.max(1, Number(m.need)));
             }
+            else if (m.ev === 'progress') pct(Number(m.pct) || 0);   // 0.1.170: the index (1..8 %) and the first chunk's fetch (10..60 %)
             else if (m.ev === 'audio') pct(0.7 * (Number(m.pct) || 0));
             else if (m.ev === 'video') {
                 this.fetchedMs = Number(m.ms) || 0;
@@ -3353,6 +3356,41 @@ if (require.main === module && process.argv[2] === '--someip-gen') {
             return out(bin ? { status: r.status, body: Buffer.from(r.body).toString('base64'), range: r.range || '' } : r);
         }, (e) => out({ error: e.message }));
     });
+} else if (require.main === module && process.argv[2] === '--fetch-serve') {
+    // 0.1.171: the fetch helper kept alive for one fetch job. One JSON request per line on stdin; one JSON answer per line
+    // on stdout, with the request's id. Requests run one at a time; the keep-alive connections stay open between them
+    // (no new helper process and no new TLS handshake for each range). Ends when stdin ends and the last answer is out.
+    const agents = { http: new (require('http').Agent)({ keepAlive: true }), https: new https.Agent({ keepAlive: true }) };
+    const lookup = uplinkLookup(), via = proxy.fromEnv();
+    const queue = [];
+    let buf = '', busy = false, ended = false;
+    const reply = (o, after) => process.stdout.write(JSON.stringify(o) + '\n', after);
+    const next = () => {
+        if (busy) return;
+        if (!queue.length) { if (ended) process.exit(0); return; }
+        busy = true;
+        const free = () => { busy = false; next(); };
+        let q = null;
+        try { q = JSON.parse(queue.shift()); } catch (e) { q = null; }
+        if (!q) return reply({ id: null, error: 'bad request' }, free);
+        const bin = !!q.binary;
+        httpRequest(q.method, q.url, q.headers, q.body, q.timeoutMs, lookup, via, bin, via ? null : agents).then(function (r) {
+            const o = { id: q.id, status: r.status, range: r.range || '', body: bin ? Buffer.from(r.body).toString('base64') : r.body };
+            return reply(o, free);
+        }, (e) => reply({ id: q.id, error: e.message }, free));
+    };
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (line) queue.push(line);
+        }
+        next();
+    });
+    process.stdin.on('end', () => { ended = true; next(); });
 } else if (require.main === module) {
     const d = new Daemon();
     process.on('uncaughtException', (e) => d.fault(e));

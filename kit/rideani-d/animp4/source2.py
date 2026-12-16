@@ -1,8 +1,10 @@
 """animp4 0.2.8: the Range requests go through the library's fetch helper (anid.js --fetch, the same path as the list), set by the daemon in MGU_ANI_FETCH_CMD."""
 
+import atexit
 import base64
 import json
 import os
+import select
 import subprocess
 import time
 import urllib.error
@@ -23,6 +25,81 @@ class _Retryable(SourceError):
     pass
 
 
+class _Helper:
+    """the fetch helper kept alive for this process (0.1.171, anid.js --fetch-serve): one JSON request per line on its
+    stdin, one answer per line on its stdout. Started at the first range, started again after it dies."""
+
+    def __init__(self, cmd):
+        self.cmd = cmd
+        self.p = None
+        self.seq = 0
+
+    def request(self, req, timeout):
+        if self.p is None or self.p.poll() is not None:
+            self.close()
+            self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.seq += 1
+        rid = self.seq
+        try:
+            data = memoryview((json.dumps(dict(req, id=rid)) + '\n').encode('utf-8'))
+            while data:
+                data = data[self.p.stdin.write(data):]
+            ans = self._read_line(timeout)
+        except (OSError, ValueError) as e:
+            self.close()
+            raise _Retryable('fetch helper: %s' % e)
+        if ans is None:
+            self.close()
+            raise _Retryable('fetch helper: no answer in %d s' % timeout)
+        if ans.get('id') != rid:
+            self.close()
+            raise _Retryable('fetch helper: answer %s for request %d' % (ans.get('id'), rid))
+        return ans
+
+    def _read_line(self, timeout):
+        fd = self.p.stdout.fileno()
+        buf = b''
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([fd], [], [], left)[0]:
+                return None
+            got = os.read(fd, 65536)
+            if not got:
+                raise OSError('fetch helper closed its output')
+            buf += got
+            i = buf.find(b'\n')
+            if i >= 0:
+                return json.loads(buf[:i].decode('utf-8'))
+
+    def close(self):
+        p, self.p = self.p, None
+        if p is None:
+            return
+        try:
+            p.stdin.close()
+            p.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            p.kill()
+            p.wait()
+
+
+_helpers = {}
+
+
+def _helper_for(cmd):
+    key = json.dumps(cmd)
+    if key not in _helpers:
+        _helpers[key] = _Helper(cmd)
+    return _helpers[key]
+
+
+@atexit.register
+def _close_helpers():
+    for h in _helpers.values():
+        h.close()
+
+
 class HttpSource:
     TRIES = 3
     BACKOFF = (1, 3)   # seconds before the 2nd and 3rd try (hls: HLS_BACKOFF)
@@ -41,16 +118,19 @@ class HttpSource:
         headers = dict(self.headers)
         headers['Range'] = 'bytes=%d-%d' % (off, off + n - 1)
         req = {'method': 'GET', 'url': self.url, 'headers': headers, 'timeoutMs': int(self.timeout * 1000), 'binary': True}
-        try:
-            p = subprocess.run(cmd, input=json.dumps(req).encode('utf-8'), capture_output=True, timeout=self.timeout + 10)
-        except subprocess.TimeoutExpired:
-            raise _Retryable('range %d+%d: timeout' % (off, n))
-        except OSError as e:
-            raise SourceError('fetch helper: %s' % e)
-        try:
-            info = json.loads(p.stdout.decode('utf-8'))
-        except ValueError:
-            raise _Retryable('range %d+%d: no answer from the fetch helper' % (off, n))
+        if cmd[-1] == '--fetch':   # 0.1.171: the same helper kept alive (no new process and connection per range)
+            info = _helper_for(cmd[:-1] + ['--fetch-serve']).request(req, self.timeout + 10)
+        else:
+            try:
+                p = subprocess.run(cmd, input=json.dumps(req).encode('utf-8'), capture_output=True, timeout=self.timeout + 10)
+            except subprocess.TimeoutExpired:
+                raise _Retryable('range %d+%d: timeout' % (off, n))
+            except OSError as e:
+                raise SourceError('fetch helper: %s' % e)
+            try:
+                info = json.loads(p.stdout.decode('utf-8'))
+            except ValueError:
+                raise _Retryable('range %d+%d: no answer from the fetch helper' % (off, n))
         if 'error' in info:
             raise _Retryable('range %d+%d: %s' % (off, n, info['error']))
         return int(info['status']), info.get('range', ''), base64.b64decode(info['body'])

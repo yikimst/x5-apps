@@ -1157,6 +1157,9 @@ def mp4(a):
         emit(ev='meta', title=meta['title'], duration_s=duration_s, chapters=[])
 
     def on_event(e):
+        if e['ev'] == 'progress':   # 0.1.170: the chunk's fetch (its share of the bytes): 10..60 % of the loading ring
+            emit(ev='progress', pct=round(10 + 50 * float(e['frac']), 1))
+            return
         if e['ev'] == 'plan':
             cs = e['chunks']
             plan_by_n.update({c['n']: c for c in cs})
@@ -1190,6 +1193,7 @@ def mp4(a):
         threading.Thread(target=drain, daemon=True).start()
 
     try:
+        emit(ev='progress', pct=1)   # 0.1.170: the loading ring moves from the start (index, then the chunks)
         src = source.HttpSource(a.url, headers={'X-Api-Token': token} if token else {})
         out = a.chunk_dir or a.dir
         # the chunk index (chunks.json) is made once per file from the moov; a later play reads it back
@@ -1198,6 +1202,7 @@ def mp4(a):
         if ix is None and fetch_server_index(a.url, out, src.total, token):
             ix = chunks.load_index(out, src.total)
         if ix is None:
+            emit(ev='progress', pct=4)
             video = animp4.Video(src)
             t1 = time.monotonic()
             ix = chunks.make_index(video)
@@ -1209,6 +1214,7 @@ def mp4(a):
                  % (len(ix['chunks']), t1 - t0, t2 - t1, t3 - t2, t3 - t0))
         else:
             emit(ev='note', msg='mp4 chunks.json reused: %d chunks, load %.3f s' % (len(ix['chunks']), time.monotonic() - t0))
+        emit(ev='progress', pct=8)
         if window is not None:
             cs = chunks.build_stream(ix, src, out, window, on_event=on_event)
         else:

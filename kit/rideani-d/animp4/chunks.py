@@ -173,14 +173,25 @@ def _dec(o):
     return o
 
 
-def _fetch_span(src, offs, sizes):
-    """the bytes from the first sample to the end of the last one, in one Range request (the samples of a track are
-    not back to back: the other track's samples sit between them). Returns (start, bytes)."""
+PIECE = 256 * 1024   # 0.1.171: a span is read in pieces of this size (each one a range; progress after each)
+
+
+def _fetch_span(src, offs, sizes, on_piece=None):
+    """the bytes from the first sample to the end of the last one (the samples of a track are not back to back: the other
+    track's samples sit between them), read in PIECE-sized ranges. on_piece(got): the bytes so far, after each piece.
+    Returns (start, bytes)."""
     if not offs:
         raise ChunkError('empty chunk')
     start = min(offs)
     end = max(o + z for o, z in zip(offs, sizes))
-    return start, src.read_at(start, end - start)
+    parts, pos = [], start
+    while pos < end:
+        k = min(PIECE, end - pos)
+        parts.append(src.read_at(pos, k))
+        pos += k
+        if on_piece:
+            on_piece(pos - start)
+    return start, b''.join(parts)
 
 
 def _runs(runs):
@@ -264,12 +275,17 @@ def _has_idr(frame, nal_len):
     return False
 
 
-def get_chunk_ix(ix, src, e, d):
+def get_chunk_ix(ix, src, e, d, prog=None):
     """one chunk from the index: its video byte range (one Range request), cut into frames by the stored sizes, and
-    its sound byte range cut by the stored sizes. Writes the same files as get_chunk. Returns the frame count."""
+    its sound byte range cut by the stored sizes. Writes the same files as get_chunk. Returns the frame count.
+    prog(frac), when given: 0 as the fetch starts, the video share of the bytes once the picture is in, 1 at the end."""
     name = '%06d' % e['n']
     avc = ix['avc']
-    base, data = _fetch_span(src, e['voff'], e['vsz'])
+    vb = max(o + z for o, z in zip(e['voff'], e['vsz'])) - min(e['voff'])
+    ab = (max(o + z for o, z in zip(e['aoff'], e['asz'])) - min(e['aoff'])) if e.get('aoff') else 0
+    total = max(1, vb + ab)
+    if prog: prog(0.0)
+    base, data = _fetch_span(src, e['voff'], e['vsz'], on_piece=(lambda got: prog(got / total)) if prog else None)
     h264, recs, pos = [], [], 0
     starts, vals = _runs(ix['ctts'])
     for k, (o, sz) in enumerate(zip(e['voff'], e['vsz'])):
@@ -291,13 +307,22 @@ def get_chunk_ix(ix, src, e, d):
         f.write(HDR.pack(b'MGYI', 1, avc['w'], avc['h'], fn, fd, len(recs), bytes(4)))
         f.write(b''.join(recs))
     os.replace(ipath + '.part', ipath)
+    if prog: prog(vb / total)
 
     if e.get('aoff') is not None:
-        abase, adata = _fetch_span(src, e['aoff'], e['asz'])
+        abase, adata = _fetch_span(src, e['aoff'], e['asz'], on_piece=(lambda got: prog((vb + got) / total)) if prog else None)
         parts = [adata[o - abase:o - abase + sz] for o, sz in zip(e['aoff'], e['asz'])]
         durs = e['adur'] if isinstance(e['adur'], list) else [e['adur']] * len(e['asz'])
         write_m4a(os.path.join(d, 'audio', name + '.m4a'), ix['audio']['timescale'], ix['audio']['stsd'], durs, parts)
+    if prog: prog(1.0)
     return len(e['vsz'])
+
+
+def _prog(on_event, n):
+    """the progress of chunk n's fetch for on_event: {'ev': 'progress', 'n', 'frac'} (None when nobody listens)"""
+    if not on_event:
+        return None
+    return lambda frac: on_event({'ev': 'progress', 'n': n, 'frac': frac})
 
 
 def build(ix, src, d, on_event=None):
@@ -312,7 +337,7 @@ def build(ix, src, d, on_event=None):
     frames = 0
     for c in chunks:
         if not c['done']:
-            n = get_chunk_ix(ix, src, c, d)
+            n = get_chunk_ix(ix, src, c, d, prog=_prog(on_event, c['n']))
             c.update({'frames': n, 'done': True})
         frames += c['frames']
         c['rec_end'] = frames
@@ -385,7 +410,7 @@ def build_stream(ix, src, d, window, on_event=None, poll_s=0.5):
                     window.cv.wait(poll_s)
             continue
         e, c = spans[n], chunks[n]
-        frames = get_chunk_ix(ix, src, e, d)
+        frames = get_chunk_ix(ix, src, e, d, prog=_prog(on_event, c['n']))
         c.update({'frames': frames, 'done': True})
         frames_total = _recount(chunks)
         window.fetched = max([x['end_ms'] for x in spans if chunks[x['n']]['done']] or [0])
