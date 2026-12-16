@@ -206,13 +206,16 @@ Library.prototype.item = function (id) {
 
 // 0.1.151: the item's subtitle (SRT text) from the server, kept as stateDir/library/<n>/subtitle.srt; null when the
 // server has none (404). A failure other than 404 throws; the kept copy stays as it was.
-Library.prototype.subtitle = function (id) {
+Library.prototype.subtitle = function (id, dir) {
     let n;
     try { n = validId(id); } catch (e) { return Promise.reject(e); }
     const self = this;
     return this.get('/api/library/items/' + n + '/subtitle', 'text/plain').then((t) => {
         const text = String(t);
-        writeAtomic(path.join(self.stateDir, 'library', String(n), 'subtitle.srt'), text, 0o644);
+        // 0.1.163: dir is the RAM folder of the video's chunks (tmpfs), made here: an mp4-only episode has none yet
+        const d = dir || path.join(self.stateDir, 'library', String(n));
+        mkdirp(d);
+        writeAtomic(path.join(d, dir ? 'subtitle-' + n + '.srt' : 'subtitle.srt'), text, 0o644);
         return text;
     }, (e) => {
         if (e && e.status === 404) return null;

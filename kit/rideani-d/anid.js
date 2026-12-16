@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.162';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.163';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-15';
@@ -2326,9 +2326,11 @@ function parseSrt(text) {
 Daemon.prototype.subtitleCmd = async function (id) {
     let n;
     try { n = libNo(id); } catch (e) { return this.emit({ ev: 'subtitle', id: id, cues: [], error: 'bad id' }); }
-    try { await this.lib().subtitle(n); } catch (e) { this.log('subtitle ' + n + ': ' + e.message); }
+    // 0.1.163: the subtitle goes to the RAM folder of the video's chunks, as chunks.json does (flash when no RAM folder)
+    const sdir = this.ram || null;
+    try { await this.lib().subtitle(n, sdir); } catch (e) { this.log('subtitle ' + n + ': ' + e.message); }
     let text = '';
-    try { text = fs.readFileSync(this.libFile(n, 'subtitle.srt'), 'utf8'); } catch (e) { text = ''; }
+    try { text = fs.readFileSync(this.ram ? path.join(this.ram, 'subtitle-' + n + '.srt') : this.libFile(n, 'subtitle.srt'), 'utf8'); } catch (e) { text = ''; }
     return this.emit({ ev: 'subtitle', id: id, cues: text ? parseSrt(text) : [] });
 };
 Daemon.prototype.libraryReady = async function (id) {
