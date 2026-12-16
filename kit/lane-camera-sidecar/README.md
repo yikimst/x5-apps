@@ -1507,3 +1507,12 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 
 - `lane-camera-sidecar.service`에 `TimeoutStopSec=3`을 넣었습니다. 전원 관리 워치독이 3초 안에 멈추지 않는 서비스를 절전 실패로 보기 때문입니다.
 - 확인 안 됨: 차에서 절전 진입이 성공하는지.
+
+## 0.1.104: 0.1.103 OpenVINO 캐시 변경을 바이너리로 배포
+
+- 배경: 0.1.103(모델 캐시를 `/run`에 둠)은 소스만 커밋되고 패키지 바이너리는 12월 11일 빌드 그대로였다. 바이너리를 다시 만들어야 차에 반영된다.
+- 한 일: `tools/rebuild_ov.sh`로 `build/ov/target/lane-camera-sidecar`를 새로 빌드(ABI 검사 통과, 소스보다 새것 확인)하고, 패키지 루트 `lane-camera-sidecar`에 복사했다(`cmp`로 같은 파일 확인).
+- 버전: 바이너리가 바뀌었으므로 MGU Store가 새 버전으로 인식하도록 `component.json`을 0.1.104로 올렸다. 소스 변경은 없다.
+- 확인된 것: 빌드 성공, ABI 검사 통과, 패키지 루트와 빌드 결과가 같은 파일.
+- 확인 안 된 것: 차에서 설치 후 `/run` 캐시 동작(`df /run`, 로그의 `ov: no model cache` 여부).
+
