@@ -1,6 +1,10 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.88
+ * Traffic ETA (traffic_guidance) 0.6.94
+ *
+ * 0.6.94: the preview (kit/tools/preview.js) checked the menu and the Summary and Status pages; no code change.
+ * 0.6.93: the page tabs are a menu column on the left of the app area (under the HU title and alerts, which the car draws);
+ * the pages start right of it (mapX). The header is no longer used for the tabs.
  *
  * 0.6.88: the car clock (AutoTime current) is a change subscription, not read every 60 s (pollMs removed).
  * 0.6.87: the ETA is also pushed to the cluster app (cluster_eta) over the socket /dev/shm/traffic_guidance/eta.sock: each
@@ -76,16 +80,22 @@ function drTheme(base) { return Object.assign({}, base, DR_STYLE); }
 // Only text, fills, rounded boxes and clips move; the tab bar is drawn at its own place (cv.raw).
 const SHIFT_UP = 56;
 const CARD_BOTTOM = 496;   // the bottom margin matches the top one: the page ends 24 px above the edge
+// The app area: the HU's title and alerts stay on top (not drawn here); the page menu is a column on the left,
+// the page content starts right of it. Positions of the page code (x 48..1552) map into CONTENT_X0..CONTENT_X1.
+const MENU = { x: 70, y: 62, w: 167, h: 393 };
+const CONTENT_X0 = 250, CONTENT_X1 = W - 24;
+const SX = (CONTENT_X1 - CONTENT_X0) / (1552 - 48);
+const mapX = (x) => CONTENT_X0 + (x - 48) * SX;
 function shifted(cv) {
     return new Proxy(cv, {
         get(t, k) {
             if (k === 'raw') return t;
             const v = t[k];
             if (typeof v !== 'function') return v;
-            if (k === 'text') return (str, x, y, ...r) => t.text(str, x, y - SHIFT_UP, ...r);
-            if (k === 'fillRect') return (x, y, w, h, c) => t.fillRect(x, y - SHIFT_UP, w, h, c);
-            if (k === 'roundRect') return (x, y, w, h, r, c) => t.roundRect(x, y - SHIFT_UP, w, h, r, c);
-            if (k === 'clip') return (x, y, w, h) => t.clip(x, y - SHIFT_UP, w, h);
+            if (k === 'text') return (str, x, y, ...r) => t.text(str, mapX(x), y - SHIFT_UP, ...r);
+            if (k === 'fillRect') return (x, y, w, h, c) => t.fillRect(mapX(x), y - SHIFT_UP, w * SX, h, c);
+            if (k === 'roundRect') return (x, y, w, h, r, c) => t.roundRect(mapX(x), y - SHIFT_UP, w * SX, h, r, c);
+            if (k === 'clip') return (x, y, w, h) => t.clip(mapX(x), y - SHIFT_UP, w * SX, h);
             return v.bind(t);
         },
     });
@@ -462,9 +472,20 @@ mgu.run({
         const tomtomOn = () => settings.get('tomtomRoute') !== 'off';
 
         // page tabs in the car's header (G.frame; only the HMI header takes them, so the emulator shows none)
+        // the page menu: a column on the left of the app area (PAGES, the selected one lit); its rows are touch targets
         function tabs(cv, t) {
-            if (!cv.chrome) return;
-            G.frame(cv.raw || cv, t, PAGES, page, []);
+            const raw = cv.raw || cv;
+            const ih = MENU.h / PAGES.length;
+            raw.tabRects = [];
+            PAGES.forEach((name, i) => {
+                const y = MENU.y + i * ih, on = i === page;
+                raw.tabRects.push({ i, x: MENU.x, y, w: MENU.w, h: ih });
+                if (on) {
+                    raw.roundRect(MENU.x + 4, y + 6, MENU.w - 8, ih - 12, 14, DR_STYLE.card);
+                    raw.roundRect(MENU.x, y + ih * 0.25, 5, ih * 0.5, 2.5, DR_STYLE.accent);
+                }
+                raw.text(name, MENU.x + MENU.w / 2 + 2, y + ih / 2 + 8, 24, on ? DR_STYLE.text : DR_STYLE.dim, { align: 'center', font: on ? 'bold' : undefined });
+            });
         }
 
         function header(cv, t, title, right, now) {
