@@ -1152,12 +1152,20 @@ def mp4(a):
         src = source.HttpSource(a.url, headers={'X-Api-Token': token} if token else {})
         out = a.chunk_dir or a.dir
         # the chunk index (chunks.json) is made once per file from the moov; a later play reads it back
+        t0 = time.monotonic()
         ix = chunks.load_index(out, src.total)
         if ix is None:
             video = animp4.Video(src)
+            t1 = time.monotonic()
             ix = chunks.make_index(video)
             ix['total'] = src.total
+            t2 = time.monotonic()
             chunks.save_index(out, ix)
+            t3 = time.monotonic()
+            emit(ev='note', msg='mp4 chunks.json built: %d chunks; moov %.2f s, index %.2f s, save %.2f s, total %.2f s'
+                 % (len(ix['chunks']), t1 - t0, t2 - t1, t3 - t2, t3 - t0))
+        else:
+            emit(ev='note', msg='mp4 chunks.json reused: %d chunks, load %.3f s' % (len(ix['chunks']), time.monotonic() - t0))
         if window is not None:
             cs = chunks.build_stream(ix, src, out, window, on_event=on_event)
         else:
