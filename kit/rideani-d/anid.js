@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.174';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.175';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -1981,6 +1981,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     if (gen !== this.gen) return this.audio.release(); // stopped while connecting
     this.ticking = true;
     this.spawnYtdec(null);
+    if (this.state === 'preparing') { this.pct = 100; this.sendState(); }   // 0.1.175: the start shows 100 % before the picture plays
     this.setState('playing');
     return undefined;
 };
@@ -2591,7 +2592,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 } else pct(60 * Number(m.got) / Math.max(1, Number(m.need)));
             }
             else if (m.ev === 'progress') {   // 0.1.170: the index (1..8 %) and the first chunk's fetch (10..60 %); 0.1.172: while the next chunk is awaited, the buffering ring
-                const p = Math.max(0, Math.min(59, Math.round(Number(m.pct) || 0)));
+                const p = Math.max(0, Math.min(99, Math.round(Number(m.pct) || 0)));   // 0.1.175: the chunk's fetch runs to 99 %
                 if (this.isBuffering() && this.cur === c) { if (p > this.bufPct) { this.bufPct = p; this.sendState(); } }
                 else pct(p);
             }

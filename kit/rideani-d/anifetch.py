@@ -1158,7 +1158,7 @@ def mp4(a):
 
     def on_event(e):
         if e['ev'] == 'progress':   # 0.1.170: the chunk's fetch (its share of the bytes): 10..60 % of the loading ring
-            emit(ev='progress', pct=round(10 + 50 * float(e['frac']), 1))
+            emit(ev='progress', pct=round(10 + 89 * float(e['frac']), 1))   # 0.1.175: 10..99 %, 100 % at the start
             return
         if e['ev'] == 'evict':   # 0.1.173: an old chunk removed from RAM (the limit): the daemon makes it not done
             emit(ev='evict', n=e['n'])
