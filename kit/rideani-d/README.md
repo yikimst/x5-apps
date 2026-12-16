@@ -1696,3 +1696,8 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 
 - 자막 진단 로그를 더했습니다(동작은 그대로). `subtitle N: start`(RAM 폴더), `server ...`(서버가 보낸 자막 글자 수 또는 404), `file ..., N chars, cues K`(읽은 파일과 파싱된 큐 수, 첫 큐 또는 파일 앞 80자)를 로그에 남깁니다.
 - 확인 안 됨: 차에서 자막이 화면에 나오는지.
+
+## 0.1.166
+
+- 재생 시작 진단 로그: `start gate: ...`(시작을 기다리는 이유: 사운드 준비 여부, 받은 위치, 기준 위치, 이어보기 여부, 시작 위치), `chunk N: start ..., dur ...`(사운드 청크가 올 때마다). 동작은 그대로입니다.
+- 확인 안 됨: 차에서 이어보기 99%의 원인이 로그에 나오는지.
