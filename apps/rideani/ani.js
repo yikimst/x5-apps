@@ -262,9 +262,12 @@ class Model {
     subtitleAt(ms) {
         const cues = this.subs;
         if (!cues || !cues.length) return '';
-        for (const c of cues) if (ms >= c[0] && ms < c[1]) return String(c[2]);
+        const t = ms - (this.subDelay || 0);   // 0.1.48: the sync buttons: + shows the subtitles later
+        for (const c of cues) if (t >= c[0] && t < c[1]) return String(c[2]);
         return '';
     }
+    /** 0.1.48: the subtitle sync, d ms (the -1 s / +1 s buttons); kept to a minute either way */
+    nudgeSub(d) { this.subDelay = Math.max(-60000, Math.min(60000, (this.subDelay || 0) + d)); this._changed(); }
     play(id, rect, fill, it, o) {
         const r = it || this.item(id);
         this.id = id; this.title = r ? String(r.title || '') : ''; this.channel = r ? String(r.channel || '') : ''; this.state = 'preparing'; this.pct = 0; this.elapsed = 0; this.total = 0; this.error = null; this.retry = 0;
@@ -272,6 +275,7 @@ class Model {
         this._changed();
         // the account's own resume point (the tile's), used by the daemon when this car never played it
         this.subs = null;   // 0.2.0: the library item's subtitles, asked with the play (the daemon fetches them when not kept)
+        this.subDelay = 0;  // 0.1.48: the sync of this play's subtitles (the buttons)
         if (String(id).indexOf('lib-') === 0 && this.can('subtitle')) this.send({ cmd: 'subtitle', id });
         return this.send(Object.assign({ cmd: 'play', id, rect, fill: !!fill }, r && r.start_s > 0 ? { at: r.start_s * 1000 } : {}, o || {}));
     }

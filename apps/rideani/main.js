@@ -1120,11 +1120,13 @@ mgu.run({
             if (videoShown) cv.video(VID, ...vbox(BOX.x, BOX.y, BOX.w, BOX.h), 0);
             // 0.2.0: the subtitle line at the play position, over a dark strip near the bottom (text only)
             const subLines = videoShown && model.subtitleAt ? String(model.subtitleAt(model.elapsed) || '').split('\n') : [];
-            if (subLines.length) {
-                const size = 34, lh = 44, stripH = subLines.length * lh + 20;
-                const top = BOX.y + BOX.h - 60 - stripH;
-                cv.fillRect(BOX.x, top, BOX.w, stripH, '#000000a0');
-                subLines.forEach((ln, i) => cv.text(fit(cv, ln, size, BOX.w - 80, LIT), BOX.x + 40, top + 10 + size + i * lh, size, '#ffffff', LIT));
+            // 0.1.47: no background strip; each line centred across the picture
+            {
+                const size = 42, lh = 54, top = BOX.y + BOX.h - 60 - subLines.length * lh;   // 0.1.50: 42
+                subLines.forEach((ln, i) => {
+                    const t = fit(cv, ln, size, BOX.w - 80, LIT);
+                    cv.text(t, BOX.x + Math.round((BOX.w - cv.textWidth(t, size, LIT)) / 2), top + size + i * lh, size, '#ffffff', LIT);
+                });
             }
             // 0.1.45 (debug): the subtitle count the app holds and the play position, top left of the picture
             if (videoShown) cv.text('subs ' + (model.subs ? model.subs.length : 'none') + ' t=' + Math.round(model.elapsed || 0) + ' ms', BOX.x + 20, BOX.y + 40, 26, '#ffff00', LIT);
@@ -1177,7 +1179,7 @@ mgu.run({
          * the page's px (dx, dy). Hidden, the same keys cover the whole screen and only show it again (the
          * controller stays on its key, so a turn or a press wakes it; a tap anywhere too).
          */
-        const OVK = ['ov:back', 'ov:close', 'ov:rw', 'ov:play', 'ov:ff', 'ov:zoom', 'ov:bar'];
+        const OVK = ['ov:back', 'ov:close', 'ov:rw', 'ov:play', 'ov:ff', 'ov:zoom', 'ov:bar', 'ov:subm', 'ov:subp'];
         const ovKeys = () => {
             const k = OVK.slice();
             return model.can('download') && model.id ? k.slice(0, 1).concat('ov:dl', k.slice(1)) : k;
@@ -1286,12 +1288,13 @@ mgu.run({
             // 0.1.46: the full-screen player (the car's own screen) draws the subtitle here, in device px right after the picture
             if (videoShown && !pod) {
                 const subs = model.subtitleAt ? String(model.subtitleAt(model.elapsed) || '').split('\n') : [];
-                const fsz = Math.round(34 * s), flh = Math.round(44 * s);
-                if (subs.length) {
-                    const stripH = subs.length * flh + Math.round(20 * s), top = pl.h - Math.round(60 * s) - stripH;
-                    cv.fillRect(0, top, pl.w, stripH, '#000000a0');
-                    subs.forEach((ln, i) => cv.text(fit(cv, ln, fsz, pl.w - Math.round(80 * s), LIT), Math.round(40 * s), top + Math.round(10 * s) + fsz + i * flh, fsz, '#ffffff', LIT));
-                }
+                const fsz = Math.round(42 * s), flh = Math.round(54 * s);   // 0.1.50: 42 (was 34 in 0.1.46)
+                // 0.1.47: no background strip; each line centred across the picture
+                const top = pl.h - Math.round(60 * s) - subs.length * flh;
+                subs.forEach((ln, i) => {
+                    const t = fit(cv, ln, fsz, SW * s - Math.round(80 * s), LIT);
+                    cv.text(t, Math.round((SW * s - cv.textWidth(t, fsz, LIT)) / 2), top + fsz + i * flh, fsz, '#ffffff', LIT);
+                });
                 // 0.1.46 (debug): the subtitle count and the play position, top left
                 cv.text('subs ' + (model.subs ? model.subs.length : 'none') + ' t=' + Math.round(model.elapsed || 0) + ' ms', Math.round(20 * s), Math.round(40 * s), Math.round(26 * s), '#ffff00', LIT);
             }
@@ -1387,6 +1390,13 @@ mgu.run({
                     else { cv.roundRect(cx - 17, cy - 22, 12, 44, 3, c); cv.roundRect(cx + 5, cy - 22, 12, 44, 3, c); }
                 });
                 skip('ov:ff', cx + 210, 1);
+                // 0.1.48: subtitle sync, 1 s a press: - (earlier) left of -10 s, + (later) right of +10 s; the value under them
+                const subBtn = (key, x, d) => ctl(key, x, cy, 42, () => model.nudgeSub(d * 1000), (c) => {
+                    cv.text((d < 0 ? '-' : '+') + '1', x, cy + 8, 24, c, { literal: true, font: 'bold', align: 'center' });
+                });
+                subBtn('ov:subm', cx - 300, -1);
+                subBtn('ov:subp', cx + 300, 1);
+                cv.text('SUB ' + ((model.subDelay || 0) / 1000 >= 0 ? '+' : '') + ((model.subDelay || 0) / 1000).toFixed(1) + ' s', cx + 300, cy + 66, 18, '#ffffff', { literal: true, font: 'bold', align: 'center' });
                 // right: zoom (fill crops)
                 const fl = settings.get('fill') !== false, zx = SW - 150;
                 ctl('ov:zoom', zx, cy, 42, () => { settings.set('fill', !fl); model.fill(!fl); }, (c) => {
