@@ -1283,6 +1283,18 @@ mgu.run({
             const pod = model.active() && noVideo();   // driving: podcast mode (no picture, big controls, always shown)
             picArea = pod ? null : { SW, s, ctls };        // double taps: the video player only (podcast mode has its big buttons)
             if (videoShown && !pod) cv.video(VID, ...vbox(0, 0, pl.w, pl.h), 0);
+            // 0.1.46: the full-screen player (the car's own screen) draws the subtitle here, in device px right after the picture
+            if (videoShown && !pod) {
+                const subs = model.subtitleAt ? String(model.subtitleAt(model.elapsed) || '').split('\n') : [];
+                const fsz = Math.round(34 * s), flh = Math.round(44 * s);
+                if (subs.length) {
+                    const stripH = subs.length * flh + Math.round(20 * s), top = pl.h - Math.round(60 * s) - stripH;
+                    cv.fillRect(0, top, pl.w, stripH, '#000000a0');
+                    subs.forEach((ln, i) => cv.text(fit(cv, ln, fsz, pl.w - Math.round(80 * s), LIT), Math.round(40 * s), top + Math.round(10 * s) + fsz + i * flh, fsz, '#ffffff', LIT));
+                }
+                // 0.1.46 (debug): the subtitle count and the play position, top left
+                cv.text('subs ' + (model.subs ? model.subs.length : 'none') + ' t=' + Math.round(model.elapsed || 0) + ' ms', Math.round(20 * s), Math.round(40 * s), Math.round(26 * s), '#ffff00', LIT);
+            }
             if (!overlay() && !pod) {
                 cv.xf(); ovKeys().forEach((k) => tg(0, 0, SW, SH, wake, k, 0, k === 'ov:bar' ? turnSeek : undefined));
                 picArea.ctls = [];                         // (hidden: those keys only wake it, no control under a tap)
