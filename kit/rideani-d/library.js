@@ -213,9 +213,11 @@ Library.prototype.subtitle = function (id, dir) {
     return this.get('/api/library/items/' + n + '/subtitle', 'text/plain').then((t) => {
         const text = String(t);
         // 0.1.163: dir is the RAM folder of the video's chunks (tmpfs), made here: an mp4-only episode has none yet
-        const d = dir || path.join(self.stateDir, 'library', String(n));
-        mkdirp(d);
-        writeAtomic(path.join(d, dir ? 'subtitle-' + n + '.srt' : 'subtitle.srt'), text, 0o644);
+        // RAM only: with no RAM folder (dir null) nothing is written to flash; the caller gets no cues
+        if (dir) {
+            mkdirp(dir);
+            writeAtomic(path.join(dir, 'subtitle-' + n + '.srt'), text, 0o644);
+        }
         return text;
     }, (e) => {
         if (e && e.status === 404) return null;
@@ -313,30 +315,30 @@ function fit(src, sw, sh, w, h) {
 // stateDir/library/<id>/ for the player (playlist.m3u8, meta.json). Nothing is fetched here; the segments come later.
 // 0.2.0: mediaType from the server ("m3u8" | "mp4" | null). An mp4 item keeps no playlist: its video is read by
 // anifetch's mp4 job (Range on items/<id>/video) when it plays; only meta.json is kept here.
-Library.prototype.prepare = function (id) {
+Library.prototype.prepare = function (id, dir) {
     let n;
     try { n = validId(id); } catch (e) { return Promise.reject(e); }
     const self = this;
     return this.item(n).then((info) => {
         info = info || {};
-        const dir = path.join(self.stateDir, 'library', String(n));
-        mkdirp(dir);
+        // 0.1.164: dir is the RAM folder (tmpfs): nothing is written to flash
+        if (!dir) throw new Error('no RAM folder for the playlist');
         if (info.mediaType === 'mp4') {
             const meta = {
                 id: n, type: info.type || null, title: String(info.title || ''), mediaType: 'mp4',
                 durationMs: null, segments: 0, savedAt: new Date().toISOString()
             };
-            writeAtomic(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
+            writeAtomic(path.join(dir, 'meta-' + n + '.json'), JSON.stringify(meta) + '\n');
             return { id: n, title: meta.title, durationMs: null, segments: 0, mediaType: 'mp4' };
         }
         return self.playlist(n).then((text) => {
             const plist = m3u8.parse(text);   // throws unsupported / encrypted
-            writeAtomic(path.join(dir, 'playlist.m3u8'), text, 0o644);   // the player reads it (0.1.6)
+            writeAtomic(path.join(dir, 'playlist-' + n + '.m3u8'), text, 0o644);   // the player reads it (0.1.6)
             const meta = {
                 id: n, type: info.type || null, title: String(info.title || ''), mediaType: 'm3u8',
                 durationMs: plist.durationMs, segments: plist.segments.length, savedAt: new Date().toISOString()
             };
-            writeAtomic(path.join(dir, 'meta.json'), JSON.stringify(meta) + '\n');
+            writeAtomic(path.join(dir, 'meta-' + n + '.json'), JSON.stringify(meta) + '\n');
             return { id: n, title: meta.title, durationMs: meta.durationMs, segments: meta.segments, mediaType: 'm3u8' };
         });
     });

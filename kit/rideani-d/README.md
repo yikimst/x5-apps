@@ -1686,3 +1686,8 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 자막이 안 나오던 문제를 고쳤습니다. mp4만 있는 회차는 데몬의 `state/library/<n>/` 폴더가 아직 없어서, 자막(`subtitle.srt`)을 쓸 때 ENOENT로 실패했고 앱에는 자막 없이 전달됐습니다(로그: `subtitle 1: ENOENT ... subtitle.srt.tmp`). 자막은 이제 RAM 폴더 바로 아래 `subtitle-<n>.srt`에 씁니다(청크 폴더는 청크 받기 때 지워지므로 같은 폴더에 두지 않습니다). RAM이 없으면 `state/library/<n>/subtitle.srt`에 씁니다.
 - 확인 안 됨: 차에서 자막이 나오는지.
 
+## 0.1.164
+
+- 플래시(SSD)에 아무것도 쓰지 않습니다. 라이브러리 항목의 playlist(`playlist-<n>.m3u8`)와 meta(`meta-<n>.json`)도 RAM 폴더 바로 아래에 씁니다(자막과 같은 방식). RAM 폴더가 없으면 재생하지 않습니다(`library: no RAM folder`).
+- `library.js`의 `prepare(id, dir)`와 `subtitle(id, dir)`는 dir이 없으면 아무것도 쓰지 않습니다.
+- 확인 안 됨: 차에서 재생과 자막이 나오는지.

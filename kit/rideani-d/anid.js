@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.163';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.164';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-15';
@@ -2293,6 +2293,8 @@ Daemon.prototype.seekNoChunk = function () {
 // {ms, videoOnly} for a restream (the video again from ms). 'again' keeps the play's way (streaming or whole).
 // library items: the folder of a library item's saved files (library.js prepare)
 Daemon.prototype.libFile = function (n, name) { return path.join(this.opts.stateDir, 'library', String(n), name); };
+// 0.1.164: the playlist and meta of a library item live in the RAM folder (root level, like subtitle-<n>.srt), never on flash
+Daemon.prototype.libRam = function (n, base, ext) { return path.join(this.ram, base + '-' + String(n) + ext); };
 // the playlist is kept from the server on first play; later plays use the kept copy
 // 0.1.12: the sound chunks of a library video (audio/index.json: [{file, start_ms, dur_ms}] on the video's clock): the
 // chunk that plays at ms, and the position inside it. Past the last chunk's end it is still the last one (offsetMs past
@@ -2330,19 +2332,20 @@ Daemon.prototype.subtitleCmd = async function (id) {
     const sdir = this.ram || null;
     try { await this.lib().subtitle(n, sdir); } catch (e) { this.log('subtitle ' + n + ': ' + e.message); }
     let text = '';
-    try { text = fs.readFileSync(this.ram ? path.join(this.ram, 'subtitle-' + n + '.srt') : this.libFile(n, 'subtitle.srt'), 'utf8'); } catch (e) { text = ''; }
+    try { text = this.ram ? fs.readFileSync(path.join(this.ram, 'subtitle-' + n + '.srt'), 'utf8') : ''; } catch (e) { text = ''; }
     return this.emit({ ev: 'subtitle', id: id, cues: text ? parseSrt(text) : [] });
 };
 Daemon.prototype.libraryReady = async function (id) {
     const n = libNo(id);
-    const kept = readJson(this.libFile(n, 'meta.json'));
+    if (!this.ram) throw new Error('no RAM folder (' + this.opts.ramDir + ') for the playlist');
+    const kept = readJson(this.libRam(n, 'meta', '.json'));
     if (kept && kept.mediaType === 'mp4') return undefined;   // 0.2.0: an mp4 item keeps only its meta (the video is read on play)
-    if (fs.existsSync(this.libFile(n, 'playlist.m3u8')) && kept) {
+    if (fs.existsSync(this.libRam(n, 'playlist', '.m3u8')) && kept) {
         // 0.1.7: a playlist kept by 0.1.5 is 0600 (root only): the player's uid could not read it. Made readable here.
-        try { fs.chmodSync(this.libFile(n, 'playlist.m3u8'), 0o644); fs.chmodSync(this.libFile(n, 'meta.json'), 0o644); } catch (e) { /* gone: prepared again below */ }
-        if (fs.existsSync(this.libFile(n, 'playlist.m3u8'))) return undefined;
+        try { fs.chmodSync(this.libRam(n, 'playlist', '.m3u8'), 0o644); fs.chmodSync(this.libRam(n, 'meta', '.json'), 0o644); } catch (e) { /* gone: prepared again below */ }
+        if (fs.existsSync(this.libRam(n, 'playlist', '.m3u8'))) return undefined;
     }
-    await this.lib().prepare(n);
+    await this.lib().prepare(n, this.ram);
     return undefined;
 };
 // the job for a library item: hls (anifetch.py) reads the kept playlist into the cache folder
@@ -2424,20 +2427,20 @@ Daemon.prototype.onScale = function (c, child, m) {
 // 0.2.0: the job for a library item by its mediaType: an mp4 item is cut by anifetch's mp4 job (chunk files, the same
 // as hls --chunks); anything else is the m3u8 path as before
 Daemon.prototype.fetchJob = function (id, dir) {
-    const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
+    const meta = readJson(this.libRam(libNo(id), 'meta', '.json')) || {};
     return meta.mediaType === 'mp4' ? this.mp4Job(id, dir) : this.hlsJob(id, dir);
 };
 Daemon.prototype.mp4Job = function (id, dir) {
-    const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
+    const meta = readJson(this.libRam(libNo(id), 'meta', '.json')) || {};
     const origin = this.libOrigin().replace(/\/+$/, '');
     return ['mp4', id, dir, '--cache-dir', this.ytc(), '--url', origin + '/api/library/items/' + libNo(id) + '/video',
         '--title=' + String(meta.title || ''), '--chunks', '--chunk-dir', this.chunkRootFor(id, dir),
         '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs];   // as hls: the chunks near the play position
 };
 Daemon.prototype.hlsJob = function (id, dir) {
-    const meta = readJson(this.libFile(libNo(id), 'meta.json')) || {};
+    const meta = readJson(this.libRam(libNo(id), 'meta', '.json')) || {};
     // 0.1.15: --stream: fetched as the playback position asks (pos on stdin), in chunks of sound (audio/)
-    return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libFile(libNo(id), 'playlist.m3u8'), '--title=' + String(meta.title || ''),
+    return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libRam(libNo(id), 'playlist', '.m3u8'), '--title=' + String(meta.title || ''),
         '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs].concat(this.opts.chunkFiles ? ['--chunks', '--chunk-dir', this.chunkRootFor(id, dir)].concat(this.scalerArgs()) : []);
 };
 // 0.1.49: the 480p helper (rideani-aniscaler, packed beside anidec: component.json files) transcodes each chunk; without it the chunks stay at source size
