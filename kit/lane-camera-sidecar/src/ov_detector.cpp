@@ -2,6 +2,8 @@
 #include "ov_detector.h"
 
 #include <dirent.h>
+#include <sys/stat.h>
+#include <cerrno>
 
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +15,24 @@
 namespace {
 
 const size_t kChannels = 84;   // 4 box values + 80 COCO classes (YOLO11n)
+
+// 0.1.103: the OpenVINO model cache lives in RAM (under /run, a tmpfs), never on the SSD (its IO is the problem). Made when missing;
+// "" when /run cannot take it (the models compile without a cache then).
+const char *kOvCacheDir = "/run/lane-camera-sidecar/ov_cache";
+
+std::string ov_cache_dir() {
+    static std::string made;   // made once per process
+    if (!made.empty()) return made;
+    const char *parts[] = {"/run/lane-camera-sidecar", kOvCacheDir};
+    for (const char *p : parts) {
+        if (mkdir(p, 0755) != 0 && errno != EEXIST) {
+            std::fprintf(stderr, "ov: no model cache (%s: %s)\n", p, std::strerror(errno));
+            return "";
+        }
+    }
+    made = kOvCacheDir;
+    return made;
+}
 
 // The first *.xml in dir, or "" when there is none.
 std::string find_xml(const std::string &dir) {
@@ -56,6 +76,8 @@ bool OvDetector::compile_dir(Impl &im, const std::string &dir, int w, int h, int
         const std::string hint = kOvHint;
         std::fprintf(stderr, "ov: inference threads %d, hint %s\n", th, hint.c_str());
         ov::AnyMap cfg{{"INFERENCE_NUM_THREADS", th}, {"PERFORMANCE_HINT", hint}};
+        const std::string cache = ov_cache_dir();   // 0.1.103: the compiled blob is kept in RAM for the next load or reload
+        if (!cache.empty()) cfg["CACHE_DIR"] = cache;
         ov::CompiledModel cm = im.core.compile_model(model, "CPU", cfg);
 
         const ov::Shape in_shape = cm.input().get_shape();

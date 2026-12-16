@@ -1495,6 +1495,14 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 
 - 버전을 다시 올렸습니다(버전 규칙 확인). 코드 변경 없음.
 
+## 0.1.103: OpenVINO 모델 캐시를 RAM(/run, tmpfs)에 둔다
+
+- 추가: `src/ov_detector.cpp`의 `ov_cache_dir()`. `/run/lane-camera-sidecar/ov_cache`가 없으면 만들고, `compile_model` 설정에 `CACHE_DIR`로 넘긴다. 모델 로드와 재로드(다른 모델로 바꿀 때)가 같은 캐시를 쓴다.
+- 이유: 캐시를 SSD에 두면 IO 문제가 있다. RAM에 두면 재시작과 재로드 때 컴파일 시간만 줄어든다(프레임당 추론 시간은 그대로).
+- 실패: `/run`에 만들 수 없으면 캐시 없이 컴파일하고 `ov: no model cache (...)`를 stderr에 남긴다.
+- 참고: 0.1.102는 커밋 전 버전이라 이번 커밋에 함께 들어갑니다.
+- 확인 안 됨: 차에 `/run`이 쓰기 가능한 tmpfs인지(systemd 기본값)와 서비스 사용자가 `/run`에 쓸 수 있는지, 두 번째 로드가 실제로 빨라지는지(컴파일 시간). 이 소스는 OpenVINO 2022.3 빌드 환경(Docker)에서만 컴파일된다. 이번에는 컴파일하지 않았다.
+
 ## 0.1.101
 
 - `lane-camera-sidecar.service`에 `TimeoutStopSec=3`을 넣었습니다. 전원 관리 워치독이 3초 안에 멈추지 않는 서비스를 절전 실패로 보기 때문입니다.
