@@ -1922,3 +1922,18 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 확인한 것(개발 PC, 가짜 CommandControl): 다른 앱이 쥔 연결 7은 끊지 않고 연결을 거절함 / 주장이 없는 연결 7은 끊고 우리 연결 9를 만듦 / 해제 시 주장 파일이 지워짐.
 - 아직 안 된 것: 차에서의 확인, 연결이 차에서 끊긴 경우(`onLost`) 처리, 청크 경계 시간 추정. 버전 0.1.195.
 
+## 0.1.196: 이전 영상의 대기 중 탐색 위치가 새 영상의 가져오기 위치로 쓰이던 문제
+
+- 증상: 에피소드를 열면 8%(가져오기 첫 단계)에서 멈춤. 08:28 이후 세 번 모두 같은 곳에서 멈췄고, 그 전 재생은 정상이었음.
+- 원인(로그와 코드로 추정, 차에서 확인 전): 이전 영상을 끝내며 남은 `videoSeekPending`(예: 1506549 ms)이 새 영상을 열 때 지워지지 않았습니다. `sendFetchPos`는 이 값을 가져오기 위치로 보내므로, 새 영상에서는 범위 밖 위치가 되어 `_pick`이 청크를 하나도 고르지 못하고 조용히 기다렸습니다. 시작 대기(start gate)는 0 ms 청크를 기다리므로 끝나지 않았습니다.
+- 바꾼 것: 새 영상을 시작하는 곳(`elapsed = 0` 바로 옆)에서 `videoSeekPending = null`. 버전 0.1.196.
+- 확인 안 됨: 차에서 에피소드를 바꿔 가며(탐색 뒤에) 다시 열어 8%를 넘는지.
+
+## 0.1.197: 새 영상을 열 때 이전 영상의 값을 모두 되돌리는 루틴
+
+- 바꾼 것: `resetVideoState()`를 추가했고, `play()`가 새 영상을 열 때 호출합니다. 0.1.196의 `videoSeekPending` 한 줄을 이 루틴으로 옮겼습니다.
+- 되돌리는 값: `videoSeekPending`, `videoBehind`, `anidecKnew`, `videoChunk`, `audioIdx`, `chunkBase`, `chunkEnd`, `playingFile`, `doneDue`, `vidSeek`, `vidAnchor`, `posSent`, `bufPct`, `bufFrom`, `buffering`, `nextWait`, `seekWait`, `switching`, `replaying`, `settle`, `lastTimeEv`. 진행 중인 480p 변환(`scaling`)이 있으면 취소합니다.
+- 그대로 두는 값: `ram`, 코덱 설정, `codecRetry`(영상 id별 가드), 데몬 설정.
+- 확인한 것: 코드 대조(개발 PC)와 `node --check`만 했습니다.
+- 확인 안 됨: 차에서 탐색 뒤 다른 에피소드를 여는 경우, 청크 전환과 8% 멈춤이 없는지.
+

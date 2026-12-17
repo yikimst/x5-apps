@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.195';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.197';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -1907,6 +1907,38 @@ Daemon.prototype.sendLogs = async function (app) {
 // head-up display's list (hudList); at most HUD_NEXT, kept over quality restarts.
 // Every play keeps its start in this.restart until its first tick puts it there; a pause, resume, seek (or fill) sent
 // meanwhile changes it (the last word counts), a stop or another play replaces it.
+// 0.1.197: every per-video value the last video left behind, back to its start. play() calls it for a new video, so a
+// value of the previous one (a seek still pending, an anidec position, a chunk number, a transcode) is never read here.
+// Kept: this.ram, the codec and the daemon's own settings; codecRetry is per video id (its own guard), so it stays.
+Daemon.prototype.resetVideoState = function () {
+    this.videoSeekPending = null;   // a seek waiting for its chunk: the fetch's play position (sendFetchPos)
+    this.videoBehind = false;       // a seek past the fetched video (anidecSeek)
+    this.anidecKnew = Infinity;     // fetchedMs when the running anidec started
+    this.videoChunk = null;         // the picture's chunk
+    this.audioIdx = null;           // the sound chunk now playing
+    this.chunkBase = 0;             // its start on the video's clock
+    this.chunkEnd = null;           // its end
+    this.playingFile = null;        // its sound file
+    this.doneDue = null;            // a chunk_done kept while a switch ran
+    this.vidSeek = null;            // a seek the next picture open takes
+    this.vidAnchor = null;          // the picture's clock (videoPos)
+    this.posSent = 0;               // the last play position sent to the fetcher
+    this.bufPct = 0;                // buffering progress shown
+    this.bufFrom = null;            // where the buffering began
+    this.buffering = false;
+    this.nextWait = false;
+    this.seekWait = false;
+    this.switching = false;
+    this.replaying = null;
+    this.settle = null;
+    this.lastTimeEv = 0;
+    if (this.scaling) {   // a 480p transcode of the last video: its answer would be for another video's chunk
+        this.scaling.cancelled = true;
+        try { this.scaling.proc.kill(); } catch (e) { /* done */ }
+        this.scaling = null;
+    }
+};
+
 Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, restore, noUpscale, next) {
     if (!isLib(id)) return this.emit({ ev: 'error', msg: 'bad id' });   // (YouTube videos are not played: only the library's)
     if (!/^\d{2,4}x\d{2,4}$/.test(String(rect))) rect = '1280x720';
@@ -1986,6 +2018,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     this.deaths = 0;
     this.paused = false;
     this.elapsed = 0;
+    this.resetVideoState();   // 0.1.196/0.1.197: everything the last video left behind (see resetVideoState)
     this.total = 0;
     this.stoppedAt = null;
     this.heldAt = null;
