@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.182';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.184';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -209,6 +209,30 @@ function readFetchFile(f, ok) {
     } finally {
         if (fd !== null) { try { fs.closeSync(fd); } catch (e) { /* closed */ } }
     }
+}
+// 0.1.184: a m4a's real length in ms (its moov/mvhd box), for the sound log at each chunk switch; null when unreadable
+function m4aMs(f) {
+    const b = readFetchFile(f, (n) => n <= (64 << 20));
+    if (!b) return null;
+    const boxes = (from, to) => {
+        const out = [];
+        for (let i = from; i + 8 <= to;) {
+            let size = b.readUInt32BE(i), hdr = 8;
+            if (size === 1) { if (i + 16 > to) break; size = Number(b.readBigUInt64BE(i + 8)); hdr = 16; }
+            else if (size === 0) size = to - i;
+            if (size < hdr || i + size > to) break;
+            out.push({ type: b.toString('latin1', i + 4, i + 8), body: i + hdr, end: i + size });
+            i += size;
+        }
+        return out;
+    };
+    const moov = boxes(0, b.length).find((x) => x.type === 'moov');
+    const mvhd = moov && boxes(moov.body, moov.end).find((x) => x.type === 'mvhd');
+    if (!mvhd) return null;
+    const v1 = b[mvhd.body] === 1;   // mvhd: version+flags, then creation, modification, timescale, duration
+    const ts = b.readUInt32BE(mvhd.body + (v1 ? 20 : 12));
+    const dur = v1 ? Number(b.readBigUInt64BE(mvhd.body + 24)) : b.readUInt32BE(mvhd.body + 16);
+    return ts ? Math.round(dur * 1000 / ts) : null;
 }
 const META_MAX = 64 << 10;
 function readMeta(dir, id) {
@@ -1760,7 +1784,7 @@ Daemon.prototype.checkBuffering = function () {
         if (at + 1000 < this.fetchedMs) {
             this.log('video: ' + this.fetchedMs + ' fetched, past the seek: anidec again at ' + at);
             this.killYtdec();
-            this.spawnYtdec(at);
+            this.spawnAnidec(at);
         }
     }
 };
@@ -1888,7 +1912,9 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     if (this.restart !== own) return undefined;
     if (own.fill !== undefined) fill = own.fill;
     const gen = ++this.gen;
-    const dir = path.join(this.opts.cacheDir, id);
+    // 0.1.183: a library video lives in its RAM folder only (chunks, meta.json): nothing of it goes to flash
+    const libRam = isLib(id) && this.opts.chunkFiles && this.ram ? path.join(this.ram, id) : null;
+    const dir = libRam || path.join(this.opts.cacheDir, id);
     try { fs.chmodSync(dir, VIDEO_DIR_MODE); } catch (e) { /* not fetched yet: fetchVideo makes it */ }   // (0700 before 0.3.9)
     const meta0 = readMeta(dir, id);
     // the chapters too: meta.json is the fetch uid's (a symlink or a FIFO there is no meta, never followed or waited on)
@@ -1970,7 +1996,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
             this.paused = true;
             this.stoppedAt = this.elapsed = own.ms;
             this.ticking = true;
-            this.spawnYtdec(own.ms);
+            this.spawnAnidec(own.ms);
             this.setState('paused');
             return undefined;
         }
@@ -1981,7 +2007,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     }
     if (gen !== this.gen) return this.audio.release(); // stopped while connecting
     this.ticking = true;
-    this.spawnYtdec(null);
+    this.spawnAnidec(null);
     if (this.state === 'preparing') { this.pct = 100; this.sendState(); }   // 0.1.175: the start shows 100 % before the picture plays
     this.setState('playing');
     return undefined;
@@ -2029,6 +2055,17 @@ Daemon.prototype.audioPathFor = function (ms) {
 // the video time the file to play next starts from (the stop's, else the clock's)
 Daemon.prototype.resumeMs = function () { return this.stoppedAt !== null && this.stoppedAt !== undefined ? this.stoppedAt : this.elapsed; };
 // a video time as the player's own (the current chunk's start taken away); the video's as is for the others
+// 0.1.184: each sound chunk as it is played: its planned length (the playlist's dur_ms) and its real one (the m4a), and how
+// far before its end the switch was asked (the silence at a boundary is at most this plus the player's open time)
+Daemon.prototype.soundLog = function (est) {
+    try {
+        const c = this.cur, f = this.playingFile;
+        if (!c || !f || !isLib(c.id)) return;
+        const name = path.basename(f), k = (c.chunks || []).find((x) => x.file === name);
+        this.log('sound ' + name + ': planned ' + (k ? k.dur_ms : '?') + ' ms, real ' + m4aMs(f) + ' ms, switch wanted at ' +
+            Math.round(est) + ' ms, the chunk ends at ' + this.chunkEnd + ' ms');
+    } catch (e) { this.log('sound log: ' + (e && e.message || e)); }
+};
 Daemon.prototype.localMs = function (ms) { return this.cur && isLib(this.cur.id) ? Math.max(0, Math.round(ms - (this.chunkBase || 0))) : ms; };
 // whether the sound of the video at ms is there yet (its chunks so far)
 // 0.1.32: the chunk that holds ms is finished (its files are there): a planned chunk not cut yet does not count
@@ -2307,6 +2344,7 @@ Daemon.prototype.switchToChunk = async function () {
         try {
             const est = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
             await this.audio.replay(this.audioPathFor(next !== null && next !== undefined ? Math.max(est, next) : est, false));
+            this.soundLog(est);
             if (gen !== this.gen) return undefined;
             // 0.1.180: the video is the reference: the sound goes to where the picture is now (its own clock), not to the sound's ticks
             const vp = this.videoPos();
@@ -2516,14 +2554,14 @@ Daemon.prototype.fetchJob = function (id, dir) {
 Daemon.prototype.mp4Job = function (id, dir) {
     const meta = readJson(this.libRam(libNo(id), 'meta', '.json')) || {};
     const origin = this.libOrigin().replace(/\/+$/, '');
-    return ['mp4', id, dir, '--cache-dir', this.ytc(), '--url', origin + '/api/library/items/' + libNo(id) + '/video',
+    return ['mp4', id, dir, '--cache-dir', dir, '--url', origin + '/api/library/items/' + libNo(id) + '/video',
         '--title=' + String(meta.title || ''), '--chunks', '--chunk-dir', this.chunkRootFor(id, dir),
         '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs];   // as hls: the chunks near the play position
 };
 Daemon.prototype.hlsJob = function (id, dir) {
     const meta = readJson(this.libRam(libNo(id), 'meta', '.json')) || {};
     // 0.1.15: --stream: fetched as the playback position asks (pos on stdin), in chunks of sound (audio/)
-    return ['hls', id, dir, '--cache-dir', this.ytc(), '--m3u8', this.libRam(libNo(id), 'playlist', '.m3u8'), '--title=' + String(meta.title || ''),
+    return ['hls', id, dir, '--cache-dir', dir, '--m3u8', this.libRam(libNo(id), 'playlist', '.m3u8'), '--title=' + String(meta.title || ''),
         '--stream', this.opts.streamAheadMs + ',' + this.opts.streamBehindMs].concat(this.opts.chunkFiles ? ['--chunks', '--chunk-dir', this.chunkRootFor(id, dir)].concat(this.scalerArgs()) : []);
 };
 // 0.1.49: the 480p helper (rideani-aniscaler, packed beside anidec: component.json files) transcodes each chunk; without it the chunks stay at source size
@@ -2539,7 +2577,8 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         if (!isLib(id)) return reject(new Error('not a library video'));
         const again = how === 'again', c = this.cur;
         const stream = true;
-        const vram = !isLib(id) && stream && this.ram ? path.join(this.ram, id) : null, win = path.join(dir, 'win');
+        const ramVideo = isLib(id) && this.opts.chunkFiles;   // 0.1.183: the library video's folder is RAM (dir), no win/ on flash
+        const vram = !isLib(id) && stream && this.ram ? path.join(this.ram, id) : null, win = ramVideo ? dir : path.join(dir, 'win');
         const startMs = at ? at.ms : (!again && this.restart ? Math.floor(this.restart.ms) || 0 : (again ? this.elapsed : 0));
         if (!again) {
             this.rmTree(dir); // a killed fetch's leftovers
@@ -2610,7 +2649,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
             if (m.ev === 'stream') {
                 // only the two folders it may say (anidec reads it as root)
                 c.vdir = vram && m.dir === vram ? vram : win;
-                c.stored = c.vdir === vram ? 'ram' : 'flash';
+                c.stored = c.vdir === vram || ramVideo ? 'ram' : 'flash';
                 if (vram && c.vdir !== vram) this.rmTree(vram);
                 c.lowMs = Number(m.from_ms) || 0;
                 c.behindMs = Number(m.behind_ms) || this.opts.streamBehindMs;
@@ -2618,7 +2657,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                     (m.why ? '; ' + m.why : '') + ') from ' + c.lowMs + ' ms (fragment ' + m.fragment + ' of ' + m.fragments + ')');
             } else if (m.ev === 'spill') {   // the whole video into dir, from 0 whatever the resume point
                 c.stream = false;
-                c.stored = 'flash';
+                c.stored = ramVideo ? 'ram' : 'flash';
                 c.vdir = dir;
                 c.lowMs = 0;
                 this.fetchedMs = 0;
@@ -2672,7 +2711,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
                 if (anidecAgain && this.child && this.ticking) { // the index begun again: a anidec reading it from the start, at the clock
                     anidecAgain = false;
                     this.killYtdec();
-                    this.spawnYtdec(this.paused || this.seekWait ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt));
+                    this.spawnAnidec(this.paused || this.seekWait ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt));
                 }
                 pct(70 + 29 * Math.min(1, this.fetchedMs / this.opts.startVideoMs));
             } else if (m.ev === 'done') { done = true; this.log('fetch: done'); }
@@ -3007,7 +3046,7 @@ Daemon.prototype.setFill = function (on) {
     c.fill = on;
     if (!this.child) return; // the next anidec takes it
     this.killYtdec();
-    this.spawnYtdec(this.paused || this.seekWait ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt));
+    this.spawnAnidec(this.paused || this.seekWait ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt));
 };
 // the same video fetched again at quality (height h) from where it is, paused if it was (a restart under way: its place)
 Daemon.prototype.refetch = async function (quality, h) {
@@ -3253,7 +3292,7 @@ Daemon.prototype.hudList = async function () {
 };
 
 // ---- anidec
-Daemon.prototype.spawnYtdec = function (seekMs) {
+Daemon.prototype.spawnAnidec = function (seekMs) {
     const c = this.cur;
     const args = ['--dir', c.vdir || c.dir, '--rect', c.rect];
     if (c.fill) args.push('--fill');
@@ -3305,7 +3344,7 @@ Daemon.prototype.anidecSeek = function (ms) {
         return;
     }
     if (ms + 1000 < this.anidecKnew) { this.toYtdec('seek ' + ms); return; }
-    if (ms + 1000 < this.fetchedMs) { this.killYtdec(); this.spawnYtdec(ms); return; }
+    if (ms + 1000 < this.fetchedMs) { this.killYtdec(); this.spawnAnidec(ms); return; }
     this.videoBehind = true;
     this.toYtdec('seek ' + ms);
 };
@@ -3350,7 +3389,7 @@ Daemon.prototype.anidecDied = function (child, why) {
     if (!this.ticking) return;
     this.deaths++;
     this.log('anidec died (' + why + '), death ' + this.deaths);
-    if (this.deaths === 1) return this.spawnYtdec(this.elapsed);
+    if (this.deaths === 1) return this.spawnAnidec(this.elapsed);
     this.emit({ ev: 'error', msg: 'video failed, audio only' });
     return undefined;
 };

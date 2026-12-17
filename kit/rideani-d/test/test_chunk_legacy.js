@@ -91,7 +91,7 @@ async function main() {
     LOGS = logs;
     const { d, A } = make(dir, logs);
     d.audioPathFor(0, false);
-    d.spawnYtdec(0);
+    d.spawnAnidec(0);
     A.replay(d.playingFile);
     const timer = driveAudio(d, A);
     try {

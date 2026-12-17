@@ -69,7 +69,7 @@ function driveAudio(d, A) {
 }
 const linesOf = (d) => (d.child && d.child.__lines) || [];
 function spyChild(d) {
-    // the real anidec process is spawned by spawnYtdec: its stdin lines are captured through the stdin write
+    // the real anidec process is spawned by spawnAnidec: its stdin lines are captured through the stdin write
     const orig = d.toYtdec;
     d.sent = [];
     d.toYtdec = function (line) { d.sent.push(line); return orig.call(this, line); };
@@ -87,7 +87,7 @@ async function scenarioPlay() {
     d.chunkMode();
     assert.strictEqual(d.cur.chunks.length, 10, 'table read from chunks.json');
     d.audioPathFor(0, false);
-    d.spawnYtdec(0);
+    d.spawnAnidec(0);
     await until(() => d.child && d.sent.some((l) => l === 'open 0 ' + path.join(dir, 'video/000000.h264') + ' ' + path.join(dir, 'video/000000.idx')), 3000, 'open 0');
     A.replay(d.playingFile);
     const timer = driveAudio(d, A);
@@ -138,7 +138,7 @@ async function scenarioPlay() {
     d.ticking = true; d.state = 'playing'; d.gen++; d.lines = []; d.sent = []; d.videoChunk = null; d.audioIdx = null;
     d.boundaryDue = null; d.doneDue = null; d.elapsed = 0; d.total = 120288; d.stoppedAt = null;
     d.audioPathFor(0, false);
-    d.spawnYtdec(0);
+    d.spawnAnidec(0);
     await until(() => d.sent.some((l) => l.startsWith('open 0 ')), 3000, 'open 0 after the stop');
     A.replay(d.playingFile);
     const timer2 = driveAudio(d, A);
@@ -161,7 +161,7 @@ async function scenarioReplayMiddle() {
     spyChild(d);
     d.chunkMode();
     d.audioPathFor(13000, false);   // chunk 1 (starts 12305): the local position 695
-    d.spawnYtdec(13000);
+    d.spawnAnidec(13000);
     await until(() => d.sent.some((l) => l.startsWith('open 1 ')), 3000, 'open 1');
     await until(() => d.sent.includes('seek 13000'), 3000, 'seek 13000');
     A.replay(d.playingFile);
