@@ -30,7 +30,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.184';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.186';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -93,7 +93,7 @@ function defaults() {
         sbCategories: ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'music_offtopic'], // looked up, sent in extras  // a prefetched stream lookup is used this long (anifetch: 30 min, URLs: ~6 h)
         headMarginMs: 1500,  // on the head file: wait for audio.m4a this close to the head's end
         chunkFiles: true,    // 0.1.46 (was false): the anidec binary handles open/chunk/chunk_done (kit/rideani-anidec/src/player.cpp). 0.1.26: a library video plays from its own chunk files (anifetch --chunks, anidec `open`): on after the anidec binary with `open` is built
-        libSwitchMs: 300,    // 0.1.21: a library sound chunk's switch starts this close to its end (the next one from its start)
+        libSwitchMs: 5,      // 0.1.21: a library sound chunk's switch starts this close to its end (the next one from its start). 0.1.185: was 300 (the player's start, measured 7-36 ms in 0.1.184's logs): 300 cut the old chunk's last 0.3 s at each boundary (the pop). 0.1.186: 20 -> 5
         tickGapMaxMs: 2000,  // no player time for longer = the car holds our sound: the clock stays where the times stopped
         audioRetryMs: 1000,  // the audio start (connect + playFile) failed: tried once more after this
         audioBusyWaitsMs: [1000, 2000, 3000, 4000],   // the car refused the route (E_NOT_POSSIBLE): asked again after each

@@ -1835,3 +1835,16 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 검증: 합성 m4a(`mvhd` v0/v1)로 길이 계산을 확인했습니다(20020, 19488 ms). 스텁 테스트 `test_skip_synth`, `test_seek_wait`, `test_underrun_lib`, `test_chunk_ram`, `test_chunk_logic`는 통과했습니다(`test_chunk_legacy`는 끝까지 실행됨).
 - 확인 안 됨(차에서 해야 함): 실제 소리 청크 길이가 `dur_ms`와 얼마나 다른지, 끊김이 그 차이와 맞는지.
 
+## 0.1.185: 소리 청크 전환을 청크 끝 20 ms 전에 시작한다 (소리 튐)
+
+- 바꾼 것: `opts.libSwitchMs` 기본값 300 → 20 (anid.js). 버전 0.1.185.
+- 이유: 0.1.184 차 로그(보고서 4DUCHCWK)에서 전환 요청이 매 경계마다 청크 끝보다 약 0.3초 일찍 나왔습니다(청크 1: 시작 20020 ms, 전환 요청 19727 ms). 새 파일의 재생 시작(`replay`)은 7~36 ms였으므로 300 ms는 실제 필요량보다 훨씬 큽니다. 그 차이만큼 앞 청크의 끝부분이 잘려서 경계마다 소리가 튀었습니다. 청크 길이(계획 `dur_ms`와 실제 m4a 길이)는 거의 같았습니다(±20 ms), 그래서 원인이 아닙니다.
+- 검증: 기본값이 쓰이는 실제 데몬은 스텁 테스트로 확인되지 않습니다. 스텁 테스트(`test_chunk_logic`, `test_sync_sim`, `test_seek_wait`, `test_underrun_lib`, `test_chunk_ram`, `test_skip_synth`, `test_chunk_files`)는 각자 300을 넘기므로 통과 결과는 변경을 직접 확인하지 않습니다.
+- 확인 안 됨(차에서 해야 함): 경계에서 소리가 튀지 않는지, 전환 로그의 `switch wanted`가 청크 끝 근처(약 20 ms 전)에 오는지(`sound ... switch wanted at ... the chunk ends at ...` 줄).
+
+## 0.1.186: libSwitchMs 20 → 5
+
+- 바꾼 것: `opts.libSwitchMs` 기본값 20 → 5 (anid.js). 버전 0.1.186. 0.1.185 절의 "20 ms"는 이 변경 전 값입니다.
+- 이유: 전환을 청크 끝 5 ms 전에 시작하라는 요청에 따름. 새 파일 재생 시작이 7~36 ms이므로 남는 차이는 그 시간뿐입니다.
+- 확인 안 됨(차에서 해야 함): 경계 소리 튐이 줄었는지, 전환 로그의 `switch wanted`가 청크 끝 근처에 오는지.
+
