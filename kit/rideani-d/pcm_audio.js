@@ -138,6 +138,32 @@ PcmAudio.prototype.on287 = async function () {
 PcmAudio.prototype.isOurs = function (c) { return this.connId !== null && c.mainConnectionID === this.connId; };
 
 // connects 287 -> 1024; waits while another app holds 287 (up to TAKEN_WAIT_MS); never ends another app's connection
+// 0.1.204: source 287 must be marked available (RoutingControlObserver.hookSourceAvailablityStatusChange, as the tidal app
+// does before its connect) or the connect stays CS_CONNECTING with no sound. Its description comes from MainApp's src-gen
+// only (no catalog here yet); without one this logs why and changes nothing.
+const RCO_ID = 'org.genivi.am.routinginterface.RoutingControlObserver';
+PcmAudio.prototype.routing = async function (on) {
+    try {
+        if (!this.rco) {
+            const f = path.join(this.opts.srcGen, RCO_ID.replace(/\./g, '_') + '.json');
+            let desc = null;
+            try { desc = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { desc = null; }
+            if (!desc) { this.log('routing: no description of ' + RCO_ID + ' in ' + f + ': source ' + SOURCE_ID + ' availability not set'); return false; }
+            const someip = typeof this.opts.someip === 'string' ? require(this.opts.someip) : this.opts.someip;
+            const rco = await someip.buildProxy(desc, '1');
+            await rco.init();
+            this.rco = rco;
+        }
+        const r = await this.rco.callMethod('hookSourceAvailablityStatusChange',
+            { sourceID: SOURCE_ID, availability: { availability: on ? 'A_AVAILABLE' : 'A_UNAVAILABLE', availabilityReason: 0 } }, 5000);
+        this.log('routing: source ' + SOURCE_ID + ' ' + (on ? 'available' : 'unavailable') + ' ' + JSON.stringify(r));
+        return true;
+    } catch (e) {
+        this.log('routing: ' + (e && e.message || e));
+        return false;
+    }
+};
+
 PcmAudio.prototype.connect = async function () {
     await this.init();
     await this.waitAvailable();
@@ -151,11 +177,15 @@ PcmAudio.prototype.connect = async function () {
     }
     this.yieldedTo = null;
     this.asked = {};
+    await this.routing(true);   // 0.1.204: before the connect, as the tidal app does
     const go = () => this.cc.callMethod('connect', { sourceID: SOURCE_ID, sinkID: SINK_ID }, 5000).then((x) => { this.log('connect ' + JSON.stringify(x)); return x; });
     let r = await go();
     if (r && r.amError === 'E_ALREADY_EXISTS') { await this.dropLeftovers(); r = await go(); }
     if (!r || (r.amError !== 'E_OK' && r.amError !== 'E_ALREADY_EXISTS')) throw new Error('audio connect: ' + (r && r.amError));
     this.connId = (r.mainConnectionID === undefined || r.mainConnectionID === null) ? -1 : r.mainConnectionID;
+    // 0.1.204: the connection's state (CONNECTING or CONNECTED) is what decides whether there is sound: logged
+    const st = await this.cc.getValue('listOfMainConnections').catch((e) => 'read failed: ' + e);
+    this.log('connection state ' + JSON.stringify(st).slice(0, 400));
     this.claim(true);
 };
 
@@ -282,6 +312,7 @@ PcmAudio.prototype.disconnect = async function (id) {
         this.log('disconnect failed: ' + e + '; sweeping source ' + SOURCE_ID);
         await this.dropLeftovers().catch((e2) => this.log('sweep failed: ' + e2));
     }
+    await this.routing(false);   // 0.1.204: the source is unavailable again once we let go
 };
 
 PcmAudio.prototype.play = function (file) {

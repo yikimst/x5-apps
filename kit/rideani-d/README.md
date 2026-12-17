@@ -1978,3 +1978,16 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 0.1.201(취소된 시험)의 `videoPos()` 기준 재시작은 이 잘못된 영상 시계를 읽었으므로 효과가 없었습니다.
 - 바꾼 것: `spawnAnidec()`에서 청크 모드일 때 `this.vidSeek = want`를 먼저 넣습니다. 청크가 바로 열리면 `openVideo()`가 소비하고, 아직 없으면 나중에 청크가 열릴 때 소비합니다. `setFill()`은 0.1.202와 같은 원래 코드입니다. 버전 0.1.203(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 확인 안 됨(차에서 해야 함): Zoom 뒤 화면과 소리가 맞는지, 청크 경계 근처와 여러 번 누른 뒤에도 맞는지, 그리고 `anidec ... (restart at ...)` 직후 `clock` 값이 그 위치에서 시작하는지.
+
+## 0.1.204: PCM 소리가 안 나던 문제 (CarLife 소스 287을 사용 가능으로 표시하지 않음)
+
+- 증상: PCM 소리 모드에서 소리가 아예 나지 않음. 보고서 `P4EKNAJC`에서 재생기는 열리고 디코드도 됐고(`decoded 317 frames, 0 errors`), CommandControl 연결도 `E_OK`였지만 소리는 없음. 미디어플레이어 소리 모드는 정상.
+- 원인 (tidal 앱 코드와 비교): tidal의 `car_audio.js`는 연결 전에 `RoutingControlObserver.hookSourceAvailablityStatusChange`로 소스 287을 `A_AVAILABLE`로 표시하고, 해제할 때 `A_UNAVAILABLE`로 되돌립니다. 이 주석에는 "287은 CarLife 폰이 없으면 A_UNAVAILABLE이고, 그 상태에서 연결하면 CS_CONNECTING에 머문다"고 적혀 있습니다. 우리 포팅(0.1.195)에는 이 단계가 없었습니다.
+- 바꾼 것 (`pcm_audio.js`):
+  - `routing(on)`: `RoutingControlObserver` 프록시를 MainApp src-gen의 설명 파일(`org_genivi_am_routinginterface_RoutingControlObserver.json`)로 만들어 `hookSourceAvailablityStatusChange`를 호출합니다. 설명 파일이 없으면 이유를 로그에 남기고 아무것도 바꾸지 않습니다. 카탈로그는 아직 쓰지 않습니다.
+  - `connect()`: 연결 전에 `routing(true)`를 호출합니다.
+  - 연결 직후 `listOfMainConnections`를 읽어 로그에 남깁니다(연결 상태 확인용).
+  - `disconnect()`: 끝에 `routing(false)`를 호출합니다.
+- 버전 0.1.204 (`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 미디어플레이어 모드 코드는 바꾸지 않았습니다.
+- 차에서 로그로 확인할 것: `routing: source 287 available {...}`(성공 여부 또는 `no description of ... in ...`), `connection state [...]`에서 상태가 CONNECTED인지. 설명 파일이 없다는 로그가 나오면 카탈로그 경로를 추가해야 합니다.
+- 확인 안 됨: 차에서 소리가 나는지.
