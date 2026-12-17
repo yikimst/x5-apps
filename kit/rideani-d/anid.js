@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.197';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.198';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -1170,8 +1170,12 @@ function Daemon(o) {
         error: (v) => this.onPlaybackError(v)
     };
     // 0.1.192: the MediaPlayer backend unless opts.audioMode is 'pcm' (0.1.194: built, untested on the car)
-    const mediaAudio = new Audio(this.opts, audioHandlers);
-    this.audio = this.opts.audioMode === 'pcm' ? new PcmAudio(this.opts, mediaAudio, audioHandlers) : mediaAudio;   // 0.1.194: pcm = tidal-player over CarLife (source 287)
+    // 0.1.198: the switch (the app's setting, hello / audio): the media player unless the switch is on (off = the default)
+    this.audioHandlers = audioHandlers;
+    this.mediaAudio = new Audio(this.opts, audioHandlers);
+    this.audioKind = this.opts.audioMode === 'pcm' ? 'pcm' : 'mediaplayer';
+    this.audioNext = null;   // a switch asked while a video plays: applied at the next play
+    this.audio = this.audioKind === 'pcm' ? new PcmAudio(this.opts, this.mediaAudio, audioHandlers) : this.mediaAudio;   // 0.1.194: pcm = tidal-player over CarLife (source 287)
     this.audio.preList = () => this.hudList();
     this.hudOff = false;   // the player refused the list once (older firmware): not asked again until a restart
     this.childFetch = !this.opts.httpRequest;
@@ -1651,6 +1655,7 @@ Daemon.prototype.onLine = function (line) {
     
     case 'send_logs': return this.sendLogs(m.app);
     case 'hello': return this.hello(m);
+    case 'audio': return this.setAudioMode(!!m.pcm);   // 0.1.198: the app's sound switch (on = PCM, off = media player)
     case 'health': return this.health();
     
     
@@ -1684,7 +1689,30 @@ Daemon.prototype.onLine = function (line) {
 };
 // `hello` {app, lang?, region?} -> hello{service, caps}. A lang or region that does not match is dropped (logged), never
 // refused: the app still learns the caps. Kept for this connection (onClient clears them) as the hl / gl of its requests
+// 0.1.198: the sound backend by the switch. Off = the MediaPlayer (the default). While a video plays, the switch waits for
+// the next play (audioNext); otherwise the backend changes now, the old one released first.
+Daemon.prototype.setAudioMode = function (pcm) {
+    const want = pcm ? 'pcm' : 'mediaplayer';
+    if (want === this.audioKind && !this.audioNext) return Promise.resolve();
+    if (this.state === 'playing' || this.state === 'paused' || this.state === 'preparing') {
+        this.audioNext = want;
+        this.log('audio: ' + want + ' at the next play (' + this.state + ')');
+        return Promise.resolve();
+    }
+    this.audioNext = null;
+    return this.swapAudio(want);
+};
+Daemon.prototype.swapAudio = async function (want) {
+    if (want === this.audioKind) return;
+    await this.audio.release().catch((e) => this.log('audio release: ' + (e && e.message || e)));
+    this.audioKind = want;
+    this.audio = want === 'pcm' ? new PcmAudio(this.opts, this.mediaAudio, this.audioHandlers) : this.mediaAudio;
+    this.audio.preList = () => this.hudList();
+    this.log('audio: ' + (want === 'pcm' ? 'PCM (tidal-player over CarLife)' : 'media player'));
+};
+
 Daemon.prototype.hello = function (m) {
+    if (typeof m.pcm === 'boolean') this.setAudioMode(m.pcm);   // 0.1.198: the app's switch, sent with hello at each connect
     this.hl = typeof m.lang === 'string' && LANG_RE.test(m.lang) ? m.lang : null;
     this.gl = typeof m.region === 'string' && REGION_RE.test(m.region) ? m.region : null;
     const bad = (m.lang !== undefined && !this.hl ? ' (bad lang dropped)' : '') + (m.region !== undefined && !this.gl ? ' (bad region dropped)' : '');
@@ -1945,6 +1973,7 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     const own = restore || { ms: 0, paused: false, height: qualityHeight(quality, readJson(this.opts.leaseFile)) };
     this.restart = own;
     await this.stop(null);   // playing always wins
+    if (this.audioNext) { const w = this.audioNext; await this.swapAudio(w).then(() => { if (this.audioNext === w) this.audioNext = null; }, (e) => this.log('audio switch: ' + (e && e.message || e))); }   // 0.1.198
     if (this.restart !== own) return undefined;   // stopped, or replaced, while the one before stopped
     if (this.restart !== own) return undefined;
     if (own.fill !== undefined) fill = own.fill;
