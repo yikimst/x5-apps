@@ -138,7 +138,9 @@ mgu.run({
         // the page's loop (ctx.loop, end of run): input that comes through signals, not the kit, kicks it
         let viewLoop = null;
         const kick = () => { if (viewLoop) viewLoop.kick(); };
-        const changed = () => { dirty = true; if (ctx.background) ctx.background('playing', model.active()); labels(); };
+        // 0.1.56: changed() also refreshes MAIN_INFO (every model change comes here: daemon messages, connect, play)
+        let logTimer = null, infoShown = null;
+        const changed = () => { dirty = true; if (ctx.background) ctx.background('playing', model.active()); labels(); info(); logWatch(); };
         const backKey = {};                              // page -> the tile the controller was on when it was left
         let clockSeen = false, clockFrom = 'home';   // the wrong-clock warning: shown once this app session, left from there
         function show(m) {
@@ -213,7 +215,7 @@ mgu.run({
         let logsFrom = 'home';
         function openLogs() {
             const hmiScreen = !(ctx.display && ctx.display.own && ctx.display.own());   // (no Send button drawn there)
-            if (hmiScreen && mode === 'logs' && model.logs && model.logs.state === 'confirm') { model.sendLogs(APP_VERSION); return; }
+            if (hmiScreen && mode === 'logs' && model.logs && model.logs.state === 'confirm') { model.sendLogs(APP_VERSION); logWatch(); return; }
             if (mode !== 'logs') logsFrom = mode;
             model.askLogs();
             show('logs');
@@ -227,10 +229,22 @@ mgu.run({
             else if (model.active()) s = (model.state === 'preparing' ? message('Preparing {percent} %: ', { percent: Math.round(model.pct) }) : model.state === 'paused' ? translate('Paused: ') : translate('Playing: ')) + model.title;
             else s = translate('Search, or pick a recent search below');
             if (model.connected && model.clock) s = whole('Wrong clock ({date}): security reduced', { date: model.clock }) + ' · ' + s;
+            if (s === infoShown) return;
+            infoShown = s;
             ui.text('MAIN_INFO', s, 0, 'Text', { literal: true });
         }
         info();
-        setInterval(() => { try { model.checkLogs(Date.now(), LOGS_MS); if (ui.isVisible('MAIN')) info(); } catch (e) { log.error('info', e); } }, 1000);
+        // 0.1.56: the 45 s limit of a log report is checked only while one is sending (no timer otherwise)
+        function logWatch() {
+            const sending = !!(model.logs && model.logs.state === 'sending');
+            if (sending && !logTimer) {
+                logTimer = setInterval(() => {
+                    try { model.checkLogs(Date.now(), LOGS_MS); } catch (e) { log.error('logs', e); }
+                    if (!model.logs || model.logs.state !== 'sending') { clearInterval(logTimer); logTimer = null; }
+                }, 1000);
+            } else if (!sending && logTimer) { clearInterval(logTimer); logTimer = null; }
+        }
+        logWatch();
 
         /* ---------- playing ---------- */
         // the decoder's picture size. Full-screen layout: the whole screen, for the full view (anidec fits, or
@@ -270,6 +284,7 @@ mgu.run({
             if (model.id === id && model.active()) return;
             playRect = rect();
             model.play(id, playRect, settings.get('fill') !== false, it, { quality: settings.get('quality'), noUpscale: true, next: upcoming() });
+            changed();   // 0.1.56: 'Preparing' shows at once (MAIN_INFO), not on the service's first answer
         }
         // what plays next, for the cluster's and head-up display's list (the service lists them after the one playing)
         function upcoming() {
@@ -1068,7 +1083,7 @@ mgu.run({
                 cv.text(whole(label), x, y + 49, 30, key === focusKey ? '#0f0f0f' : '#ffffff', { literal: true, font: 'bold', align: 'center' });
                 if (cv.own) cv.target(x - w / 2, y, w, h, () => { fn(); dirty = true; }, key, 38);
             };
-            const send = () => model.sendLogs(APP_VERSION), back = () => { model.dropLogs(); goBack(logsFrom); };
+            const send = () => { model.sendLogs(APP_VERSION); logWatch(); }, back = () => { model.dropLogs(); goBack(logsFrom); };
             if (l.state === 'sending') return say(cv, whole('Sending...'));
             if (l.state === 'sent') {
                 say(cv, whole('Sent. Report code:'));
