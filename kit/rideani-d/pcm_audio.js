@@ -1,0 +1,334 @@
+'use strict';
+/**
+ * pcm_audio.js - the PCM sound backend (0.1.194, phase 2: first build, not yet tested on the car).
+ *
+ * The daemon plays a file through the BMW MediaPlayer (anid.js `Audio`). This backend does not: it connects the
+ * CarLife input (source 287) to the main speakers (sink 1024) through the audio manager, then runs tidal-player
+ * (build/tidal-player, the native PCM player of idrive7-tidal, FFmpeg decodes inside it) and feeds it the
+ * chunks as one continuous ADTS stream (animp4/adts.py, one child process per chunk). The player writes the PCM to
+ * the ALSA device `plug:smartx:CarLifeMedia_CF_48_STEREO`. Only one player runs per playback; a chunk switch
+ * (replay of the next chunk in the same folder) is already in the stream, so it is not restarted; a seek starts a
+ * new player at the chunk that holds the position.
+ *
+ * What the daemon sees is the MediaPlayer's shape: its `time` ({elapsed, total} in ms) and `state`
+ * ('PLAYER_STATE_PLAY' / 'PLAYER_STATE_STOP') come from the player's ticks and end, so anid.js's chunk switch and
+ * end handling run as before. The default stays 'mediaplayer'; this is taken with MGU_ANI_AUDIO=pcm.
+ *
+ * The claims of the other apps (tidal's car_audio.js, 0.8.x rules, folder /tmp/aurelm-287): each app that wants
+ * the speakers writes <app>.json there with the time it started wanting them. Before connecting, 287 connections
+ * that no app claims (the car's own, brought back after a start) are ended, and a 287 connection that another app
+ * holds is never ended. The holder that sees a newer claim lets go (its player stops, onYield tells the app), and
+ * connects again when 287 is free and no newer claim is there. Not done: the clock across chunk joins is the
+ * feed's estimate; the player's priming per chunk; car tests.
+ */
+
+const cp = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+
+const SOURCE_ID = 287, SINK_ID = 1024;
+const ALSA = 'plug:smartx:CarLifeMedia_CF_48_STEREO';
+const CC_INST = '1';            // the CommandControl instance (IFACES in anid.js)
+const PLAYER = path.join(__dirname, 'tidal-player');
+const ADTS = path.join(__dirname, 'animp4', 'adts.py');
+const CLAIM_DIR = '/tmp/aurelm-287';   // the same folder tidal's car_audio.js uses (its claims are read here)
+const APP = 'rideani';
+const TAKEN_WAIT_MS = 30000;          // how long a play waits for 287 to be free before it gives up
+
+function PcmAudio(opts, base, handlers) {
+    this.opts = opts;
+    this.base = base;              // the MediaPlayer Audio: its descriptions() (the service descriptions) are used here
+    this.h = handlers || {};       // {time, state, error}: the daemon's handlers (MediaPlayer shape)
+    this.cc = null;
+    this.mp = null;                // no MediaPlayer in this backend: the daemon's MediaPlayer checks read it as "not there"
+    this.connId = null;
+    this.pending = null;
+    this.releasing = null;
+    this.diag = [];
+    this.unsupported = null;
+    this.hudMode = null;
+    this.preList = null;
+    this.session = null;           // the player run under way: {proc, gen, file, list, base, startMs, ended}
+    this.gen = 0;
+    this.file = null;
+    this.claimAt = 0;              // when we started wanting the speakers (our claim file)
+    this.asked = {};               // 287 connections of nobody's we already asked to end
+    this.watch = null;             // the timer that looks for a newer claim while we hold 287
+    this.yieldedTo = null;
+}
+
+PcmAudio.prototype.log = function (s) { this.opts.log('pcm: ' + s); };
+
+PcmAudio.prototype.init = async function () {
+    if (this.cc) return;
+    const someip = typeof this.opts.someip === 'string' ? require(this.opts.someip) : this.opts.someip;
+    const d = await this.base.descriptions();
+    const cc = await someip.buildProxy(d.CommandControl, CC_INST);
+    await cc.init();
+    this.cc = cc;
+};
+
+PcmAudio.prototype.waitAvailable = async function () {
+    const end = Date.now() + (this.opts.availWaitMs || 5000);
+    while (!(await this.cc.isAvailable())) {
+        if (Date.now() > end) throw new Error('CommandControl not available');
+        await new Promise((r) => setTimeout(r, 100));
+    }
+};
+
+// our source's leftover connections (a killed daemon, or the car's own) on 287 are ended before we connect
+PcmAudio.prototype.dropLeftovers = async function () {
+    if (!this.cc) return 0;
+    await this.waitAvailable();
+    const list = await this.cc.getValue('listOfMainConnections');
+    const ours = (Array.isArray(list) ? list : []).filter((c) => c && c.sourceID === SOURCE_ID);
+    for (const c of ours) {
+        const r = await this.cc.callMethod('disconnect', { mainConnectionID: c.mainConnectionID }, 5000).catch((e) => String(e));
+        this.log('leftover connection ' + c.mainConnectionID + ' disconnect ' + JSON.stringify(r));
+    }
+    return ours.length;
+};
+
+PcmAudio.prototype.why = function (e) { return e && e.message ? e.message : String(e); };
+PcmAudio.prototype.sources = function () { return 'PCM (tidal-player, source ' + SOURCE_ID + ' -> sink ' + SINK_ID + ')'; };
+
+// ---- the claims of the apps (see the header) ----
+const claimPath = () => path.join(CLAIM_DIR, APP + '.json');
+PcmAudio.prototype.claim = function (on) {
+    try {
+        if (!on) { fs.unlinkSync(claimPath()); return; }
+        try { fs.mkdirSync(CLAIM_DIR); fs.chmodSync(CLAIM_DIR, 0o1777); } catch (e) { /* there already */ }
+        this.claimAt = Date.now();
+        fs.writeFileSync(claimPath(), JSON.stringify({ app: APP, at: this.claimAt }));
+        try { fs.chmodSync(claimPath(), 0o644); } catch (e) { /* not ours to change */ }
+    } catch (e) { this.log('claim: ' + e.message); }
+};
+// the newest claim of another app, if newer than ours
+PcmAudio.prototype.newerClaim = function () {
+    let best = null;
+    try {
+        fs.readdirSync(CLAIM_DIR).forEach((f) => {
+            if (!/\.json$/.test(f) || f === APP + '.json') return;
+            try { const c = JSON.parse(fs.readFileSync(path.join(CLAIM_DIR, f), 'utf8')); if (c && c.at > this.claimAt && (!best || c.at > best.at)) best = c; } catch (e) { /* half written */ }
+        });
+    } catch (e) { /* no folder */ }
+    return best;
+};
+// does another app claim the speakers at all (any age, any file we cannot read)?
+PcmAudio.prototype.otherClaim = function () {
+    try { return fs.readdirSync(CLAIM_DIR).some((f) => /\.json$/.test(f) && f !== APP + '.json'); } catch (e) { return !(e && e.code === 'ENOENT'); }
+};
+// the 287 connections of nobody's: ended, each asked once (only when no app claims 287)
+PcmAudio.prototype.endUnclaimed = async function (other) {
+    const fresh = other.filter((c) => !this.asked[c.mainConnectionID]);
+    if (!fresh.length || this.otherClaim()) return other;
+    this.log('287 in use (' + other.map((c) => c.mainConnectionID).join(', ') + ') and claimed by no app: ending ' + JSON.stringify(fresh));
+    for (const c of fresh) {
+        this.asked[c.mainConnectionID] = true;
+        try { this.log('disconnect ' + c.mainConnectionID + ' (unclaimed) ' + JSON.stringify(await this.cc.callMethod('disconnect', { mainConnectionID: c.mainConnectionID }, 5000))); } catch (e) { this.log('disconnect ' + c.mainConnectionID + ': ' + e); }
+    }
+    return (await this.on287()).filter((c) => !this.isOurs(c));
+};
+PcmAudio.prototype.on287 = async function () {
+    const r = await this.cc.callMethod('getListMainConnections', {}, 5000).catch(() => null);
+    const list = Array.isArray(r) ? r : (r && Object.values(r).find(Array.isArray)) || [];
+    return list.filter((x) => x && x.sourceID === SOURCE_ID);
+};
+PcmAudio.prototype.isOurs = function (c) { return this.connId !== null && c.mainConnectionID === this.connId; };
+
+// connects 287 -> 1024; waits while another app holds 287 (up to TAKEN_WAIT_MS); never ends another app's connection
+PcmAudio.prototype.connect = async function () {
+    await this.init();
+    await this.waitAvailable();
+    const end = Date.now() + (this.opts.pcmTakenWaitMs || TAKEN_WAIT_MS);
+    for (;;) {
+        let other = (await this.on287()).filter((c) => !this.isOurs(c));
+        if (other.length) other = await this.endUnclaimed(other);
+        if (!other.length && !(this.yieldedTo && this.newerClaim())) break;
+        if (Date.now() > end) throw new Error('287 is taken by another app (' + (this.yieldedTo || 'in use') + ')');
+        await new Promise((r) => setTimeout(r, 1000));
+    }
+    this.yieldedTo = null;
+    this.asked = {};
+    const go = () => this.cc.callMethod('connect', { sourceID: SOURCE_ID, sinkID: SINK_ID }, 5000).then((x) => { this.log('connect ' + JSON.stringify(x)); return x; });
+    let r = await go();
+    if (r && r.amError === 'E_ALREADY_EXISTS') { await this.dropLeftovers(); r = await go(); }
+    if (!r || (r.amError !== 'E_OK' && r.amError !== 'E_ALREADY_EXISTS')) throw new Error('audio connect: ' + (r && r.amError));
+    this.connId = (r.mainConnectionID === undefined || r.mainConnectionID === null) ? -1 : r.mainConnectionID;
+    this.claim(true);
+};
+
+// while we hold 287: a newer claim of another app means we let go (player stopped, connection ended, onYield)
+PcmAudio.prototype.startWatch = function () {
+    this.stopWatch();
+    this.watch = setInterval(() => {
+        if (this.connId === null || !this.session) return;
+        const c = this.newerClaim();
+        if (!c) return;
+        this.log(c.app + ' wants the speakers (since ' + new Date(c.at).toISOString() + '): letting go');
+        this.yieldedTo = c.app;
+        this.release().catch((e) => this.log('yield: ' + (e && e.message || e)));
+        if (typeof this.opts.onYield === 'function') { try { this.opts.onYield(c.app); } catch (e) { this.log('onYield: ' + e); } }
+    }, 2000);
+};
+PcmAudio.prototype.stopWatch = function () { if (this.watch) { clearInterval(this.watch); this.watch = null; } };
+
+// the chunk list to feed: the folder's index.json from the file on (a chunk), else the file alone
+function feedList(file, startMs) {
+    const dir = path.dirname(file), base = path.basename(file);
+    let ix = null;
+    try { ix = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')); } catch (e) { ix = null; }
+    if (!Array.isArray(ix)) return { list: [{ path: file, start: 0, dur: 0 }], first: 0 };
+    const at = ix.findIndex((c) => c && c.file === base);
+    if (at < 0) return { list: [{ path: file, start: 0, dur: 0 }], first: 0 };
+    const list = ix.slice(at).map((c) => ({ path: path.join(dir, c.file), start: c.start_ms || 0, dur: c.dur_ms || 0 }));
+    return { list, first: at, startMs: startMs };
+}
+
+// starts the player at file (from startMs into it), the chunks after it fed in order
+PcmAudio.prototype.startSession = async function (file, startMs) {
+    await this.stopSession();   // one player at a time
+    if (this.connId === null) await this.connect();
+    const gen = ++this.gen;
+    const { list } = feedList(file, startMs);
+    const env = Object.assign({}, process.env, {
+        MGU_AUDIO: 'alsa:' + ALSA,
+        MGU_RUN_AS: this.opts.pcmRunAs || 'nobody',
+        MGU_GROUPS: 'mgu_alsa,audio',
+        MGU_PREBUFFER_MS: '1500'
+    });
+    if (startMs > 0) env.MGU_START_MS = String(Math.round(startMs));
+    const proc = cp.spawn(PLAYER, [], { env, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+    const s = { proc, gen, file, list, base: 0, startMs: startMs || 0, ended: false, sawTick: false, pos: 0 };
+    this.session = s;
+    this.file = file;
+    this.startWatch();
+    const rl = readline.createInterface({ input: proc.stdout });
+    rl.on('line', (line) => { if (this.session === s) this.onLine(s, line); });
+    proc.stderr.on('data', (d) => this.log('player: ' + String(d).trim().slice(0, 300)));
+    proc.on('exit', (code) => {
+        if (this.session === s) this.session = null;
+        if (!s.ended && code !== 0) this.log('player exit ' + code);
+    });
+    proc.on('error', (e) => this.log('player: ' + e.message));
+    this.feed(s).catch((e) => this.log('feed: ' + (e && e.message || e)));
+    return s;
+};
+
+// one ADTS child per chunk, its output piped to the player's stdin (end of the last chunk ends the input)
+PcmAudio.prototype.feed = async function (s) {
+    const py = this.opts.pythonCmd || 'python3';
+    let t = 0;   // the chunks' start on the session clock (ms), estimated from index dur_ms
+    for (const c of s.list) {
+        if (this.session !== s || s.proc.stdin.destroyed) return;
+        s.chunks = s.chunks || [];
+        s.chunks.push({ file: path.basename(c.path), at: t, dur: c.dur });
+        t += c.dur;
+        await new Promise((resolve, reject) => {
+            const child = cp.spawn(py, ['-I', ADTS, c.path], { stdio: ['ignore', 'pipe', 'pipe'] });
+            child.stderr.on('data', (d) => this.log('adts: ' + String(d).trim().slice(0, 200)));
+            child.stdout.pipe(s.proc.stdin, { end: false });
+            child.on('error', reject);
+            child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('adts exit ' + code + ' for ' + path.basename(c.path)))));
+        });
+    }
+    if (this.session === s && !s.proc.stdin.destroyed) s.proc.stdin.end();
+};
+
+PcmAudio.prototype.onLine = function (s, line) {
+    if (line.indexOf('MGU ') !== 0) return;
+    let ev;
+    try { ev = JSON.parse(line.slice(4)); } catch (e) { return; }
+    if (ev.ev === 'open') {
+        s.duration = typeof ev.duration === 'number' ? ev.duration : null;
+    } else if (ev.ev === 'tick') {
+        const sessionMs = (s.startMs || 0) + (ev.pos || 0) * 1000;
+        if (!s.sawTick) { s.sawTick = true; this.emitState('PLAYER_STATE_PLAY'); }
+        // the chunk the clock is in: its own clock (from 0) is what the daemon reads as elapsed
+        let cur = s.chunks && s.chunks.length ? s.chunks[0] : null;
+        if (s.chunks) for (const c of s.chunks) if (c.at <= sessionMs) cur = c;
+        if (cur && cur.dur > 1) this.emitTime({ elapsed: Math.max(0, sessionMs - cur.at), total: cur.dur });
+    } else if (ev.ev === 'end') {
+        s.ended = true;
+        this.emitState('PLAYER_STATE_STOP');
+    } else if (ev.ev === 'error') {
+        s.ended = true;
+        this.log('player error ' + ev.code + ': ' + ev.message);
+    }
+};
+
+PcmAudio.prototype.emitState = function (v) { if (typeof this.h.state === 'function') { try { this.h.state(v); } catch (e) { this.log('state: ' + e); } } };
+PcmAudio.prototype.emitTime = function (v) { if (typeof this.h.time === 'function') { try { this.h.time(v); } catch (e) { this.log('time: ' + e); } } };
+
+PcmAudio.prototype.control = function (s, line) {
+    try { s.proc.stdio[3].write(line + '\n'); } catch (e) { this.log('control: ' + e.message); }
+};
+
+PcmAudio.prototype.stopSession = async function () {
+    const s = this.session;
+    this.session = null;
+    if (!s) return;
+    this.control(s, 'quit');
+    try { s.proc.stdin.destroy(); } catch (e) { /* already closed */ }
+};
+
+PcmAudio.prototype.disconnect = async function (id) {
+    try {
+        if (id === -1) throw new Error('no connection id');
+        this.log('disconnect ' + JSON.stringify(await this.cc.callMethod('disconnect', { mainConnectionID: id }, 5000)));
+    } catch (e) {
+        this.log('disconnect failed: ' + e + '; sweeping source ' + SOURCE_ID);
+        await this.dropLeftovers().catch((e2) => this.log('sweep failed: ' + e2));
+    }
+};
+
+PcmAudio.prototype.play = function (file) {
+    const p = this.startSession(file, 0).then(() => { this.file = file; });
+    this.pending = p.catch(() => {});
+    return p;
+};
+
+// the next chunk of the playing session is already in the stream: nothing to restart. Another file: a new player.
+PcmAudio.prototype.replay = function (file) {
+    const s = this.session;
+    if (s && s.chunks && s.chunks.some((c) => c.file === path.basename(file)) && path.dirname(file) === path.dirname(s.file)) {
+        this.file = file;
+        return Promise.resolve();
+    }
+    const p = this.startSession(file, 0).then(() => { this.file = file; });
+    this.pending = p.catch(() => {});
+    return p;
+};
+
+PcmAudio.prototype.button = function (b) {
+    const s = this.session;
+    if (!s) return Promise.resolve();
+    if (b === 'STOP') this.control(s, 'pause');
+    else if (b === 'PLAY') this.control(s, 'resume');
+    return Promise.resolve();
+};
+
+// a seek inside the playing file: a new player at that place (the chunk that holds it is found by the daemon's ms)
+PcmAudio.prototype.seek = function (ms) {
+    const file = this.file;
+    if (!file) return Promise.resolve();
+    const p = this.startSession(file, Math.max(0, ms)).then(() => {});
+    this.pending = p.catch(() => {});
+    return p;
+};
+
+PcmAudio.prototype.release = async function () {
+    this.stopWatch();
+    if (this.pending) await this.pending;
+    if (this.releasing) await this.releasing;
+    await this.stopSession();
+    if (this.connId === null) return;
+    const id = this.connId;
+    this.connId = null;
+    this.claim(false);
+    const p = this.releasing = this.disconnect(id);
+    try { await p; } finally { if (this.releasing === p) this.releasing = null; }
+};
+
+module.exports = { PcmAudio: PcmAudio, SOURCE_ID: SOURCE_ID, SINK_ID: SINK_ID };

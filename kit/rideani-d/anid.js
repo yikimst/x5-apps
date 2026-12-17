@@ -17,6 +17,7 @@ const cp = require('child_process');
 const readline = require('readline');
 const proxy = require('./proxy.js');
 const { Library } = require('./library.js');
+const { PcmAudio } = require('./pcm_audio.js');   // 0.1.192: the PCM sound backend (phase 1: switch only)
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const isVid = (id) => typeof id === 'string' && ID_RE.test(id);   // (String(['x...']) would pass ID_RE, then break path.join)
@@ -30,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.191';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.195';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -59,6 +60,7 @@ function defaults() {
         cacheDir: env.MGU_ANI_CACHE || '/var/opt/rideani-d/cache',
         logDir: env.MGU_ANI_LOGDIR || '/var/opt/rideani-d/log',
         sock: env.MGU_ANI_SOCK || '/run/rideani-d/ctl.sock',
+        audioMode: env.MGU_ANI_AUDIO === 'pcm' ? 'pcm' : 'mediaplayer',   // 0.1.192: which sound backend (pcm_audio.js is not built yet)
         sockGid: 12202, // tm_oap_app
         accountFile: env.MGU_ANI_ACCOUNT || '/var/opt/rideani-d/state/account.json',
         reportUrl: env.MGU_ANI_REPORT_URL || REPORT_URL,
@@ -1162,11 +1164,14 @@ function Daemon(o) {
     this.thumbN = 0;
     this.timers = [];
     this.ready = new Promise((r) => { this.readyResolve = r; }); // leftover check done
-    this.audio = new Audio(this.opts, {
+    const audioHandlers = {
         time: (v) => this.onTime(v),
         state: (v) => this.onPlayerState(v),
         error: (v) => this.onPlaybackError(v)
-    });
+    };
+    // 0.1.192: the MediaPlayer backend unless opts.audioMode is 'pcm' (0.1.194: built, untested on the car)
+    const mediaAudio = new Audio(this.opts, audioHandlers);
+    this.audio = this.opts.audioMode === 'pcm' ? new PcmAudio(this.opts, mediaAudio, audioHandlers) : mediaAudio;   // 0.1.194: pcm = tidal-player over CarLife (source 287)
     this.audio.preList = () => this.hudList();
     this.hudOff = false;   // the player refused the list once (older firmware): not asked again until a restart
     this.childFetch = !this.opts.httpRequest;

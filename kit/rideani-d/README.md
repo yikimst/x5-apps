@@ -1888,3 +1888,37 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 유지: 0.1.188의 `BUILT` 2026-12-16 (빌드 날짜는 되돌리지 않음).
 - 확인 안 됨(차에서 해야 함): 재생이 19초 부근에서 멈추지 않는지, 로그 보내기가 되는지.
 
+
+## 0.1.192: PCM 소리 백엔드의 전환 뼈대 (1단계)
+
+- 바꾼 것: `pcm_audio.js`를 새로 추가했습니다(`PcmAudio`). 아직 소리를 내지 않고 모든 호출을 거절합니다. `anid.js`는 `opts.audioMode`가 `'pcm'`일 때만 이 백엔드를 씁니다. 기본값은 `'mediaplayer'`이고 기존 `Audio`(MediaPlayer)를 그대로 씁니다. 켜는 방법은 `MGU_ANI_AUDIO=pcm`입니다. `component.json`에 `pcm_audio.js`를 `files`로 추가했습니다. 버전은 0.1.192입니다.
+- 이유: MediaPlayer 대신 CarLife 입력(소스 287, 싱크 1024, ALSA `plug:smartx:CarLifeMedia_CF_48_STEREO`)으로 PCM을 흘려 보내는 방식을 나중에 붙일 수 있게 자리를 먼저 만들었습니다.
+- 동작 변화: 없습니다(기본값 `mediaplayer`). `pcm`으로 바꾸면 재생이 되지 않고 "PCM sound is not built yet" 메시지가 나옵니다.
+- 확인 안 됨(차에서 해야 함): 기본값에서 재생이 0.1.191과 같은지. 2단계 전에는 PCM 모드를 쓰지 마세요.
+
+## 0.1.193: AAC를 ADTS 스트림으로 바꾸는 도구 (PCM 2단계 준비)
+
+- 바꾼 것: `animp4/adts.py`를 새로 추가했습니다. 오디오 청크(`audio/NNNNNN.m4a`)의 AAC 프레임마다 7바이트 ADTS 헤더를 붙여 한 줄로 이어 쓸 수 있는 스트림을 만듭니다. `python3 adts.py <file.m4a> > out.aac` 로 실행합니다.
+- 이유: 재생기(tidal-player)는 청크마다 다시 열지 않고 한 스트림으로 입력을 받아야 청크 경계에서 끊기지 않습니다. MP4는 여러 개를 이어 붙일 수 없지만 ADTS는 프레임마다 헤더가 있어 이어 붙일 수 있습니다.
+- 동작 변화: 없습니다. 재생 경로(`anid.js`)는 이 파일을 아직 쓰지 않습니다. `component.json`의 `files`에 `animp4/adts.py`를 추가했습니다. 버전은 0.1.193입니다.
+- 확인한 것(개발 PC, ffmpeg): 48kHz 스테레오 AAC 5초짜리를 ADTS로 바꿔 ffmpeg로 디코드했을 때 236프레임이 나왔고, 원본 m4a 디코드보다 4096바이트(1024 샘플, 스테레오 16비트) 더 길었습니다. 원본 MP4의 edit list가 인코더 지연(priming) 1024샘플을 잘라내기 때문입니다. ADTS에는 edit list가 없어 이 지연이 남습니다. 청크끼리 이어 붙일 때는 청크마다 이 앞부분이 들어가므로, 2단계에서 청크 시작 지점을 맞출 때 이 1024샘플 차이를 고려해야 합니다.
+- 확인 안 됨: 차(head unit)의 Python 3.12에서 실행, 실제 청크 파일 대상 검증.
+
+## 0.1.194: PCM 소리 백엔드 (2단계, 차에서 아직 안 해봄)
+
+- 바꾼 것: `pcm_audio.js`가 실제로 동작합니다. CommandControl로 소스 287(CarLife 입력)을 싱크 1024(메인 스피커)에 연결하고, `tidal-player`(FFmpeg 디코드 포함)를 띄워 ALSA `plug:smartx:CarLifeMedia_CF_48_STEREO`로 PCM을 씁니다.
+- 청크 흐름: 재생 한 번에 재생기 한 개를 띄우고, 같은 폴더의 `index.json` 순서대로 청크를 `animp4/adts.py`로 ADTS로 바꿔 재생기 stdin에 이어 넣습니다. 다음 청크로 넘어갈 때(`replay`)는 이미 스트림에 들어 있으므로 재생기를 다시 띄우지 않습니다. 탐색(`seek`)은 재생기를 새로 띄워 그 위치부터 다시 씁니다.
+- 데몬과의 연결: 재생기의 `tick`/`end`를 MediaPlayer와 같은 모양(`time` {elapsed,total}, `PLAYER_STATE_PLAY/STOP`)으로 바꿔 넘기므로 기존 청크 전환과 끝 처리가 그대로 돕니다.
+- 설정: `MGU_ANI_AUDIO=pcm`일 때만 씁니다. 기본값은 `mediaplayer`이고 변하지 않습니다. 재생기는 `MGU_RUN_AS=nobody`, `MGU_GROUPS=mgu_alsa,audio`로 실행됩니다.
+- `component.json`: 버전 0.1.194, `tidal-player` 바이너리(build/tidal-player, 0755)를 `files`에 넣었습니다.
+- 아직 안 된 것: 다른 앱의 287 점유 규칙(tidal의 car_audio.js A1)은 없습니다. 우리 연결만 끊습니다. 청크 이음매의 시간 추정과 청크마다 생기는 인코더 지연(priming, 약 21ms)은 차에서 확인해야 합니다. 재생기는 Python 3가 필요합니다(`adts.py`).
+- 확인 안 됨: 차에서 소리가 나는지, 19초 이후 청크 전환, 탐색. 개발 PC에서는 `tidal-player --version`(/lib64 로더)만 확인했습니다.
+
+## 0.1.195: PCM 백엔드에 다른 앱과의 287 점유 규칙을 옮김
+
+- 바꾼 것: `pcm_audio.js`에 tidal `car_audio.js`의 규칙을 옮겼습니다. 원래 폴더 `/tmp/aurelm-287`을 같이 씁니다. 재생을 시작하면 `rideani.json`을 쓰고, 끝나면 지웁니다.
+- 연결 전: 287에 있는 연결이 다른 앱의 것이면 끊지 않고 기다립니다(최대 30초, `pcmTakenWaitMs`). 어떤 앱도 주장하지 않는 287 연결(차가 되살린 것)은 한 번씩 끊습니다.
+- 빼앗김: 재생 중 더 새로운 주장이 있으면(2초마다 확인) 재생기를 멈추고 연결을 끊은 뒤 `onYield(앱 이름)`을 부릅니다. 287이 비고 더 새로운 주장이 없을 때 다시 연결합니다.
+- 확인한 것(개발 PC, 가짜 CommandControl): 다른 앱이 쥔 연결 7은 끊지 않고 연결을 거절함 / 주장이 없는 연결 7은 끊고 우리 연결 9를 만듦 / 해제 시 주장 파일이 지워짐.
+- 아직 안 된 것: 차에서의 확인, 연결이 차에서 끊긴 경우(`onLost`) 처리, 청크 경계 시간 추정. 버전 0.1.195.
+
