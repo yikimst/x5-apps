@@ -1991,3 +1991,15 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.204 (`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 미디어플레이어 모드 코드는 바꾸지 않았습니다.
 - 차에서 로그로 확인할 것: `routing: source 287 available {...}`(성공 여부 또는 `no description of ... in ...`), `connection state [...]`에서 상태가 CONNECTED인지. 설명 파일이 없다는 로그가 나오면 카탈로그 경로를 추가해야 합니다.
 - 확인 안 됨: 차에서 소리가 나는지.
+
+## 0.1.205: RoutingControlObserver 설명을 차의 카탈로그에서 읽음
+
+- 원인: 0.1.204는 `RoutingControlObserver` 설명 파일을 MainApp src-gen에서만 찾았습니다. 차에는 그 파일이 없어서 `no description ... availability not set`로 끝났고, 소스 287은 계속 CS_CONNECTING이었습니다(보고서 `LKNGQQHF`에서 확인).
+- 설명은 차의 카탈로그(`/etc/oap/someip/someip-interfaces.json`)에 있습니다: 서비스 ID 45090(0xB022), 인스턴스 `1`, 메서드 `hookSourceAvailablityStatusChange`(ID 22).
+- 바꾼 것:
+  - `anid.js`: `IFACES`에 `RoutingControlObserver`를 추가했습니다(`optional: true`, 카탈로그에만 있고 내장 설명은 없음). 카탈로그에 없어도 CommandControl, MediaPlayer에는 영향이 없습니다.
+  - `anid.js` `Audio.resolve()`: optional 서비스는 카탈로그에서 못 찾으면 `from: none`이 되고 내장 설명으로 바꾸지 않습니다. 상태 줄(`sources()`)에서는 optional 서비스를 뺐습니다.
+  - `pcm_audio.js` `routing()`: 설명을 `this.base.descriptions()`(MainApp src-gen → 카탈로그 순)에서 가져옵니다. 로그에 `routing: description of ... from <출처>`를 남깁니다.
+- 버전 0.1.205(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 차에서 로그로 확인할 것: `someip: RoutingControlObserver from catalog`, `routing: description of ... from catalog`, `routing: source 287 available {...}`, `connection state [...]`에서 287이 CS_CONNECTED인지.
+- 확인 안 됨: 차에서 소리가 나는지. 설명 생성(IFConfigGenerator)이 이 서비스에서 실패하면 로그에 `none`과 `no description`이 남습니다.

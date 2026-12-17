@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.204';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.205';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -757,7 +757,12 @@ const IFACES = [
         proxy: { instances: '1', attributes: { listOfMainConnections: 'rs' }, methods: ['connect', 'disconnect'] },
         uses: { methods: ['connect', 'disconnect'], fields: ['listOfMainConnections'], events: [] } },
     { key: 'MediaPlayer', id: 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', serviceId: 0xB042, inst: 'OapGenericMedia', proxy: '*',
-        uses: { methods: ['sendButtonEvent', 'playFile', 'setTime'], fields: ['playerState', 'currentItemTime'], events: ['playbackErrorEvent'] } }
+        uses: { methods: ['sendButtonEvent', 'playFile', 'setTime'], fields: ['playerState', 'currentItemTime'], events: ['playbackErrorEvent'] } },
+    // 0.1.205: optional (PCM only): source 287 is marked available through it before a connect. Found in the catalog only
+    // (no built-in), so without it the PCM backend logs why and skips that step.
+    { key: 'RoutingControlObserver', id: 'org.genivi.am.routinginterface.RoutingControlObserver', serviceId: 0xB022, inst: '1', optional: true,
+        proxy: { instances: '1', methods: ['hookSourceAvailablityStatusChange'] },
+        uses: { methods: ['hookSourceAvailablityStatusChange'], fields: [], events: [] } }
 ];
 // what a description lacks of our instance and of what this file calls, subscribes to or reads ([]: usable)
 function lacking(d, i) {
@@ -872,7 +877,9 @@ Audio.prototype.resolve = async function () {
     const cat = missing.length && hasCatalog ? await this.fromCatalog(missing.map((i) => i.key)) : null;
     missing.forEach((i) => {
         const d = cat && cat.descs && cat.descs[i.key];
-        if (usable(d, i)) { out[i.key] = d; from[i.key] = 'catalog'; } else { out[i.key] = builtin(i.key); from[i.key] = 'built-in'; }
+        if (usable(d, i)) { out[i.key] = d; from[i.key] = 'catalog'; }
+        else if (i.optional) { out[i.key] = null; from[i.key] = 'none'; }
+        else { out[i.key] = builtin(i.key); from[i.key] = 'built-in'; }
     });
     this.from = from;
     const diag = IFACES.map((i) => 'someip: ' + i.key + ' from ' + from[i.key]);
@@ -923,7 +930,7 @@ Audio.prototype.why = function (e) {
 // "CommandControl from catalog, MediaPlayer from MainApp; MainApp v8.3.2-pr-847.1" (the health check's audio row), '' before
 Audio.prototype.sources = function () {
     if (!this.from) return '';
-    return IFACES.map((i) => i.key + ' from ' + this.from[i.key]).join(', ') + '; MainApp ' + mainappVersion(this.opts.srcGen);
+    return IFACES.filter((i) => !i.optional).map((i) => i.key + ' from ' + this.from[i.key]).join(', ') + '; MainApp ' + mainappVersion(this.opts.srcGen);
 };
 Audio.prototype.init = async function () {
     if (this.cc && this.mp) return;

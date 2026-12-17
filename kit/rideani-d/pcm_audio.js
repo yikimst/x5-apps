@@ -139,16 +139,17 @@ PcmAudio.prototype.isOurs = function (c) { return this.connId !== null && c.main
 
 // connects 287 -> 1024; waits while another app holds 287 (up to TAKEN_WAIT_MS); never ends another app's connection
 // 0.1.204: source 287 must be marked available (RoutingControlObserver.hookSourceAvailablityStatusChange, as the tidal app
-// does before its connect) or the connect stays CS_CONNECTING with no sound. Its description comes from MainApp's src-gen
-// only (no catalog here yet); without one this logs why and changes nothing.
+// does before its connect) or the connect stays CS_CONNECTING with no sound.
+// 0.1.205: its description comes from the same resolution as the other services (MainApp src-gen, then the unit's catalog
+// /etc/oap/someip/someip-interfaces.json, see Audio.resolve); without one this logs why and changes nothing.
 const RCO_ID = 'org.genivi.am.routinginterface.RoutingControlObserver';
 PcmAudio.prototype.routing = async function (on) {
     try {
         if (!this.rco) {
-            const f = path.join(this.opts.srcGen, RCO_ID.replace(/\./g, '_') + '.json');
-            let desc = null;
-            try { desc = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { desc = null; }
-            if (!desc) { this.log('routing: no description of ' + RCO_ID + ' in ' + f + ': source ' + SOURCE_ID + ' availability not set'); return false; }
+            const all = await this.base.descriptions();
+            const desc = all && all.RoutingControlObserver;
+            if (!desc) { this.log('routing: no description of ' + RCO_ID + ' (MainApp src-gen or catalog): source ' + SOURCE_ID + ' availability not set'); return false; }
+            this.log('routing: description of ' + RCO_ID + ' from ' + ((this.base.from || {}).RoutingControlObserver || '?'));
             const someip = typeof this.opts.someip === 'string' ? require(this.opts.someip) : this.opts.someip;
             const rco = await someip.buildProxy(desc, '1');
             await rco.init();
