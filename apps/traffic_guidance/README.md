@@ -463,3 +463,7 @@ node kit/tools/emu.js traffic_guidance
 ## 0.6.107
 
 mgu-store 스타일을 적용하기 전(0.6.92) 상태로 되돌렸습니다. `main.js`, `app.json`의 내용은 42ee940~1(0.6.92)과 같고, 공용 `kit/runtime/display.js`, `mgu.js`, `renderd.js`도 42ee940~1 내용으로 되돌렸습니다. 0.6.94 이후 변경(왼쪽 메뉴, embed, 터치 claim, HU 제목 숨김)은 모두 빠집니다. 차에서 터치와 휠이 동작하지 않아 되돌렸습니다. 아직 커밋하지 않았습니다.
+
+## 0.6.108
+
+공용 `kit/runtime/display.js`, `renderd.js`를 4c4f588(0.6.97) 내용으로 맞추고, MAIN 화면의 `embed`를 뺐습니다(layer 배치). `main.js`와 나머지 `app.json`은 0.6.92와 같습니다. lane_change_alert 0.1.135가 같은 런타임과 layer 배치로 차에서 휠과 터치가 되므로 같은 조합으로 맞췄습니다. 아직 커밋하지 않았습니다. 차에서 확인이 필요합니다.
