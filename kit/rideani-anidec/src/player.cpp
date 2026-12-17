@@ -392,7 +392,7 @@ int Player::step(int64_t now)
         closed_ = true;
     }
     if (!video_on_ || closed_)
-        return 100;
+        return -1;   /* 0.1.98: nothing to do until a command comes (stdin wakes the poll); no 10 Hz idle wake */
 
     while (!queue_.empty()) {
         Staged &s = queue_.front();
