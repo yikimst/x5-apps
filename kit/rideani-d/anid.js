@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.202';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.203';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -3380,6 +3380,9 @@ Daemon.prototype.spawnAnidec = function (seekMs) {
         // 0.1.26: the video is the chunk that holds the seek (or the first one): anidec opens it before anything else
         // 0.1.32: not cut yet: no seek either; onChunk opens that chunk and seeks when it is there
         const want = seekMs !== null ? seekMs : 0;
+        // 0.1.203: the picture's clock starts at the seek point (openVideo takes vidSeek), not at the chunk's start: a Zoom
+        // restart (setFill -> here) used to show the picture from the chunk's start while the sound was at the seek point
+        this.vidSeek = want;
         const at = this.chunkIndexAt(want);
         if (at !== null) this.openVideo(at, true);
         else { this.videoSeekPending = want; this.videoBehind = true; waitVideo = true; this.fetchSeek(want); }

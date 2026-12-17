@@ -1970,3 +1970,11 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 바꾼 것: `setFill()`을 0.1.201 이전 코드로 되돌렸습니다. 재시작 위치는 다시 `this.elapsed`(정지·seek 중)또는 `this.elapsed + (Date.now() - this.lastTickAt)`입니다. 버전 0.1.202(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 이유: 0.1.201 수정이 Zoom 싱크를 고쳤는지 차에서 확인되지 않았고, 원래 코드를 기준으로 다시 확인하기로 했습니다.
 - 확인 안 됨(차에서 해야 함): 이 되돌린 코드에서 Zoom 뒤 싱크가 깨지는지, 그리고 로그의 `anidec ... (restart at ...)` 값과 직전 `clock` 값이 어떻게 다른지.
+
+## 0.1.203: Zoom 재시작 뒤 영상이 청크 시작 위치에서 흐르던 문제 (몇 초 어긋남)
+
+- 증상: 미디어플레이어 소리로 재생 중 Zoom(전체화면)을 누르면 화면과 소리가 몇 초 어긋남. 다른 앱에 갔다 와서는 맞음.
+- 원인 (코드): `spawnAnidec()`은 청크 모드에서 `openVideo(at, true)`로 청크를 열지만 `vidSeek`을 설정하지 않았습니다. `openVideo()`는 영상 시계(`vidAnchor`)를 `vidSeek`(없으면 청크 시작 시각)으로 잡습니다. 그래서 `anidec`은 `seek <위치>`를 받는데, 영상 시계는 청크 시작으로 돌아가고 `clock` 줄(`videoPos()`)도 그 기준으로 나갑니다. 소리는 원래 위치에 있으므로 어긋남은 청크 안의 거리만큼(몇 초) 생깁니다. 일반 seek(`seek()`)은 `vidSeek`을 설정하므로 영향이 없었습니다.
+- 0.1.201(취소된 시험)의 `videoPos()` 기준 재시작은 이 잘못된 영상 시계를 읽었으므로 효과가 없었습니다.
+- 바꾼 것: `spawnAnidec()`에서 청크 모드일 때 `this.vidSeek = want`를 먼저 넣습니다. 청크가 바로 열리면 `openVideo()`가 소비하고, 아직 없으면 나중에 청크가 열릴 때 소비합니다. `setFill()`은 0.1.202와 같은 원래 코드입니다. 버전 0.1.203(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 확인 안 됨(차에서 해야 함): Zoom 뒤 화면과 소리가 맞는지, 청크 경계 근처와 여러 번 누른 뒤에도 맞는지, 그리고 `anidec ... (restart at ...)` 직후 `clock` 값이 그 위치에서 시작하는지.
