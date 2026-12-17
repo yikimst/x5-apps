@@ -1848,3 +1848,18 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 이유: 전환을 청크 끝 5 ms 전에 시작하라는 요청에 따름. 새 파일 재생 시작이 7~36 ms이므로 남는 차이는 그 시간뿐입니다.
 - 확인 안 됨(차에서 해야 함): 경계 소리 튐이 줄었는지, 전환 로그의 `switch wanted`가 청크 끝 근처에 오는지.
 
+## 0.1.187: 다음 소리 청크를 두 번째 플레이어에 미리 연결 (시험)
+
+- 바꾼 것 (anid.js):
+  - 소리 청크가 바뀔 때, 다음 청크를 두 번째 `Audio`(자기 `connect`)로 미리 `playFile`한 뒤 `PAUSE`해 둡니다(`Daemon.preloadNext`, `Audio.preload`). 연결을 정리하는 `dropLeftovers`는 타지 않습니다.
+  - 경계에서는 미리 준비된 플레이어에 `PLAY`만 보내고, 이전 플레이어는 `noStop`으로 끊습니다(`Daemon.promotePre`). 이전 플레이어의 STOP이 새 플레이어를 멈추지 않게 하기 위해서입니다.
+  - 플레이어마다 이벤트 게이트를 둬서, 살아 있는 플레이어의 시간 이벤트만 시계에 들어가게 했습니다(`Daemon.playerHandlers`).
+  - 정지/끊김 경로의 `this.audio.release()`는 모두 `releaseAudio()`로 바꿔 미리 준비한 플레이어도 함께 끊습니다.
+  - 미리 준비가 실패하거나 준비된 파일이 다르면 기존처럼 한 플레이어에서 `replay`합니다.
+  - `opts.preloadSound === false`면 이 기능을 끕니다.
+- 버전 0.1.187 (`anid.js`, `component.json`).
+- 로그로 확인할 것: `preload connect`(두 번째 연결이 E_OK인지), `preload playFile`, `preload paused in N ms`, `preload: ... ready (paused)`, `preload: ... plays (PLAY in N ms)`, `preload failed`.
+- 첫 청크는 미리 준비되지 않습니다(재생 시작 경로를 건드리지 않았습니다). 두 번째 경계부터 적용됩니다.
+- 확인 안 됨(차에서 해야 함): 두 번째 연결이 열리는지, `PAUSE`가 실제로 멈추는지(멈추지 않으면 두 소리가 겹칩니다), 경계 공백이 줄었는지.
+- 위험: 첫 번째 플레이어가 살아 있는 동안 두 번째 `connect`를 차량이 거부하면(`E_ALREADY_EXISTS`) 미리 준비는 실패하고 기존 방식으로 돌아갑니다.
+
