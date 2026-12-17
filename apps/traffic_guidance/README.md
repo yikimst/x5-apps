@@ -376,3 +376,19 @@ node kit/tools/emu.js traffic_guidance
 
 - 버전을 올렸습니다. 코드 변경은 없습니다. 미리보기(`kit/tools/preview.js`)로 왼쪽 메뉴와 Summary, Status 페이지 배치를 확인했습니다.
 - 확인 안 됨: 차 GPU 렌더러에서의 모습, HU 타이틀·알람과의 간격, 메뉴 터치로 페이지가 바뀌는지.
+
+## 0.6.95
+
+- MAIN 화면에 `"embed": true`를 넣었습니다(gpu-port 브랜치). 킷 빌드는 iDrive 7의 MAIN 상태를 `LT_State_A4A_WelcomeApp` 위젯으로 만들고, 런타임은 `RenderClient`를 `mode: 'embed'`로 엽니다. 렌더러가 embed를 제공하지 않으면 기존 layer 배치로 동작합니다.
+- 킷 변경: `kit/tools/build.py`(embed 위젯), `kit/runtime/display.js`(mode 전달), `kit/runtime/renderd.js`(X_MODE 2, 제공 여부 확인 후 전환).
+- 확인 안 됨: 차에서 embed가 제공되는지, HMI 페이지 안에서 배치와 터치가 맞는지, 메뉴와 페이지 위치. 빌드 결과만 확인했습니다(ID7에만 위젯 적용, ID8에는 없음).
+
+## 0.6.96
+
+- 메뉴 위치를 고쳤습니다. 캔버스는 화면 x 124에서 시작하므로(`kit/runtime/display.js`의 `HMI7.img`), 메뉴를 캔버스 x 70에 두면 HMI 홈·뒤로 열 오른쪽으로 70px 밀려 보였습니다. 메뉴는 캔버스 x 0, 폭 150으로 옮기고, 페이지 내용은 x 170부터 시작합니다.
+- 확인 안 됨: 메뉴 터치(탭)가 에뮬레이터에서 동작하는지. 0.6.95에서 메뉴 줄을 직접 눌러도 페이지가 바뀌지 않았고, 원인은 아직 찾지 못했습니다.
+
+## 0.6.97
+
+- 세팅을 세로 메뉴의 마지막 줄(Summary, Routes, Events, Status, Log 아래)로 옮겼습니다. 누르면 HMI의 SETTINGS 화면(`ui.open('SETTINGS')`)이 열립니다. 헤더 탭은 이미 없고, 이제 메뉴 줄이 페이지 탭을 대신합니다.
+- 확인 안 됨: 차에서 SETTINGS 화면이 열리는지, 메뉴 6줄의 간격과 글자 크기, 메뉴 터치.
