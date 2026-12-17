@@ -413,7 +413,6 @@ mgu.run({
             c.on('close', down);
         }
         function sendSidecarLine(line) {
-            trace('CMD', JSON.stringify(line));   // 0.1.124
             const word = line.split('\t')[0].split(' ')[0];
             if (word === 'runtime_clear') {
                 if (cmdUp) cmdWrite(line); else if (cmdPending.length < 50) cmdPending.push(line);
@@ -443,7 +442,6 @@ mgu.run({
         function updateTurnSide() {
             const now = Date.now();
             const l = leverInfo();
-            trace('LEVER', JSON.stringify({ raw: dg.stalk && dg.stalk.value, read: l }));   // 0.1.124
             let side;
             if (l) {
                 side = l.side;
@@ -523,7 +521,7 @@ mgu.run({
         function sendTimeZone() {
             if (carOffsetMin === null) return;
             const now = Date.now();
-            if (carOffsetMin !== tzSent || now - tzSentAt >= 10000) {
+            if (carOffsetMin !== tzSent || now - tzSentAt >= 3600000) {
                 sendSidecarLine('tz\t' + carOffsetMin + '\n');
                 tzSent = carOffsetMin;
                 tzSentAt = now;
@@ -629,7 +627,6 @@ mgu.run({
         }
         // 0.1.109: the status text helpers (dropped by the 0.1.104 edit; render() read them)     // { at, f }: the last status line; f = its fields, or null when there is no sidecar
         function onSidecarLine(line) {
-            trace('SIDE', JSON.stringify(line));   // 0.1.124: every line, status and log, both sockets
             if (line.startsWith('status\t')) {
                 const f = line.split('\t');
                 // 0.1.122: a status change (state, receive, phase, warn) goes to the log with the whole line
@@ -748,7 +745,6 @@ mgu.run({
             if (!on) warnLatchUntil = 0;   // 0.1.123: detection flag off -> the latch is dropped (full stop, nothing held over)
             const warnNow = sidecarWarn() || Date.now() < warnLatchUntil;   // 0.1.123
             const decision = on && warnNow ? 'request' : (gongOn ? 'stop' : 'idle');
-            fileLog('gong tick: ' + decision + ' | ' + ruleState + ' | gongOn ' + (gongOn ? 1 : 0) + ' | lanes L ' + laneProb('laneLeft') + ' R ' + laneProb('laneRight') + ' | speed ' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + ' | sidecar status age ' + (sidecarSeen ? Date.now() - sidecarSeen.at : 'na') + ' ms | latch ' + Math.max(0, warnLatchUntil - Date.now()) + ' ms');
             if (on && warnNow) {
                 gongRequest();
                 gongOn = true;
@@ -761,7 +757,6 @@ mgu.run({
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
-            trace('SPEED', JSON.stringify(s));   // 0.1.124
             speedRaw = c === undefined ? null : c;
             speedKmh = typeof c === 'number' && c !== 65535 ? c * CAR_SPEED_KMH_PER_RAW : null;
             sendSidecar();   // 0.1.79: on the change, not on a timer
@@ -968,7 +963,6 @@ mgu.run({
             const ld = one(dg.lanesDet && dg.lanesDet.value);
             const l = one(pk(ld, name));
             const v = l ? pk(l, 'lane_existence_probability') : undefined;
-            trace('LANE', name + ' ' + v);   // 0.1.124
             return v;
         }
         // 0.1.89: the neighbour lane is the oncoming direction (laneType ONCOMING = 3) with a type probability of at least 0.4
@@ -1038,7 +1032,7 @@ mgu.run({
             }
             render();
         });
-        ctx.onTab((i) => { page = i; render(); });
+        ctx.onTab((i) => { page = i; laneFastSync(); render(); });
         // the Log page: a drag scrolls it (down = older lines); the other pages take no touch
         if (ctx.onTouch) ctx.onTouch((phase, x, y) => {
             if (page !== 1) return false;
@@ -1054,10 +1048,27 @@ mgu.run({
         });
         // 4 ticks a second; the screen is drawn when 1 s has passed since the last draw (taps, scrolls and tabs draw at once)
         // the loop is paced by the renderer (up to 60 fps); Lane Warning draws every 0.1 s (10 fps), the other pages every 0.5 s
-        ctx.loop('MAIN', 10, async () => {
-            if (Date.now() - lastDrawAt < (page === 2 ? 100 : 500)) return;
+        // 0.1.137: the main loop runs at 2 Hz (a draw every 0.5 s); the Lane Warning page (page 2) gets its 10 fps
+        // from a timer that runs only while that page is shown on the MAIN screen
+        ctx.loop('MAIN', 2, async () => {
+            if (Date.now() - lastDrawAt < 500) return;
             await render();
         });
+        let mainShown = !!(ui.isVisible && ui.isVisible('MAIN')), laneFast = null;
+        function laneFastSync() {
+            const want = mainShown && page === 2;
+            if (want && !laneFast) {
+                laneFast = setInterval(() => {
+                    if (Date.now() - lastDrawAt < 100) return;
+                    try { render(); } catch (e) { log.warn('lane fast: ' + e); }
+                }, 100);
+            } else if (!want && laneFast) { clearInterval(laneFast); laneFast = null; }
+        }
+        // 0.1.138: the sidecar is told when the MAIN screen shows (1) or not (0): it works its status only while shown
+        function sendUiShown() { sendSidecarLine('ui\t' + (mainShown ? 1 : 0) + '\n'); }
+        ui.onVisible((name, v) => { if (name === 'MAIN') { mainShown = !!v; sendUiShown(); laneFastSync(); } });
+        sendUiShown();
+        laneFastSync();
         render().then(() => log.info('first frame done')).catch((e) => log.warn('first render: ' + e));
     },
 });
