@@ -176,18 +176,25 @@ class Car {
         // demo feed (20 Hz) - also keeps the sim warm so switching is seamless. On a busy or
         // slow CPU the timer fires late; replay every missed 50 ms step (up to 3 s) with its own
         // timestamp, so timers, dyno and brake maths see the same data on any machine.
-        let simT = Date.now();
-        setInterval(() => {
+        // Sleep: the 20 Hz feed runs only while the demo is on. Off, a 1 s check looks at the demo setting
+        // and nothing is sampled, so the sim's warm-up (coolant, oil) does not move while the car is live.
+        let simT = Date.now(), feedTimer = null;
+        const feedStep = () => {
             const now = Date.now();
             if (now - simT > 3000) simT = now - 3000;
-            const d = this._wantDemo();
-            if (d !== this.demoActive) { this.demoActive = d; this.log.info(d ? 'demo data on' : 'live car data'); this.listeners.forEach((l) => l.reset && l.reset()); }
             while (simT + 50 <= now) {
                 simT += 50;
                 this.simData = this.sim.sample(simT);
-                if (d) this._emit(this.simData, simT);
+                this._emit(this.simData, simT);
             }
-        }, 50);
+        };
+        const demoCheck = () => {
+            const d = this._wantDemo();
+            if (d !== this.demoActive) { this.demoActive = d; this.log.info(d ? 'demo data on' : 'live car data'); this.listeners.forEach((l) => l.reset && l.reset()); }
+            if (d && !feedTimer) { simT = Date.now(); feedTimer = setInterval(feedStep, 50); }
+            else if (!d && feedTimer) { clearInterval(feedTimer); feedTimer = null; }
+        };
+        setInterval(demoCheck, 1000);
     }
 
     /** The learned gears kept in the app's data folder (gear_ratios.json): loaded now, saved a minute after one is new. */
