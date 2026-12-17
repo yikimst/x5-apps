@@ -25,17 +25,15 @@ const LIB_ID_RE = /^lib-\d{1,10}$/;
 const isLib = (id) => typeof id === 'string' && LIB_ID_RE.test(id);
 const libNo = (id) => Number(id.slice(4));
 const SOURCE_ID = 1046, SINK_ID = 1024;
-// 0.1.190: the next sound chunk's player connects with its own source (a second connection on SOURCE_ID ended the playing one)
-const PRE_SOURCE_ID = 1047;
 const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.190';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.191';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-12-16';   // 0.1.188: back to 12-16 (0.1.187 moved it and the car's sends failed: a clock before 12-17 then used the no-cert-time fetch)
+const BUILT = '2026-12-16';
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
 const CAPS = ['health', 'proxy', 'library', 'clear_cache', 'subtitle'];
@@ -956,7 +954,7 @@ Audio.prototype.waitAvailable = async function () {
 Audio.prototype.dropLeftovers = async function () {
     await this.waitAvailable();
     const list = await this.cc.getValue('listOfMainConnections');
-    const ours = (Array.isArray(list) ? list : []).filter((c) => c && (c.sourceID === SOURCE_ID || c.sourceID === PRE_SOURCE_ID));
+    const ours = (Array.isArray(list) ? list : []).filter((c) => c && c.sourceID === SOURCE_ID);
     for (const c of ours) {
         const r = await this.cc.callMethod('disconnect', { mainConnectionID: c.mainConnectionID }, 5000).catch((e) => String(e));
         this.opts.log('leftover connection ' + c.mainConnectionID + (c.connectionState ? ' (' + c.connectionState + ')' : '') + ' disconnect ' + JSON.stringify(r));
@@ -997,23 +995,6 @@ Audio.prototype.beforePlayFile = function () {
     if (typeof this.preList !== 'function') return Promise.resolve();
     return Promise.resolve().then(() => this.preList()).catch((e) => this.opts.log('before playFile: ' + (e && e.message || e)));
 };
-// 0.1.187: the next sound chunk on its own connection, paused at its start (no sweep: the live one is ours too).
-// A refused second connection throws; the boundary then plays as before.
-Audio.prototype.preload = async function (file) {
-    await this.init();
-    await this.waitAvailable();
-    const r = await this.cc.callMethod('connect', { sourceID: PRE_SOURCE_ID, sinkID: SINK_ID }, 5000);
-    this.opts.log('preload connect ' + JSON.stringify(r));
-    if (!r || r.amError !== 'E_OK') throw new Error('preload connect: ' + (r && r.amError));
-    this.connId = (r.mainConnectionID === undefined || r.mainConnectionID === null) ? -1 : r.mainConnectionID;
-    await this.beforePlayFile();
-    const p = await this.mp.callMethod('playFile', { path: file, languageCode: 7695972 }, 5000);
-    this.opts.log('preload playFile ' + JSON.stringify(p));
-    if (!p || p.EntError !== 'OK') throw new Error('preload playFile: ' + (p && p.EntError));
-    const t0 = Date.now();
-    await this.button('PAUSE');
-    this.opts.log('preload paused in ' + (Date.now() - t0) + ' ms');
-};
 // playFile again on the live connection: after a STOP the player needs the file, not PLAY
 Audio.prototype.replay = function (file) {
     const t0 = Date.now();   // 0.1.182: how long the player takes to open the file (the silence at a chunk switch)
@@ -1046,7 +1027,7 @@ Audio.prototype.release = async function () {
     try { await p; } finally { if (this.releasing === p) this.releasing = null; }
 };
 Audio.prototype.disconnect = async function (id) {
-    if (!this.noStop) await this.button('STOP');   // 0.1.187: a player handed over to the next chunk is released without it
+    await this.button('STOP');
     try {
         if (id === -1) throw new Error('no connection id');
         this.opts.log('disconnect ' + JSON.stringify(await this.cc.callMethod('disconnect', { mainConnectionID: id }, 5000)));
@@ -1181,10 +1162,12 @@ function Daemon(o) {
     this.thumbN = 0;
     this.timers = [];
     this.ready = new Promise((r) => { this.readyResolve = r; }); // leftover check done
-    this.audio = new Audio(this.opts, this.playerHandlers(this.audioGate = { on: true }));
-    this.audio.gate = this.audioGate;
+    this.audio = new Audio(this.opts, {
+        time: (v) => this.onTime(v),
+        state: (v) => this.onPlayerState(v),
+        error: (v) => this.onPlaybackError(v)
+    });
     this.audio.preList = () => this.hudList();
-    this.pre = null;   // 0.1.187: the next sound chunk's player, paused (preloadNext)
     this.hudOff = false;   // the player refused the list once (older firmware): not asked again until a restart
     this.childFetch = !this.opts.httpRequest;
     if (this.childFetch) this.opts.httpRequest = (m, u, h, b, t) => this.httpFetch({ method: m, url: u, headers: h, body: b, timeoutMs: t });
@@ -2019,10 +2002,10 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
         }
         await this.startAudio(this.audioPathFor(this.resumeMs()), gen);
     } catch (e) {
-        if (gen !== this.gen) return this.releaseAudio();
+        if (gen !== this.gen) return this.audio.release();
         return this.failPlayback(e.message);
     }
-    if (gen !== this.gen) return this.releaseAudio(); // stopped while connecting
+    if (gen !== this.gen) return this.audio.release(); // stopped while connecting
     this.ticking = true;
     this.spawnAnidec(null);
     if (this.state === 'preparing') { this.pct = 100; this.sendState(); }   // 0.1.175: the start shows 100 % before the picture plays
@@ -2045,7 +2028,7 @@ Daemon.prototype.startAudio = async function (file, gen) {
             const wait = /E_NOT_POSSIBLE/.test(e.message) ? this.opts.audioBusyWaitsMs[n] : n === 0 ? this.opts.audioRetryMs : undefined;
             if (wait === undefined) throw e;
             this.log('audio start: ' + e.message + ' - again in ' + wait + ' ms');
-            await this.releaseAudio();   // (connect may have worked before playFile failed)
+            await this.audio.release();   // (connect may have worked before playFile failed)
             await sleep(wait);
             if (gen !== this.gen) throw e;
         }
@@ -2340,68 +2323,6 @@ Daemon.prototype.seekAudio = async function (ms) {
         return undefined;
     } finally { this.switching = false; }
 };
-// 0.1.187: the player's events go to the clock only while it is the live one (its gate on)
-Daemon.prototype.playerHandlers = function (gate) {
-    return {
-        time: (v) => { if (gate.on) this.onTime(v); },
-        state: (v) => { if (gate.on) this.onPlayerState(v); },
-        error: (v) => { if (gate.on) this.onPlaybackError(v); }
-    };
-};
-// the live player's release, and the preloaded one's with it
-Daemon.prototype.releaseAudio = function () {
-    return Promise.all([this.audio.release(), this.dropPre()]);
-};
-Daemon.prototype.dropPre = async function () {
-    const pre = this.pre;
-    this.pre = null;
-    if (!pre) return;
-    pre.gate.on = false;
-    pre.audio.noStop = true;   // a paused, unused player: its STOP would stop the live one (the same service)
-    this.log('preload: ' + path.basename(pre.file) + ' dropped');
-    await pre.audio.release().catch((e) => this.log('preload release: ' + e));
-};
-// the next sound chunk (after the playing one) on a second player, paused; its file is the one the boundary asks for
-Daemon.prototype.preloadNext = async function () {
-    const c = this.cur;
-    // 0.1.189: off unless opts.preloadSound === true: the second connection to the same source ended the playing one at 19 s (car, 0.1.187)
-    if (!c || !isLib(c.id) || this.opts.preloadSound === false) return;
-    const list = c.chunks || [];
-    const at = list[(this.audioIdx || 0) + 1];
-    if (!at || !this.chunkCovers(at.start_ms)) return;
-    const file = path.join(this.chunkDirFor(c), 'audio', at.file);
-    if (this.pre && this.pre.file === file) return;
-    await this.dropPre();
-    const gate = { on: false };
-    const audio = new Audio(this.opts, this.playerHandlers(gate));
-    audio.gate = gate;
-    audio.preList = () => this.hudList();
-    const pre = this.pre = { file: file, audio: audio, gate: gate, ready: false };
-    try {
-        await audio.preload(file);
-        if (this.pre !== pre) { await audio.release().catch(() => undefined); return; }   // dropped while it loaded
-        pre.ready = true;
-        this.log('preload: ' + path.basename(file) + ' ready (paused)');
-    } catch (e) {
-        this.log('preload failed: ' + (e && e.message || e) + ' (the boundary replays on the live player)');
-        if (this.pre === pre) this.pre = null;
-        await audio.release().catch(() => undefined);
-    }
-};
-// the boundary: the preloaded player takes over; PLAY is the only call that starts the sound
-Daemon.prototype.promotePre = async function (pre) {
-    const old = this.audio;
-    this.pre = null;
-    old.gate.on = false;
-    pre.gate.on = true;
-    this.audio = pre.audio;
-    this.audioGate = pre.gate;
-    const t0 = Date.now();
-    await this.audio.button('PLAY');
-    this.log('preload: ' + path.basename(pre.file) + ' plays (PLAY in ' + (Date.now() - t0) + ' ms)');
-    old.noStop = true;   // its release must not STOP the new one
-    old.release().catch((e) => this.log('release: ' + e));
-};
 // playFile(audio.m4a) on the live connection, then setTime at the extrapolated clock (anidec keeps its own meanwhile).
 // Waiting (waitChunk stopped the player): audio.m4a on a new connection instead, as resume() does - the stopped player
 // ignores playFile on its own (car, 2026-11-20: replay OK, then no tick, the clock frozen at a quality restart's place).
@@ -2422,9 +2343,7 @@ Daemon.prototype.switchToChunk = async function () {
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
             const est = held ? this.elapsed : this.elapsed + (Date.now() - this.lastTickAt);
-            const file = this.audioPathFor(next !== null && next !== undefined ? Math.max(est, next) : est, false);
-            if (this.pre && this.pre.ready && this.pre.file === file) await this.promotePre(this.pre);
-            else { await this.dropPre(); await this.audio.replay(file); }
+            await this.audio.replay(this.audioPathFor(next !== null && next !== undefined ? Math.max(est, next) : est, false));
             this.soundLog(est);
             if (gen !== this.gen) return undefined;
             // 0.1.180: the video is the reference: the sound goes to where the picture is now (its own clock), not to the sound's ticks
@@ -2433,7 +2352,6 @@ Daemon.prototype.switchToChunk = async function () {
             if (next !== null && next !== undefined && target < next) target = next;
             if (this.total) target = Math.min(target, Math.max(0, this.total - 1000));
             await this.audio.seek(this.localMs(target));
-            this.preloadNext().catch((e) => this.log('preload: ' + (e && e.message || e)));   // 0.1.187: the chunk after this one
             break;
         } catch (e) {
             if (gen !== this.gen) return undefined;
@@ -2912,7 +2830,7 @@ Daemon.prototype.failPlayback = async function (msg) {
     this.restart = null;
     this.ticking = false;
     this.killYtdec();
-    await Promise.all([this.releaseAudio(), this.stopFetch()]);
+    await Promise.all([this.audio.release(), this.stopFetch()]);
     if (g !== this.gen) return;   // a new video (or a stop) came in meanwhile: the error was the old one's
     this.setState('error');
     // offline: no uplink lease, or the network's own words (the app then points to the downloads)
@@ -2936,7 +2854,7 @@ Daemon.prototype.stop = async function (reason) {
     if (this.tickWaiter) { const w = this.tickWaiter; this.tickWaiter = null; w(); }
     this.ticking = false;
     this.killYtdec();
-    await Promise.all([this.releaseAudio(), this.stopFetch()]);
+    await Promise.all([this.audio.release(), this.stopFetch()]);
     // 0.1.11: a library video's downloaded files are deleted when its playback stops (nothing piles up on the disk);
     // kept only when it is saved as a download, or when the same video is about to play again (a restart)
     // 0.1.26: a real stop (a reason: the end, idle) always goes; only a stop before the same video plays again (no reason:
@@ -3006,7 +2924,7 @@ Daemon.prototype.heldOn = function (ms) {
         return this.audio.button('STOP');
     }
     this.log('audio: the player still plays at ' + ms + ' after a second STOP: audio released, resume connects again at ' + this.stoppedAt);
-    return this.releaseAudio().catch((e) => this.log('release: ' + e));
+    return this.audio.release().catch((e) => this.log('release: ' + e));
 };
 Daemon.prototype.resume = async function () {
     if (this.restart) this.restart.paused = false;
@@ -3065,7 +2983,7 @@ Daemon.prototype.replayFile = async function (why, me) {
     this.anidecSeek(this.stoppedAt);
     this.toYtdec('resume');
     try {
-        await this.releaseAudio();
+        await this.audio.release();
         if (gone()) return;
         await this.startAudio(this.audioPathFor(this.resumeMs()), gen);
     } catch (e) {
@@ -3073,7 +2991,7 @@ Daemon.prototype.replayFile = async function (why, me) {
         return;
     }
     // (connected after a teardown had released: let it go too)
-    if (gen !== this.gen && (this.state === 'error' || this.state === 'idle')) await this.releaseAudio().catch(() => undefined);
+    if (gen !== this.gen && (this.state === 'error' || this.state === 'idle')) await this.audio.release().catch(() => undefined);
     if (gone() || this.state !== 'playing') return; // stopped, paused again or taken over meanwhile
     // a setTime before the new file's first tick is dropped (it started at 0 on the car): wait for one (3 s at most)
     let w;
@@ -3283,7 +3201,7 @@ Daemon.prototype.libSoundRestart = async function (msg) {
     this.log('audio: underrun at ' + this.elapsed + ' (' + msg.slice(0, 80) + '): the sound starts again there; the video is not touched');
     try {
         const at = this.elapsed;
-        await this.releaseAudio();
+        await this.audio.release();
         await sleep(this.opts.underrunWaitMs);
         if (gen !== this.gen || this.state !== 'playing' || this.paused || this.replayingNow()) return undefined;
         await this.startAudio(this.audioPathFor(at, false), gen);
@@ -3313,7 +3231,7 @@ Daemon.prototype.retryUnplayable = async function (msg) {
     this.toYtdec('pause');   // no sound meanwhile: the picture waits too (as recover() does)
     this.log('audio: ' + msg + ' before the first tick, the player again in ' + this.opts.unplayableWaitMs + ' ms');
     try {
-        await this.releaseAudio();
+        await this.audio.release();
         await sleep(this.opts.unplayableWaitMs);
         // stopped, paused, a resume's replay or reconnected meanwhile
         if (gen !== this.gen || this.state !== 'playing' || this.paused || this.replayingNow() || this.audio.connId !== null) return;
@@ -3326,7 +3244,7 @@ Daemon.prototype.retryUnplayable = async function (msg) {
         if (gen === this.gen && this.state === 'playing' && !this.paused) this.toYtdec('resume');
     }
     // (connected after a teardown had released: let it go too)
-    if (gen !== this.gen && (this.state === 'error' || this.state === 'idle')) await this.releaseAudio().catch(() => undefined);
+    if (gen !== this.gen && (this.state === 'error' || this.state === 'idle')) await this.audio.release().catch(() => undefined);
 };
 Daemon.prototype.recover = async function () {
     const gen = this.gen;
