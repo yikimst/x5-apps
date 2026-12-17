@@ -392,3 +392,10 @@ node kit/tools/emu.js traffic_guidance
 
 - 세팅을 세로 메뉴의 마지막 줄(Summary, Routes, Events, Status, Log 아래)로 옮겼습니다. 누르면 HMI의 SETTINGS 화면(`ui.open('SETTINGS')`)이 열립니다. 헤더 탭은 이미 없고, 이제 메뉴 줄이 페이지 탭을 대신합니다.
 - 확인 안 됨: 차에서 SETTINGS 화면이 열리는지, 메뉴 6줄의 간격과 글자 크기, 메뉴 터치.
+
+## 0.6.98
+
+- 바꾼 것: 앱 코드는 그대로입니다. 0.6.97 커밋(`ba0386a`)에 함께 들어간 킷 변경의 버전을 올립니다. `kit/runtime/renderd.js`(embed 배치 옵트인: X_MODE 2, 렌더러가 embed를 제공할 때만), `kit/runtime/display.js`(화면의 `embed` 값을 렌더러 모드로 넘김), `kit/tools/build.py`(MAIN 화면이 `embed`이면 ID7 위젯 `LT_State_A4A_WelcomeApp`), `kit/store-gpu/`(mgu-store의 GPL-3.0 소스 복사와 traffic용 RHMI 생성기).
+- 이유: 킷 변경이 버전 없이 들어갔습니다. 차에서 업데이트가 뜨려면 앱 버전이 올라가 있어야 합니다.
+- 확인 안 됨(차에서 해야 함): embed 배치가 실제 차의 렌더러에서 켜지는지, 메뉴 터치와 휠 조작.
+

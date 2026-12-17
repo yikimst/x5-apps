@@ -1,7 +1,8 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.97
+ * Traffic ETA (traffic_guidance) 0.6.98
  *
+ * 0.6.98: the kit's embed plumbing (kit/runtime renderd.js, display.js, kit/tools build.py) and kit/store-gpu are committed with it; no app change.
  * 0.6.97: Settings is the last row of the menu (opens the SETTINGS screen); the header tabs are gone.
  * 0.6.96: the page menu starts at the canvas's left edge (x 0, w 150), right of the HMI's home/back column; content from x 170.
  * 0.6.95: the MAIN screen asks for mgu-render's embed placement ("embed": true in app.json; iDrive 7 only). Needs the renderer
