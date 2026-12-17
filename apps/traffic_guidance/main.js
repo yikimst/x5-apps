@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.102
+ * Traffic ETA (traffic_guidance) 0.6.103
+ * 0.6.103 (kit runtime, embed only: the HU title strip shows above the picture; the app draws no "Traffic ETA" header there)
  *
  * 0.6.102 (kit runtime: the embed host's proxies take the HMI focus and presses; FrontCCU moves the focus without the HMI controller gate)
  * 0.6.101 (kit runtime: the embed host is the drawn state while the renderer offers embed; see the README)

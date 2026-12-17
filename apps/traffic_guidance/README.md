@@ -434,3 +434,9 @@ node kit/tools/emu.js traffic_guidance
 - 확인한 것: `node --check`(mgu.js, display.js, main.js), 빌드 `dist/traffic_guidance@0.6.102.mgu` 성공. 에뮬레이터 실행은 하지 않았습니다.
 - 확인 안 됨(차에서 해야 함): 프록시 포커스 링이 보이는지, 휠 다이얼과 틸트 동작, 프록시 누름으로 페이지가 바뀌는지, FrontCCU 구독이 권한 없이 성공하는지(로그 `FrontCCU subscribed` 또는 `FrontCCU unavailable`).
 - 아직 다른 점: mgu-store는 페이지마다 프록시가 여러 개이고 각 페이지 항목이 포커스 순서로 대응합니다. 이 앱은 버튼 3개(다음 페이지, 이전 페이지, 다음 데모)만 프록시로 둡니다. 메뉴 항목 이동은 킷의 기존 포커스 링이 맡습니다.
+
+## 0.6.103
+
+- 변경: embed일 때 킷이 그리던 상단 헤더("Traffic ETA")와 검은 띠를 빼서, HU 기본 제목 줄이 그대로 보이게 했습니다(`kit/runtime/display.js` `_drawChrome`, `this.embedOn`일 때만). 다른 앱과 layer 배치는 바뀌지 않습니다.
+- 확인한 것: `node --check`(display.js, main.js).
+- 아직 못 한 것: 차량/에뮬레이터에서 embed 영역 크기와 위치는 확인하지 않았습니다. 그림이 전체 화면을 덮는 문제가 남아 있는지 다음 확인이 필요합니다.
