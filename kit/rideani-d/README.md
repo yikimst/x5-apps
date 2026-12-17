@@ -1950,3 +1950,23 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 시작할 때 `lastProgress`와 `played`를 0으로 맞춰, 쉬고 있던 시간이 멈춤으로 잘못 잡히지 않게 했습니다.
 - 그대로 둔 것: `lockSocket` 5초 타이머는 앱 uid 변경을 확인하므로 유지합니다.
 - 확인 안 됨: 차에서 재생/정지를 반복할 때 워치독이 정상 동작하는지, 그리고 절전 진입이 쉬워졌는지.
+
+## 0.1.200: PCM 소리 피드가 차의 python3를 못 찾던 문제
+
+- 증상: 소리 스위치를 PCM으로 켜면 재생기는 열리지만 소리가 나지 않음. 로그 보고서 `CF6H6VQC`(2026-12-17 19:43 UTC, 앱 0.1.56, 데몬 0.1.199)에서 청크마다 `pcm: feed: spawn python3 ENOENT`가 찍혔고, 재생기는 `input: ended after 0 bytes`로 끝나 `pcm: player exit 4`가 났습니다.
+- 원인: `pcm_audio.js`의 `feed()`가 `python3`(PATH 검색)로 `animp4/adts.py`를 띄웠습니다. 차의 데몬 PATH에는 `python3`가 없습니다. `anid.js`의 fetcher는 이미 `/var/opt/mgu-python/current/bin/python3`를 씁니다.
+- 바꾼 것: `pcm_audio.js`의 기본 파이썬을 `/var/opt/mgu-python/current/bin/python3`로 바꿨습니다(`opts.pythonCmd`로 덮어쓸 수 있음). 버전 0.1.200(`anid.js` VERSION, `component.json`). BUILT 날짜는 그대로 둡니다.
+- 확인 안 됨(차에서 해야 함): 소리 스위치 PCM에서 `pcm: feed: spawn python3` 오류가 사라지는지, 재생기가 청크를 끝까지 받는지(`input: ended` 대신 청크 진행), 소리가 나는지. 화면이 멈춘 원인은 이 수정으로 같이 풀리는지 확인되지 않았습니다.
+
+## 0.1.201: 전체화면(Zoom) 버튼에서 화면 싱크가 깨지던 문제
+
+- 증상: 재생 중 Zoom(전체화면) 버튼을 누르면 화면 싱크가 깨짐. 다른 앱에 갔다 돌아온 뒤에는 싱크가 맞음.
+- 원인(코드로 추정, 로그로는 아직 확인 못 함): `setFill()`은 `anidec`을 죽였다가 `this.elapsed + (Date.now() - this.lastTickAt)` 위치에서 다시 띄웁니다. 이 값은 소리 쪽 추정치입니다. 라이브러리 청크 모드에서는 0.1.181에 따라 영상 위치(`videoPos()`)가 기준인데, 재시작은 소리 추정치를 썼기 때문에 두 값이 어긋나면 재시작 뒤 화면이 소리와 맞지 않습니다.
+- 바꾼 것: `setFill()`에서 청크 모드이고 `vidAnchor`가 있으면 `videoPos()`로 다시 띄웁니다. 그 밖에는 기존 계산을 그대로 씁니다. 버전 0.1.201(`anid.js` VERSION, `component.json`). BUILT는 그대로 둡니다.
+- 확인 안 됨(차에서 해야 함): Zoom 버튼을 눌러 전환한 뒤 화면과 소리가 맞는지, 여러 번 눌러도 유지되는지, 청크 경계 근처에서 눌러도 맞는지. 이 수정이 실제 원인인지도 차 로그의 `anidec ... (restart at ...)` 줄과 `clock` 줄로 확인해야 합니다.
+
+## 0.1.202: 0.1.201 되돌림 (Zoom 재시작을 소리 쪽 추정치로)
+
+- 바꾼 것: `setFill()`을 0.1.201 이전 코드로 되돌렸습니다. 재시작 위치는 다시 `this.elapsed`(정지·seek 중)또는 `this.elapsed + (Date.now() - this.lastTickAt)`입니다. 버전 0.1.202(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 이유: 0.1.201 수정이 Zoom 싱크를 고쳤는지 차에서 확인되지 않았고, 원래 코드를 기준으로 다시 확인하기로 했습니다.
+- 확인 안 됨(차에서 해야 함): 이 되돌린 코드에서 Zoom 뒤 싱크가 깨지는지, 그리고 로그의 `anidec ... (restart at ...)` 값과 직전 `clock` 값이 어떻게 다른지.

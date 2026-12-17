@@ -218,7 +218,8 @@ PcmAudio.prototype.startSession = async function (file, startMs) {
 
 // one ADTS child per chunk, its output piped to the player's stdin (end of the last chunk ends the input)
 PcmAudio.prototype.feed = async function (s) {
-    const py = this.opts.pythonCmd || 'python3';
+    // 0.1.200: the car's PATH has no python3 ("spawn python3 ENOENT"); the mgu-python one is the car's own (anid.js fetcher uses it)
+    const py = this.opts.pythonCmd || '/var/opt/mgu-python/current/bin/python3';
     let t = 0;   // the chunks' start on the session clock (ms), estimated from index dur_ms
     for (const c of s.list) {
         if (this.session !== s || s.proc.stdin.destroyed) return;
