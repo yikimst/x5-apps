@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.198';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.199';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -1365,7 +1365,7 @@ Daemon.prototype.start = async function () {
     this.listen();
     // the uplink learns our fetch uid at start (its 5 s rescan), before anyone signs in
     if (this.childFetch && this.fetchUid === null) { try { this.fetchUid = pickFetchUid(this.opts); } catch (e) { this.log('internet uid: ' + e.message); } }
-    this.timers.push(setInterval(() => this.guard(() => this.watchdog()), 1000));
+    // 0.1.199: the watchdog runs only while a video plays (setState starts and stops it), not while idle
     this.timers.push(setInterval(() => this.guard(() => this.lockSocket()), this.opts.tickMs));   // a reinstall can change the app's uid
     
     this.prune();
@@ -1767,6 +1767,7 @@ Daemon.prototype.proxyMode = function () {
 Daemon.prototype.setState = function (s) {
     if (s !== 'paused' && this.micHeld) { clearTimeout(this.micHeld.timer); this.micHeld = null; }   // played, stopped, failed: no longer the hold's pause
     this.state = s;
+    if (s === 'playing') this.startWatchdog(); else this.stopWatchdog();   // 0.1.199
     this.sendState();
 };
 // 0.1.34: anidec's own version (its --version: the build's git commit hash), asked once; null when the binary is older
@@ -3482,6 +3483,15 @@ Daemon.prototype.anidecCodec = function (child) {
     this.codecRetry = c.id;
     return this.refetch(c.height, c.height).catch((e) => this.log('h264 again: ' + e));
 };
+// 0.1.199: the 1 s watchdog timer exists only while playing; idle keeps no timer for it
+Daemon.prototype.startWatchdog = function () {
+    if (this.watchTimer) return;
+    this.lastProgress = Date.now(); this.played = 0;
+    this.watchTimer = setInterval(() => this.guard(() => this.watchdog()), 1000);
+};
+Daemon.prototype.stopWatchdog = function () {
+    if (this.watchTimer) { clearInterval(this.watchTimer); this.watchTimer = null; }
+};
 Daemon.prototype.watchdog = function () {
     if (!this.child || this.state !== 'playing' || !this.videoOn || this.eof) return;
     // waiting for video not fetched yet (buffering, the fetcher ended early, or the clock before where the stream
@@ -3499,6 +3509,7 @@ Daemon.prototype.watchdog = function () {
 Daemon.prototype.close = async function () {
     this.closed = true;   // no download starts from here (a stop, a late client-gone)
     if (this.micHeld) { clearTimeout(this.micHeld.timer); this.micHeld = null; }
+    this.stopWatchdog();
     this.timers.forEach(clearInterval);
     [this.spare, this.extracting, this.anidlpRun].forEach((x) => { if (x) { try { x.child.kill('SIGKILL'); } catch (e) { /* gone */ } } });
     this.spare = this.extracting = this.anidlpRun = null;
