@@ -633,7 +633,10 @@ class Display {
         } else {
             // iDrive 7: the surface covers the whole screen, so the HMI's own bar can't show under the back
             // arrow column; the page content goes right of that column. iDrive 8: the area under its status bar
-            const a = HMI.area ? this._area(HMI) : { x: 0, y: 0, w: scr.w, h: scr.h };
+            // 0.6.106: the app area the renderer reports (X_READY: below the HU's title) also on iDrive 7, as mgu-store places
+            // its viewport there; the whole screen only when it is not told
+            const ga = this.gpu && this.gpu.area;
+            const a = HMI.area ? this._area(HMI) : (ga && ga.w >= 1000 && ga.h >= 400 && ga.y > 0 && ga.x >= 0 && ga.x + ga.w <= scr.w && ga.y + ga.h <= scr.h ? ga : { x: 0, y: 0, w: scr.w, h: scr.h });
             const w = a.w - HMI.left, h = a.h, src = FULL.src;
             const ah = h - this.headH() - this.barH();
             const s = Math.floor(Math.min(w / src.w, ah / src.h) * 1000) / 1000;
@@ -909,7 +912,8 @@ class Display {
         const hx = HMI.left - pl.x;
         // embed (0.6.103): the HU's own title strip shows above the picture, so the app draws no header or strip
         const end = this.embedOn ? hx : G.header(c, Object.assign({}, t, { bg: HMI.headBg }), hx, 0, HMI.status.x - pl.x - hx, FULL.headH,
-            this.screen.title || this.spec.title, tb.tabs, tb.sel, tb.badges, true, true);
+            this.screen.hide_title ? '' : (this.screen.title || this.spec.title), tb.tabs, tb.sel, tb.badges, true, true);   // 0.6.105: hide_title (app.json) = no app name in the header
+
         // the HMI's own title is in the strip under the header: a narrower header (a sheet: no tabs) stays
         // as wide as the app's widest, so none of that title shows beside it
         if (!this.sheet) this.headMax = Math.max(this.headMax || 0, end);

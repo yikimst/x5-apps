@@ -447,3 +447,15 @@ node kit/tools/emu.js traffic_guidance
 - 확인한 것: `node --check`(display.js, main.js).
 - 아직 못 한 것: 차에서 터치가 되는지 확인 필요.
 
+## 0.6.105
+
+- 변경: 화면에 `"hide_title": true`가 있으면 킷 헤더에 앱 이름("Traffic ETA")을 그리지 않습니다(`kit/runtime/display.js`). MAIN 화면에 설정했습니다. 0.6.103까지는 제목이 비어 있으면 앱 이름으로 대체되어 제목이 계속 나왔습니다.
+- 확인한 것: `node --check`(display.js, main.js), 빌드 `dist/traffic_guidance@0.6.105.mgu`.
+- 아직 못 한 것: 차에서 제목이 사라졌는지 확인 필요.
+
+## 0.6.106
+
+- 변경: iDrive 7에서도 렌더러가 알려 준 앱 영역(X_READY의 `gpu.area`, HU 제목 아래)에 그림을 놓습니다(`kit/runtime/display.js` `_place`). 0.6.105까지는 화면 전체에 그려서 HU 제목 줄이 가려졌습니다. mgu-store의 viewport 배치와 같은 방식입니다.
+- 확인한 것: `node --check`(display.js, main.js), 빌드 `dist/traffic_guidance@0.6.106.mgu`.
+- 아직 못 한 것: 차에서 HU 제목이 보이고 레이아웃이 맞는지 확인 필요.
+

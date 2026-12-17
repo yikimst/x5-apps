@@ -1,6 +1,8 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.104
+ * Traffic ETA (traffic_guidance) 0.6.106
+ * 0.6.106 (kit runtime: the picture starts at the renderer's app area, below the HU title, on iDrive 7 too, as mgu-store)
+ * 0.6.105 (kit runtime: a screen with "hide_title" has no app name in its header; the MAIN screen sets it)
  * 0.6.104 (kit runtime, embed only: the whole app area is claimed so the renderer routes touch to the app, as mgu-store)
  * 0.6.103 (kit runtime, embed only: the HU title strip shows above the picture; the app draws no "Traffic ETA" header there)
  *
