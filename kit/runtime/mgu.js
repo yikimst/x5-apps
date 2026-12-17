@@ -281,6 +281,9 @@ class Ui {
     onClick(name, fn) {
         const c = this.comp(name);
         if (c) c.on('action', (ev) => { log.info('click ' + name); Promise.resolve().then(() => fn(ev || {})).catch((e) => log.error('click ' + name, e)); });
+        // the embed host's proxy for this button (build.py "EMB_" + name): the same press
+        const p = this.rhmi && this.rhmi.getByName('EMB_' + name);
+        if (p && p.on) p.on('action', (ev) => { log.info('click EMB_' + name); Promise.resolve().then(() => fn(ev || {})).catch((e) => log.error('click ' + name, e)); });
     }
     open(stateName) { return this._try('open ' + stateName, this.rhmi.openState(stateName)); }
     close(stateName) { return this._try('close ' + stateName, this.rhmi.closeState(stateName)); }
@@ -641,6 +644,14 @@ async function runInner(impl) {
     const ui = new Ui(app);
     const display = new Display(ui, log, SPEC, settings, () => themes.theme(settings.get('theme')));
     ui.display = display;
+    // (0.6.101) embed fallback, as mgu-store's FrontCCU controller: the dial and tilts of FrontCCU move the focus
+    // where the HMI has no controller gate (display.frontCcu decides)
+    if ((SPEC.screens || []).some((s) => s.embed_host)) {
+        Promise.resolve().then(() => require('./signals').proxy('de.bmw.infotainment.controlelements.FrontCCU', '1'))
+            .then((p) => p.statusRotaryEncoderState.subscribe((st) => display.frontCcu(st)))
+            .then(() => log.info('FrontCCU subscribed (embed fallback)'))
+            .catch((e) => log.warn('FrontCCU unavailable: ' + e));
+    }
     const ctx = {
         app, ui, settings, log, spec: SPEC, dataDir: DATA_DIR, display, widget, background,
         signals: require('./signals'),
@@ -752,7 +763,9 @@ async function runInner(impl) {
     const settingsScreen = !!(SPEC.settings && SPEC.settings.length) && !(SPEC.screens || []).some((s) => s.settings === true);
     // visibility of our states (pauses rendering when the user leaves); the HMI's settings screen too (the
     // drawn screen gives way to it: display.js)
-    const tracked = (SPEC.screens || []).concat(settingsScreen ? [{ name: 'SETTINGS' }] : []);
+    // (0.6.100) a screen's embed host ("embed_host" in app.json, the HMI's page template state) is tracked too
+    const tracked = (SPEC.screens || []).concat((SPEC.screens || []).filter((s) => s.embed_host).map((s) => ({ name: s.embed_host })),
+        settingsScreen ? [{ name: 'SETTINGS' }] : []);
     tracked.forEach((s) => {
         const st = ui.comp(s.name);
         if (st && st.on) st.on('visible', (ev) => ui._setVisible(s.name, !!(ev && ev.visible)));

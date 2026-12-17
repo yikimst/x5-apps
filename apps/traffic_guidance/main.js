@@ -1,7 +1,11 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.98
+ * Traffic ETA (traffic_guidance) 0.6.102
  *
+ * 0.6.102 (kit runtime: the embed host's proxies take the HMI focus and presses; FrontCCU moves the focus without the HMI controller gate)
+ * 0.6.101 (kit runtime: the embed host is the drawn state while the renderer offers embed; see the README)
+ * 0.6.100 (the MAIN canvas names its embed host state "embed_host": the build adds it, the runtime does not open it yet)
+ * 0.6.99: the MAIN screen has no title (the HU's own, not 'Traffic ETA') and no SETTINGS button: Settings is the menu's last row.
  * 0.6.98: the kit's embed plumbing (kit/runtime renderd.js, display.js, kit/tools build.py) and kit/store-gpu are committed with it; no app change.
  * 0.6.97: Settings is the last row of the menu (opens the SETTINGS screen); the header tabs are gone.
  * 0.6.96: the page menu starts at the canvas's left edge (x 0, w 150), right of the HMI's home/back column; content from x 170.

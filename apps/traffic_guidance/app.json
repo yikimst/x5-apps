@@ -2,7 +2,7 @@
   "id": "traffic_guidance",
   "title": "Traffic ETA",
   "description": "Live traffic and arrival time for the route set in the car's navigation",
-  "version": "0.6.98",
+  "version": "0.6.102",
   "vendor": "custom",
   "loggingId": "TG01",
   "internet": true,
@@ -59,13 +59,18 @@
       "_optional": "the local clock (time zone and daylight saving); without it the utcOffset setting is used",
       "_instances": "Inst1",
       "current": "rs"
+    },
+    "de.bmw.infotainment.controlelements.FrontCCU": {
+      "_optional": "the iDrive controller's dial and tilts when the HMI has no controller gate in embed mode (the menu's focus)",
+      "_instances": "1",
+      "statusRotaryEncoderState": "rs"
     }
   },
   "screens": [
     {
       "name": "MAIN",
       "kind": "canvas",
-      "title": "Traffic ETA",
+      "title": "",
       "buttons": [
         [
           "BTN_PAGE",
@@ -78,13 +83,10 @@
         [
           "BTN_ACTION",
           "Next demo"
-        ],
-        [
-          "BTN_SETTINGS",
-          "Settings"
         ]
       ],
-      "embed": true
+      "embed": true,
+      "embed_host": "ST_OnlineApps_TrafficEmbed1"
     }
   ],
   "settings": [

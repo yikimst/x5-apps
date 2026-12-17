@@ -214,6 +214,15 @@ def build_ui(spec, language='en', hmi='ID7'):
     # a "menu" screen with "settings": true shows the settings itself: no separate settings screen
     if spec.get('settings') and not any(sc.get('settings') is True for sc in screens):
         screens.append({'name': 'SETTINGS', 'kind': 'settings', 'title': 'Settings'})
+    # "embed_host": "<name>" on a canvas screen (iDrive 7 only): a second state with that name, an embed canvas
+    # with the same buttons, the host state the Store has beside its widget state (store.js ST_OnlineApps_Store*Embed*).
+    # Experiment (0.6.100): added to the description only; the runtime does not open it yet. Also on iDrive 8, which
+    # must keep the iDrive 7 state ids (build asserts it).
+    for scr in list(screens):
+        if scr.get('embed_host') and scr.get('kind', 'list') == 'canvas':
+            screens.append({'name': scr['embed_host'], 'kind': 'canvas', 'embed': True, 'title': '',
+                            'graphic': scr['embed_host'] + '_GFX',
+                            'buttons': [['EMB_' + b[0], b[1]] for b in scr.get('buttons', [])]})
     state_ids = {}
     for scr in screens:
         state_ids[scr['name']] = None

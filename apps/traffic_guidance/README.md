@@ -399,3 +399,38 @@ node kit/tools/emu.js traffic_guidance
 - 이유: 킷 변경이 버전 없이 들어갔습니다. 차에서 업데이트가 뜨려면 앱 버전이 올라가 있어야 합니다.
 - 확인 안 됨(차에서 해야 함): embed 배치가 실제 차의 렌더러에서 켜지는지, 메뉴 터치와 휠 조작.
 
+## 0.6.99
+
+- 바꾼 것: MAIN 화면의 제목을 비웠습니다(`app.json` `title: ""`). 순정 HU 타이틀이 보이도록 하기 위해서입니다. 상단 SETTINGS 버튼(`BTN_SETTINGS`)을 뺐습니다. 설정은 왼쪽 세로 메뉴의 마지막 행입니다(0.6.97). `main.js`의 헤더 주석을 맞췄습니다.
+- 이유: 사용자가 상단의 "Traffic ETA" 제목과 SETTINGS 버튼이 없어야 한다고 여러 번 요청했습니다. 두 항목은 `kit/tools/build.py`의 Laptimer 타이틀바와 바 버튼에서 그려졌습니다.
+- 확인 안 됨(차에서 해야 함): 레이어 배치에서는 킷 화면이 전체 화면을 덮기 때문에 순정 타이틀이 가려집니다. 타이틀이 보이려면 embed 배치가 필요합니다.
+
+## 0.6.100
+
+- 바꾼 것: 실험 준비입니다. `kit/tools/build.py`에 화면 옵션 `embed_host`를 추가했습니다. `"embed_host": "<이름>"`이 있는 canvas 화면마다 같은 버튼을 가진 embed 캔버스 상태(위젯 `LT_State_A4A_WelcomeApp`)를 하나 더 기술합니다. mgu-store의 호스트 상태(`ST_OnlineApps_Store*Embed*`)와 같은 구조입니다. `apps/traffic_guidance/app.json`의 MAIN 화면에 `"embed_host": "ST_OnlineApps_TrafficEmbed1"`을 넣었습니다.
+- 이유: 차에서 embed가 제공되려면 HMI 기술에 호스트 상태가 있어야 합니다(mgu-store의 `store_drawn.js`가 호스트 상태가 있을 때만 embed를 고릅니다).
+- 아직 안 한 것: 런타임(`kit/runtime/mgu.js`, `display.js`)은 호스트 상태를 열거나 입력을 옮기지 않습니다. 호스트 상태는 기술에만 들어갑니다. 앱의 표시와 동작은 0.6.99와 같습니다.
+- 확인 안 됨(차에서 해야 함): 설치 후 차의 렌더러가 embed를 제공하는지, 순정 HU 타이틀이 보이는지. 에뮬레이터는 embed를 제공하지 않으므로 여기서는 확인할 수 없습니다.
+- 되돌리기: `app.json`에서 `embed_host` 줄을 지우면 빌드가 0.6.99와 같아집니다.
+
+## 0.6.101
+
+- 바꾼 것: mgu-store가 차에서 쓰는 방식을 따랐습니다. 렌더러가 embed를 제공하면(X_READY 모드 비트 1) `embed_host` 상태를 그리는 상태로 씁니다. 그 밖에는 0.6.100까지와 같은 layer 배치입니다.
+  - `kit/runtime/display.js`: `embedHost`, `embedOn`, `stateName()`, `_embedReady(gpu)`, `_openHost()`. 가시성과 포커스는 `stateName()`(embed면 호스트, 아니면 MAIN)으로 봅니다. 렌더러 준비(`ready`) 때 embed 여부를 정하고, MAIN이 보이면 호스트를 엽니다.
+  - `kit/runtime/mgu.js`: 호스트 상태도 가시성과 포커스를 추적합니다. `onClick(name)`은 호스트의 프록시 `EMB_<이름>`에도 같은 동작을 겁니다.
+  - `kit/tools/build.py`: 호스트 상태의 버튼 이름은 `EMB_` + 원래 이름입니다(RHMI 컴포넌트 이름은 겹치면 안 됩니다).
+- 이유: mgu-store(`kit/store-gpu/src/store_drawn.js` `_ready`, `store.js` `_setupRhmi`)는 렌더러가 embed를 주고 HMI에 호스트 상태가 있으면 embed로, 아니면 layer로 그립니다. 같은 규칙입니다.
+- 확인한 것: `node --check`(mgu.js, display.js), 빌드 성공. 에뮬레이터는 embed를 주지 않으므로 layer 경로만 확인됩니다.
+- 확인 안 됨(차에서 해야 함): 차의 렌더러가 embed를 주는지, 호스트를 열었을 때 순정 HU 타이틀이 보이는지, 호스트의 프록시 버튼으로 페이지 이동과 휠 조작이 되는지. 로그에서 `display: embed in ST_OnlineApps_TrafficEmbed1` 또는 `display: layer over MAIN`을 찾으면 됩니다.
+- 되돌리기: `app.json`에서 `embed_host` 줄을 지우면 embed 경로가 꺼집니다.
+
+## 0.6.102
+
+- 바꾼 것: mgu-store의 휠과 포커스 처리를 따랐습니다(`kit/store-gpu/src/store_drawn.js` `hostFocus`, `proxyFocus`, `proxyPress`, `frontCcu`, `_ccu`, `_dial`, `_tilt`).
+  - `kit/runtime/display.js`: 호스트 프록시(`EMB_<이름>`)의 HMI 포커스는 킷의 포커스를 같은 버튼으로 옮깁니다(store `proxyFocus`). 프록시를 누르면 `embedProxies`가 켜지고, 그 뒤로는 FrontCCU 대체 입력이 멈춥니다(store `_proxyInput`). 0.6.101까지 embed일 때도 킷이 컨트롤러를 잡았던 것을 바꿔, embed에서는 전체 화면 배치라도 컨트롤러를 잡지 않습니다(HMI가 쥡니다).
+  - `display.frontCcu(s)`: 렌더러에 컨트롤러 게이트가 없고(`info.controller` 없음), embed이고, 호스트가 HMI 포커스를 가졌고, 프록시를 누르지 않았을 때만 다이얼과 틸트가 포커스를 움직입니다. 틸트는 동쪽과 남쪽만 씁니다(북과 서쪽은 HMI가 씁니다, store `FRONT_TILTS`).
+  - `kit/runtime/mgu.js`: FrontCCU `statusRotaryEncoderState`를 구독합니다(embed_host가 있을 때만).
+  - `app.json`: `signals`에 `de.bmw.infotainment.controlelements.FrontCCU`(`statusRotaryEncoderState`: `rs`)를 추가했습니다.
+- 확인한 것: `node --check`(mgu.js, display.js, main.js), 빌드 `dist/traffic_guidance@0.6.102.mgu` 성공. 에뮬레이터 실행은 하지 않았습니다.
+- 확인 안 됨(차에서 해야 함): 프록시 포커스 링이 보이는지, 휠 다이얼과 틸트 동작, 프록시 누름으로 페이지가 바뀌는지, FrontCCU 구독이 권한 없이 성공하는지(로그 `FrontCCU subscribed` 또는 `FrontCCU unavailable`).
+- 아직 다른 점: mgu-store는 페이지마다 프록시가 여러 개이고 각 페이지 항목이 포커스 순서로 대응합니다. 이 앱은 버튼 3개(다음 페이지, 이전 페이지, 다음 데모)만 프록시로 둡니다. 메뉴 항목 이동은 킷의 기존 포커스 링이 맡습니다.
