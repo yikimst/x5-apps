@@ -567,6 +567,9 @@ class Display {
         // the header as far as the HMI's status corner shows through it (iDrive 7); iDrive 8 has none in the
         // app's area: the whole row is the app's, as a tap there must not count as the HMI's (mgu-render closes)
         const he = HMI.status.h ? this.headEnd : W;
+        // 0.6.104: embed (the HMI draws the picture): the whole app area is claimed, tabs or not, as mgu-store claims its
+        // viewport; without it the renderer sends no touch to the app (an empty claim with no tabs)
+        if (this.embedOn) { this.gpu.claim(r ? [{ x: 0, y: 0, w: r.w, h: r.h }] : [{ x: hx, y: 0, w: W - hx, h: pl.h }].map(logical)); return; }
         if (this.own()) {
             // header (tabs), page and the slim bar: the back column and the status corner stay the HMI's
             this.gpu.claim([{ x: hx, y: 0, w: he - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: pl.h - this.headH() }].map(logical));

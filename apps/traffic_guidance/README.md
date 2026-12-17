@@ -440,3 +440,10 @@ node kit/tools/emu.js traffic_guidance
 - 변경: embed일 때 킷이 그리던 상단 헤더("Traffic ETA")와 검은 띠를 빼서, HU 기본 제목 줄이 그대로 보이게 했습니다(`kit/runtime/display.js` `_drawChrome`, `this.embedOn`일 때만). 다른 앱과 layer 배치는 바뀌지 않습니다.
 - 확인한 것: `node --check`(display.js, main.js).
 - 아직 못 한 것: 차량/에뮬레이터에서 embed 영역 크기와 위치는 확인하지 않았습니다. 그림이 전체 화면을 덮는 문제가 남아 있는지 다음 확인이 필요합니다.
+
+## 0.6.104
+
+- 변경: embed일 때 `kit/runtime/display.js` `_claimTabs`가 앱 영역 전체를 claim합니다. 0.6.103까지는 탭이 없으면 빈 claim을 보내서 렌더러가 터치를 앱에 주지 않았습니다. mgu-store는 화면이 보일 때 viewport 전체를 claim합니다(`store_drawn.js`).
+- 확인한 것: `node --check`(display.js, main.js).
+- 아직 못 한 것: 차에서 터치가 되는지 확인 필요.
+
