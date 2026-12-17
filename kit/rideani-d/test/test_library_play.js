@@ -40,7 +40,7 @@ for (const k of ['libFile', 'libraryReady', 'hlsJob']) self[k] = D[k];
 
 const dir = path.join(tmp, 'cache', 'lib-7');
 const job = self.hlsJob('lib-7', dir);
-assert.deepStrictEqual(job, ['hls', 'lib-7', dir, '--cache-dir', path.join(tmp, 'cache'),
+assert.deepStrictEqual(job, ['hls', 'lib-7', dir, '--cache-dir', dir,   // 0.1.183: the RAM folder, no flash cache
     '--m3u8', path.join(stateDir, 'library', '7', 'playlist.m3u8'), '--title=', '--stream', '120000,45000']);
 ok('hlsJob: hls, the kept playlist, the title (empty before the meta is kept)');
 

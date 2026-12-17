@@ -93,7 +93,7 @@ function fetchFrom(from) {
 
 (async () => {
     d.audioPathFor(0);
-    d.spawnYtdec(0);
+    d.spawnAnidec(0);
     await sleep(500);
     A.replay(d.playingFile);
     await sleep(300);

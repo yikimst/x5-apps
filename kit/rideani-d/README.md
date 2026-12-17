@@ -1819,3 +1819,19 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 이유: anidec은 청크를 열 때 별도의 "시작됨" 신호를 보내지 않습니다(`ready`는 플레이어당 한 번). 그래서 소리는 청크를 여는 순간(`openVideo` 직후)에 넘기고 있고, 남은 무음은 플레이어가 파일을 여는 시간입니다.
 - 확인 안 됨: 이 시간이 얼마인지. 차 로그의 `replay {...} in N ms`로 확인합니다.
 
+## 0.1.183: 라이브러리 영상은 SSD를 쓰지 않는다 (spawnYtdec → spawnAnidec)
+
+- 바꾼 것: 라이브러리 영상(`lib-N`)의 `meta.json`, 청크(video/, audio/, chunks.json), 창(`win`)은 모두 RAM 폴더 `ramDir/<id>`에 둡니다. `play()`는 `cache/lib-N`을 쓰지 않고, `fetchVideo`는 그 폴더를 만들거나 지우지 않습니다(RAM 폴더가 `dir`이 됨).
+- `hlsJob`/`mp4Job`의 `--cache-dir`에 `ytc()`(`cache/anidlp`, SSD) 대신 같은 RAM 폴더를 넘깁니다. fetcher의 hls/mp4 경로는 이 인자를 읽지 않습니다(인자 파싱만 있음), 그래서 동작은 같습니다.
+- 이름: `spawnYtdec`는 yt 기능이 아니라 우리 디코더 `anidec`을 띄우는 함수이므로 `spawnAnidec`으로 바꿨습니다. 호출부와 테스트도 함께 바꿨습니다. 로직은 그대로입니다.
+- 바뀌지 않은 것: `cache/` 안의 저장된 다운로드(`saved/`), 썸네일, 재생목록 조회(`library.js`의 `stateDir`)는 이번 변경 범위가 아닙니다. 유튜브 요청(`request`)의 `anidlp` 캐시도 그대로 SSD에 있습니다(라이브러리 재생 경로가 아님).
+- 검증(스텁): `test_chunk_ram`, `test_chunk_logic`, `test_chunk_files`, `test_chunk_legacy`, `test_library_cache`, `test_skip_synth`, `test_seek_wait`, `test_underrun_lib` 통과. `test_library_play`(기대값을 RAM 폴더로 갱신), `test_chunk_real`, `test_library_prepare`는 수정 전 원본 복사본에서도 같은 이유로 실패합니다(기존 실패).
+- 확인 안 됨(차에서 해야 함): 재생 중 `/var/opt/rideani-d/cache/lib-N`이 생기지 않는지(`ls`), 소리 끊김이 줄었는지.
+
+## 0.1.184: 소리 청크마다 실제 길이와 전환 시점을 로그에 남긴다
+
+- 바꾼 것: 소리 청크를 바꿀 때(`switchToChunk`의 `replay` 뒤) 로그에 `sound <파일>: planned <dur_ms> ms, real <m4a 실제 길이> ms, switch wanted at <ms>, the chunk ends at <ms>`를 남깁니다. 실제 길이는 m4a의 `moov/mvhd`에서 읽습니다(`m4aMs`). 읽지 못하면 `null`로 남깁니다.
+- 이유: 청크 경계의 소리 끊김이 "계획 길이와 실제 소리 길이가 다른지"인지, "전환이 청크 끝보다 일찍 요청되는지"인지 로그로 가려내기 위해서입니다. 재생 동작은 바뀌지 않습니다(로그 추가만).
+- 검증: 합성 m4a(`mvhd` v0/v1)로 길이 계산을 확인했습니다(20020, 19488 ms). 스텁 테스트 `test_skip_synth`, `test_seek_wait`, `test_underrun_lib`, `test_chunk_ram`, `test_chunk_logic`는 통과했습니다(`test_chunk_legacy`는 끝까지 실행됨).
+- 확인 안 됨(차에서 해야 함): 실제 소리 청크 길이가 `dur_ms`와 얼마나 다른지, 끊김이 그 차이와 맞는지.
+
