@@ -25,15 +25,17 @@ const LIB_ID_RE = /^lib-\d{1,10}$/;
 const isLib = (id) => typeof id === 'string' && LIB_ID_RE.test(id);
 const libNo = (id) => Number(id.slice(4));
 const SOURCE_ID = 1046, SINK_ID = 1024;
+// 0.1.190: the next sound chunk's player connects with its own source (a second connection on SOURCE_ID ended the playing one)
+const PRE_SOURCE_ID = 1047;
 const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // a video's folder: BMW's media engine (its own uid, no capabilities) opens audio.m4a in it, so it must be able to
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.187';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.190';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
-const BUILT = '2026-12-17';
+const BUILT = '2026-12-16';   // 0.1.188: back to 12-16 (0.1.187 moved it and the car's sends failed: a clock before 12-17 then used the no-cert-time fetch)
 // what `hello` says this build answers for real. The frozen names: health, related, hist (feed hist|liked), anidlp,
 // remote, proxy, stream, download (library, download, remove, auto_download). A package adds its name here (through the integrator) once its command works
 const CAPS = ['health', 'proxy', 'library', 'clear_cache', 'subtitle'];
@@ -954,7 +956,7 @@ Audio.prototype.waitAvailable = async function () {
 Audio.prototype.dropLeftovers = async function () {
     await this.waitAvailable();
     const list = await this.cc.getValue('listOfMainConnections');
-    const ours = (Array.isArray(list) ? list : []).filter((c) => c && c.sourceID === SOURCE_ID);
+    const ours = (Array.isArray(list) ? list : []).filter((c) => c && (c.sourceID === SOURCE_ID || c.sourceID === PRE_SOURCE_ID));
     for (const c of ours) {
         const r = await this.cc.callMethod('disconnect', { mainConnectionID: c.mainConnectionID }, 5000).catch((e) => String(e));
         this.opts.log('leftover connection ' + c.mainConnectionID + (c.connectionState ? ' (' + c.connectionState + ')' : '') + ' disconnect ' + JSON.stringify(r));
@@ -1000,7 +1002,7 @@ Audio.prototype.beforePlayFile = function () {
 Audio.prototype.preload = async function (file) {
     await this.init();
     await this.waitAvailable();
-    const r = await this.cc.callMethod('connect', { sourceID: SOURCE_ID, sinkID: SINK_ID }, 5000);
+    const r = await this.cc.callMethod('connect', { sourceID: PRE_SOURCE_ID, sinkID: SINK_ID }, 5000);
     this.opts.log('preload connect ' + JSON.stringify(r));
     if (!r || r.amError !== 'E_OK') throw new Error('preload connect: ' + (r && r.amError));
     this.connId = (r.mainConnectionID === undefined || r.mainConnectionID === null) ? -1 : r.mainConnectionID;
@@ -2355,12 +2357,14 @@ Daemon.prototype.dropPre = async function () {
     this.pre = null;
     if (!pre) return;
     pre.gate.on = false;
+    pre.audio.noStop = true;   // a paused, unused player: its STOP would stop the live one (the same service)
     this.log('preload: ' + path.basename(pre.file) + ' dropped');
     await pre.audio.release().catch((e) => this.log('preload release: ' + e));
 };
 // the next sound chunk (after the playing one) on a second player, paused; its file is the one the boundary asks for
 Daemon.prototype.preloadNext = async function () {
     const c = this.cur;
+    // 0.1.189: off unless opts.preloadSound === true: the second connection to the same source ended the playing one at 19 s (car, 0.1.187)
     if (!c || !isLib(c.id) || this.opts.preloadSound === false) return;
     const list = c.chunks || [];
     const at = list[(this.audioIdx || 0) + 1];
