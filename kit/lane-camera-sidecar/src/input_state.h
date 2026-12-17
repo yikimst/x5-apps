@@ -21,6 +21,8 @@ public:
     void set_speed(double kmh, double now_s);
     // 0.1.126: the UI app's command connection is up (true) or ended (false). The control and the speed are held while it is up.
     void set_app_connected(bool up);
+    void set_ui_shown(bool on);   // 0.1.106: the UI app's MAIN screen shows (the "ui" line)
+    bool ui_shown() const;
     // the speed for the check now: km/h, or -1 when unknown or the app is down
     double speed() const;
     // the last control from the UI app (false / none before the first one)
@@ -43,6 +45,7 @@ private:
     bool has_ = false;
     bool receive_ = false;
     bool app_up_ = false;   // 0.1.126: the UI app's command connection is open
+    bool ui_shown_ = false; // 0.1.106: status is worked only while the MAIN screen shows
     double speed_kmh_ = -1.0;
     double speed_s_ = -1.0;   // time of the last speed line, -1 = none yet
     double ctl_wall_ = 0.0;   // 0.1.31: wall clock (s since the epoch) of the last control line

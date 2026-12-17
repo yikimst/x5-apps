@@ -141,11 +141,17 @@ public:
     void run() {
         std::string last;
         for (;;) {
+            // 0.1.106: while the MAIN screen shows, a status at least every second; hidden, only a kick wakes this
+            // (no polling), and a kick while hidden works nothing (the screen gets the status when it shows again)
+            const bool shown = input_.ui_shown();
             {
                 std::unique_lock<std::mutex> l(m_);
-                cv_.wait_for(l, std::chrono::milliseconds(200), [this]() { return kicked_; });
+                auto ready = [this]() { return kicked_; };
+                if (shown) cv_.wait_for(l, std::chrono::seconds(1), ready);
+                else cv_.wait(l, ready);
                 kicked_ = false;
             }
+            if (!input_.ui_shown()) continue;
             const std::string line = format_status(with_worker_state(input_.status(now_s())));
             if (line != last) {
                 event_send(line, 0);
@@ -250,6 +256,12 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
 }
 
 }  // namespace
+
+// 0.1.107: the workers wait without a timer; every change they must see (request, model, app connection) wakes them
+static void wake_workers(CameraFeed &f) {
+    for (YoloPairWorker *w : f.workers)
+        if (w) w->wake();
+}
 
 int main(int argc, char **argv) {
     // 0.1.47: the log and status times are America/Los_Angeles (the unit's clock zone is UTC). The POSIX rule has the US
@@ -409,7 +421,7 @@ int main(int argc, char **argv) {
 
     // The command, event and status servers run for the life of the process. If one stops, exit at once so
     // systemd restarts it (the server threads never return).
-    set_command_client_hook([&input](bool up) { input.set_app_connected(up); });   // 0.1.126
+    set_command_client_hook([&input, &feed](bool up) { input.set_app_connected(up); wake_workers(feed); });   // 0.1.126, 0.1.107
     std::thread cmd([&input, &feed, &fps_path, cmd_path]() {
         int rc = serve_commands(cmd_path, [&input, &feed, &fps_path](const std::string &line) {
             if (line.compare(0, 3, "tz\t") == 0) {   // 0.1.48: the car's local offset in minutes (east positive, DST included)
@@ -445,25 +457,34 @@ int main(int argc, char **argv) {
             if (line.compare(0, 6, "model\t") == 0) {   // 0.1.60: the UI's detection model (int8, fp16 or fp32)
                 std::string err;
                 if (!set_model_choice(line.substr(6), &err)) return std::string("err\t" + err + "\n");
+                wake_workers(feed);   // 0.1.107: the worker applies the new model
                 kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 13, "runtime_clear") == 0) {   // 0.1.84: the UI's "clear model" setting
                 std::string err;
                 if (!clear_runtime(&err)) return std::string("err\t" + err + "\n");
+                wake_workers(feed);   // 0.1.107: the worker applies the new model
                 kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 8, "runtime\t") == 0) {   // 0.1.80: the UI's runtime (ncnn-int8, ov-int8, ov-fp32, ...)
                 std::string err;
                 if (!set_runtime_choice(line.substr(8), &err)) return std::string("err\t" + err + "\n");
+                wake_workers(feed);   // 0.1.107: the worker applies the new model
                 kick_status();   // 0.1.91: push the new model to the status line
                 return std::string("ok\n");
             }
             if (line.compare(0, 7, "engine\t") == 0) {   // 0.1.77: the UI's inference engine (ncnn or openvino)
                 std::string err;
                 if (!set_engine_choice(line.substr(7), &err)) return std::string("err\t" + err + "\n");
+                wake_workers(feed);   // 0.1.107: the worker applies the new model
                 kick_status();   // 0.1.91: push the new model to the status line
+                return std::string("ok\n");
+            }
+            if (line.compare(0, 3, "ui\t") == 0) {   // 0.1.106: the MAIN screen shows (1) or not (0): status only while shown
+                input.set_ui_shown(line.size() > 3 && line[3] == '1');
+                kick_status();   // a shown screen gets the current status at once
                 return std::string("ok\n");
             }
             if (line.compare(0, 6, "speed\t") == 0) {   // the car speed from the UI app (kept for the status line)
@@ -477,6 +498,7 @@ int main(int argc, char **argv) {
             Blinker analyse = Blinker::None;
             if (!parse_set(line, receive, analyse)) return std::string("err\tbad command\n");
             input.update(receive, analyse, now_s());
+            wake_workers(feed);   // 0.1.107
             kick_status();
             return std::string("ok\n");
         });
@@ -515,7 +537,7 @@ int main(int argc, char **argv) {
     bool last_warn = false;
     for (;;) {
         SampleResult r;
-        if (!results.pop(r, 200)) continue;
+        if (!results.pop(r, 1000)) continue;   // 0.1.x: 1 s (a result wakes it at once; this is only the idle bound)
         judge.add(r);
         ++analysed;
         double score = 0.0;

@@ -360,6 +360,12 @@ FrameDecoder *YoloPairWorker::pick_decoder() {
     return nullptr;
 }
 
+void YoloPairWorker::wake() {
+    std::lock_guard<std::mutex> g(m_);
+    wake_ = true;
+    cv_.notify_one();
+}
+
 void YoloPairWorker::push(SampleJob &&job) {
     std::lock_guard<std::mutex> g(m_);
     incoming_.push_back(std::make_shared<const SampleJob>(std::move(job)));
@@ -455,6 +461,12 @@ void YoloPairWorker::account(const SampleResult &r) {
 void YoloPairWorker::run() {
     if (g_bench_live) std::fprintf(stderr, "bench-live %s: %lu samples from the live stream, then exit\n", pair_ == 0 ? "rear" : "side", g_bench_live);
     for (;;) {
+        // 0.1.107: no timed poll. The worker wakes for a sample (push), a request/model/connection change (wake()).
+        // The flag is cleared before the state is read, so a change made during the read is seen by the next pass.
+        {
+            std::lock_guard<std::mutex> g(m_);
+            wake_ = false;
+        }
         bool receive = false;
         Blinker analyse = Blinker::None;
         input_.control(receive, analyse);
@@ -468,7 +480,7 @@ void YoloPairWorker::run() {
         // the new samples: queued while a request is on (nothing is kept for a later request)
         {
             std::unique_lock<std::mutex> l(m_);
-            if (incoming_.empty() && pending_.empty()) cv_.wait_for(l, std::chrono::milliseconds(20));
+            if (incoming_.empty() && pending_.empty()) cv_.wait(l, [this]() { return !incoming_.empty() || wake_; });
             while (!incoming_.empty()) {
                 if (active_) pending_.push_back(incoming_.front());
                 incoming_.pop_front();
