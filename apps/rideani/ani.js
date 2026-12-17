@@ -301,6 +301,8 @@ class Model {
     stop() { return this.active() ? this.send({ cmd: 'stop' }) : false; }
     /** fill (crop to the screen) or fit (the whole picture) for the playing video */
     fill(on) { return this.active() ? this.send({ cmd: 'fill', on: !!on }) : false; }
+    // 0.1.54: the sound switch (on = PCM through the CarLife input, off = the media player); the service applies it at the next play
+    audio(pcm) { return this.connected ? this.send({ cmd: 'audio', pcm: !!pcm }) : false; }
     /** the "Delete all downloaded videos" button: the daemon deletes every video kept but not saved as a download */
     clearCache() { return this.connected && this.can('clear_cache') ? this.send({ cmd: 'clear_cache' }) : false; }
     /** (re)load the subscribed channels (the daemon keeps them 10 min); shown meanwhile */

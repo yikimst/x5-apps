@@ -2,7 +2,7 @@
   "id": "rideani",
   "title": "RideAni",
   "description": "Anime in the car: your TV series and movies from your AniDownloader server, with posters and episode stills. The sound through the car's media player, the picture only while parked. Needs the rideani-d tool and the server address and token set in the app's settings.",
-  "version": "0.1.53",
+  "version": "0.1.54",
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",
@@ -180,6 +180,12 @@
           "Never"
         ]
       ]
+    },
+    {
+      "key": "pcm_sound",
+      "label": "Sound as PCM through the car's CarLife input (experimental; off: the media player)",
+      "type": "bool",
+      "default": false
     }
   ]
 }

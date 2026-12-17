@@ -121,7 +121,7 @@ mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
         // the language is the build's (Korean): the texts are baked in, no Language setting; the country follows the car
-        const hello = () => Object.assign({ app: APP_VERSION }, helloLang(getLanguage(), ctx.hmiLanguage && ctx.hmiLanguage(), false));
+        const hello = () => Object.assign({ app: APP_VERSION, pcm: settings.get('pcm_sound') === true }, helloLang(getLanguage(), ctx.hmiLanguage && ctx.hmiLanguage(), false));
         let helloSent = JSON.stringify(hello());
         const parked = Parked.watch(ctx, log, { strict: true });
         const lock = driveLock(settings);   // Video while driving counts only once switched on while parked (ani.js)
@@ -1540,6 +1540,7 @@ mgu.run({
             dirty = true;
         }
         if (settings.onChange) settings.onChange((key) => {
+            if (key === 'pcm_sound') { model.audio(settings.get('pcm_sound') === true); return; }   // the sound switch: the service
             if (key !== 'video_driving') return;
             if (settings.get('video_driving') !== true) { riskAgreed = false; if (mode === 'risk' && riskAsk) { riskAsk = false; goBack(riskFrom); } }
             else if (!riskAgreed && mode !== 'risk') { riskFrom = mode; show('risk'); }
