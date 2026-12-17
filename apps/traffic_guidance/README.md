@@ -459,3 +459,7 @@ node kit/tools/emu.js traffic_guidance
 - 확인한 것: `node --check`(display.js, main.js), 빌드 `dist/traffic_guidance@0.6.106.mgu`.
 - 아직 못 한 것: 차에서 HU 제목이 보이고 레이아웃이 맞는지 확인 필요.
 
+
+## 0.6.107
+
+mgu-store 스타일을 적용하기 전(0.6.92) 상태로 되돌렸습니다. `main.js`, `app.json`의 내용은 42ee940~1(0.6.92)과 같고, 공용 `kit/runtime/display.js`, `mgu.js`, `renderd.js`도 42ee940~1 내용으로 되돌렸습니다. 0.6.94 이후 변경(왼쪽 메뉴, embed, 터치 claim, HU 제목 숨김)은 모두 빠집니다. 차에서 터치와 휠이 동작하지 않아 되돌렸습니다. 아직 커밋하지 않았습니다.

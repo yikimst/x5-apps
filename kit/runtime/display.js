@@ -116,18 +116,14 @@ class Display {
         const canvasScreens = (spec.screens || []).filter((s) => s.kind === 'canvas');
         this.screen = canvasScreens[0] || null;
         if (!this.screen) return;
-        // "embed_host" (app.json): the HMI state the renderer draws into when it offers embed (0.6.100)
-        this.embedHost = this.screen.embed_host || null;
-        this.embedOn = false;
         this.ui.onVisible((name, v) => {
             if (name === 'SETTINGS') { this._syncVisible(); if (!v) this._lost(); return; }
-            if (name === this.screen.name && v && this.embedOn) this._openHost();
-            if (name !== this.stateName() && name !== this.screen.name) return;
+            if (name !== this.screen.name) return;
             if (v) this.barOff = 0;                   // the HMI builds the screen afresh
             if (!v) this.closeSheet();
             this._syncVisible();
         });
-        if (this.ui.onFocus) this.ui.onFocus((name) => { if (name === this.stateName()) { this._syncVisible(); this._lost(); } });
+        if (this.ui.onFocus) this.ui.onFocus((name) => { if (name === this.screen.name) { this._syncVisible(); this._lost(); } });
         settings.onChange((k) => {
             if (k === 'layout' || k === 'renderer') this.closeSheet();
             if (k === 'layout') { this._place(); this.lastWords = null; }
@@ -135,30 +131,16 @@ class Display {
             if (k === 'renderer') this._mode();
         });
         this._mode();
-        // the embed host's proxies (0.6.101, as mgu-store's proxyFocus / proxyPress): the HMI's focus on one
-        // moves the kit's focus to its bar button; a press is the button's (mgu.js onClick) and means the HMI
-        // routes the controller to the proxies, so the FrontCCU fallback stands down (frontCcu)
-        (this.screen.buttons || []).forEach((b) => {
-            const p = ui.rhmi && ui.rhmi.getByName('EMB_' + b[0]);
-            if (!p || !p.on) return;
-            p.on('focus', (ev) => {
-                if (!this.embedOn || !ev || typeof ev.value !== 'boolean') return;
-                if (ev.value) { this.focused = b[0]; this.focusTab = null; this.focusKey = 'bar:' + b[0]; this._scroll(); } else if (this.focused === b[0]) this.focused = null;
-                this._repaint();
-            });
-            p.on('action', () => { this.embedProxies = true; });
-        });
         // slim bar: light the button the controller is on (HMI focus events) and flash on press
         (this.screen.buttons || []).forEach((b) => {
             const c = ui.rhmi && ui.rhmi.getByName(b[0]);
             if (!c || !c.on) return;
-            // the embed host's proxy of this button (build.py "EMB_" + name) presses the same way
             // the bar is redrawn here at once: apps that draw only when their data changes
             // (Fault Scanner) would otherwise leave the highlight behind
             // the controller is on this screen's buttons, so no popup covers it: if the HMI never said
             // "focus back" after a popup (seen after an update + HMI restart: only the bar showed until
             // Settings and back), take this as the screen having focus again
-            const inFront = () => { if (this.ui._setFocus) this.ui._setFocus(this.stateName(), true); };
+            const inFront = () => { if (this.ui._setFocus) this.ui._setFocus(this.screen.name, true); };
             c.on('action', () => {
                 inFront();
                 this._syncVisible();            // a tap on the bar went to the HMI: the renderer hid us
@@ -194,10 +176,8 @@ class Display {
     _startGpu(file) {
         // mgu-render/1 for every app that draws no pixel images (Doom: "chrome": false)
         const native = this.screen.chrome !== false && process.env.MGU_RENDERD_PROTO !== 'upstream';
-        // a canvas screen with "embed": true asks for mgu-render's embed placement (the renderer must offer it)
-        const mode = this.screen && this.screen.embed ? 'embed' : 'layer';
-        const gpu = this.gpu = new RenderClient(this.spec.id, this.log, Object.assign({ native, mode }, file ? { file } : {}));
-        gpu.on('ready', () => { if (this.gpu !== gpu) return; this._embedReady(gpu); this._place(); this._syncVisible(); this._grab(); });
+        const gpu = this.gpu = new RenderClient(this.spec.id, this.log, Object.assign({ native }, file ? { file } : {}));
+        gpu.on('ready', () => { if (this.gpu !== gpu) return; this._place(); this._syncVisible(); this._grab(); });
         gpu.on('tick', () => { if (this.gpu === gpu) { this.tickT = Date.now(); this.tickHandlers.forEach((fn) => fn()); } });
         gpu.on('close', () => { if (this.gpu === gpu) { clearTimeout(this.frontTimer); this.blocked = false; this._lost(); } });
         gpu.on('stats', (s) => { this.gpuStats = s; });
@@ -255,7 +235,7 @@ class Display {
     _grab() {
         if (!this.gpu) return;
         const gate = !this.gpu.native || !this.gpu.info || this.gpu.info.controller;
-        this.gpu.grab(this.grabbing || (this.own() && gate && !this.embedOn && !process.env.MGU_NO_GRAB));
+        this.gpu.grab(this.grabbing || (this.own() && gate && !process.env.MGU_NO_GRAB));
     }
 
     /** The kit runs the screen: mgu-render/1 with touch, full-screen layout. */
@@ -301,7 +281,7 @@ class Display {
     /** HMI back (the controller pushed left): the app's screen closes as with the HMI's back arrow. */
     _back() {
         this.log.info('display: back (controller pushed left)');
-        Promise.resolve(this.ui.close(this.stateName())).catch((e) => this.log.warn('back: ' + e));
+        Promise.resolve(this.ui.close(this.screen.name)).catch((e) => this.log.warn('back: ' + e));
     }
     /** A sheet can be shown now (else the app falls back to the HMI's own screens). */
     canSheet() { return this.own() && this.active(); }
@@ -361,28 +341,6 @@ class Display {
         if (!c || !c.emit) return;
         if (this.sheet && !this.sheet.keepOnBar) this.closeSheet();
         c.emit('action', {});
-    }
-
-    /**
-     * A FrontCCU.statusRotaryEncoderState sample (mgu.js subscribes it): in embed mode without the HMI's controller
-     * gate, the dial and push move the kit's focus while the host has the HMI's focus and no proxy was pressed.
-     * Only the tilts east and south count here (the HMI takes north and west itself), as mgu-store's frontCcu.
-     */
-    frontCcu(s) {
-        if (!this.embedOn || (this.gpu && this.gpu.info && this.gpu.info.controller) || this.embedProxies) return;
-        if (this.ui.hasFocus && !this.ui.hasFocus(this.embedHost)) return;
-        const PUSH = { DREHGEBER_KURZ_GEDRUECKT: 1, DREHGEBER_LANG_GEDRUECKT: 2, RELEASED: 0 };
-        const push = s && s.frontRotaryEncoderPushButton;
-        const pb = typeof push === 'number' ? push : (PUSH[push] !== undefined ? PUSH[push] : (push === 'KEINE_BETAETIGUNG' ? 0 : 15));
-        const df = s && s.frontRotaryEncoderDeflection;
-        const dfn = typeof df === 'number' ? df : ({ NORD_KURZ_GEDRUECKT: 1, OST_KURZ_GEDRUECKT: 4, SUED_KURZ_GEDRUECKT: 7, WEST_KURZ_GEDRUECKT: 10 })[df];
-        const east = dfn === 4 || dfn === 5, south = dfn === 7 || dfn === 8;
-        this._ccu({
-            frontSequenceNumberOperatingElement: s && s.frontSequenceNumberOperatingElement,
-            frontRotaryEncoderOperation: s && s.frontRotaryEncoderOperation,
-            frontRotaryEncoderPushButton: pb,
-            frontRotaryEncoderDeflection: east || south ? dfn : 0,
-        });
     }
 
     /** The controller (held by the kit): knob, press and push, from the renderer. */
@@ -567,9 +525,6 @@ class Display {
         // the header as far as the HMI's status corner shows through it (iDrive 7); iDrive 8 has none in the
         // app's area: the whole row is the app's, as a tap there must not count as the HMI's (mgu-render closes)
         const he = HMI.status.h ? this.headEnd : W;
-        // 0.6.104: embed (the HMI draws the picture): the whole app area is claimed, tabs or not, as mgu-store claims its
-        // viewport; without it the renderer sends no touch to the app (an empty claim with no tabs)
-        if (this.embedOn) { this.gpu.claim(r ? [{ x: 0, y: 0, w: r.w, h: r.h }] : [{ x: hx, y: 0, w: W - hx, h: pl.h }].map(logical)); return; }
         if (this.own()) {
             // header (tabs), page and the slim bar: the back column and the status corner stay the HMI's
             this.gpu.claim([{ x: hx, y: 0, w: he - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: pl.h - this.headH() }].map(logical));
@@ -589,7 +544,7 @@ class Display {
         // Where the kit runs the screen and only an HMI popup (Option, a call) covers it, the HMI's image
         // stays plain: the renderer's picture comes back when the popup goes.
         const L = this.last;
-        if (L && !this.active() && this.ui.isVisible(this.stateName())) {
+        if (L && !this.active() && this.ui.isVisible(this.screen.name)) {
             const plain = this.ownable() && !this.blocked;
             const cv = new Canvas(L.w, L.h);
             if (plain) cv.clear(this.theme().bg); else play(L.frame.words(), cv);
@@ -633,10 +588,7 @@ class Display {
         } else {
             // iDrive 7: the surface covers the whole screen, so the HMI's own bar can't show under the back
             // arrow column; the page content goes right of that column. iDrive 8: the area under its status bar
-            // 0.6.106: the app area the renderer reports (X_READY: below the HU's title) also on iDrive 7, as mgu-store places
-            // its viewport there; the whole screen only when it is not told
-            const ga = this.gpu && this.gpu.area;
-            const a = HMI.area ? this._area(HMI) : (ga && ga.w >= 1000 && ga.h >= 400 && ga.y > 0 && ga.x >= 0 && ga.x + ga.w <= scr.w && ga.y + ga.h <= scr.h ? ga : { x: 0, y: 0, w: scr.w, h: scr.h });
+            const a = HMI.area ? this._area(HMI) : { x: 0, y: 0, w: scr.w, h: scr.h };
             const w = a.w - HMI.left, h = a.h, src = FULL.src;
             const ah = h - this.headH() - this.barH();
             const s = Math.floor(Math.min(w / src.w, ah / src.h) * 1000) / 1000;
@@ -690,26 +642,10 @@ class Display {
         this.lastWords = null;              // the renderer draws the page at the new oy with the next frame
     }
 
-    /** the HMI state the picture is shown in: the embed host while embed is on, else the screen's own state */
-    stateName() { return this.embedOn ? this.embedHost : this.screen.name; }
-
-    /** The renderer's answer (X_READY): embed on when the app asked for it, the renderer offers it, and the HMI has the host. */
-    _embedReady(gpu) {
-        const on = !!(this.embedHost && gpu.embedAsked && gpu.embedOffered);
-        if (on === this.embedOn) return;
-        this.embedOn = on;
-        this.log.info('display: ' + (on ? 'embed in ' + this.embedHost : 'layer over ' + this.screen.name));
-        if (on && this.ui.isVisible(this.screen.name)) this._openHost();
-    }
-
-    _openHost() {
-        Promise.resolve(this.ui.open(this.embedHost)).catch((e) => this.log.warn('embed host: ' + e));
-    }
-
     /** the screen is up and not covered by an HMI popup */
     _shown() {
         // the HMI's settings screen over ours (no drawn settings: another renderer, software): it shows, not our picture
-        return this.ui.isVisible(this.stateName()) && !this.ui.isVisible('SETTINGS') && (!this.ui.hasFocus || this.ui.hasFocus(this.stateName()));
+        return this.ui.isVisible(this.screen.name) && !this.ui.isVisible('SETTINGS') && (!this.ui.hasFocus || this.ui.hasFocus(this.screen.name));
     }
 
     _syncVisible() {
@@ -736,7 +672,7 @@ class Display {
 
     /** GPU path usable for this screen right now? */
     active(stateName) {
-        return !!(this.gpu && this.gpu.ready && this.place && !this.blocked && (!stateName || stateName === this.stateName()) && this._shown());
+        return !!(this.gpu && this.gpu.ready && this.place && !this.blocked && (!stateName || stateName === this.screen.name) && this._shown());
     }
 
     /** The surface to draw a frame on (reused). */
@@ -810,7 +746,7 @@ class Display {
         this.app = null;
         this._keep(name, r, softImage);
         // an HMI popup covers the screen the kit runs: the HMI's image stays plain (_lost) meanwhile
-        if (this.ownable() && !this.blocked && this.gpu.visible === false && this.ui.isVisible(this.stateName())) return Promise.resolve();
+        if (this.ownable() && !this.blocked && this.gpu.visible === false && this.ui.isVisible(this.screen.name)) return Promise.resolve();
         const cv = new Canvas(r.w, r.h);
         play(r.words(), cv);
         return softImage(name, cv);
@@ -910,15 +846,13 @@ class Display {
         // compact header in the HMI strip's own black, only as wide as its name, tabs and badges:
         // right of it the HMI's strip shows through (radio station, phone signal, status icons)
         const hx = HMI.left - pl.x;
-        // embed (0.6.103): the HU's own title strip shows above the picture, so the app draws no header or strip
-        const end = this.embedOn ? hx : G.header(c, Object.assign({}, t, { bg: HMI.headBg }), hx, 0, HMI.status.x - pl.x - hx, FULL.headH,
-            this.screen.hide_title ? '' : (this.screen.title || this.spec.title), tb.tabs, tb.sel, tb.badges, true, true);   // 0.6.105: hide_title (app.json) = no app name in the header
-
+        const end = G.header(c, Object.assign({}, t, { bg: HMI.headBg }), hx, 0, HMI.status.x - pl.x - hx, FULL.headH,
+            this.screen.title || this.spec.title, tb.tabs, tb.sel, tb.badges, true, true);
         // the HMI's own title is in the strip under the header: a narrower header (a sheet: no tabs) stays
         // as wide as the app's widest, so none of that title shows beside it
         if (!this.sheet) this.headMax = Math.max(this.headMax || 0, end);
         const sx = this.headEnd = Math.min(HMI.status.x - pl.x, Math.ceil(Math.max(end, this.headMax || 0)));
-        if (!this.embedOn && sx > end) { c.fillRect(end, 0, sx - end, FULL.headH - 2, HMI.headBg); c.fillRect(end, FULL.headH - 2, sx - end, 2, G.withAlpha('#ffffff', 0.22)); }
+        if (sx > end) { c.fillRect(end, 0, sx - end, FULL.headH - 2, HMI.headBg); c.fillRect(end, FULL.headH - 2, sx - end, 2, G.withAlpha('#ffffff', 0.22)); }
         // the tab the controller is on (the kit holds it: Display._ccu)
         const ft = this.focusTab != null && (!this.sheet || this.sheetHead) && (c.tabRects || []).find((q) => q.i === this.focusTab);
         if (ft) {
@@ -942,10 +876,8 @@ class Display {
             c.strokeRoundRect(fx - 4, fy - 4, fw + 8, fh + 8, fr + 4, 2.5, '#ffffff');
         }
         // the strip's bottom edge continues under the see-through part
-        if (!this.embedOn) {
-            c.fillRect(sx, 0, W - sx, FULL.headH, HMI.headBg);
-            c.fillRect(sx, FULL.headH - 2, W - sx, 2, G.withAlpha('#ffffff', 0.22));
-        }
+        c.fillRect(sx, 0, W - sx, FULL.headH, HMI.headBg);
+        c.fillRect(sx, FULL.headH - 2, W - sx, 2, G.withAlpha('#ffffff', 0.22));
         // slim bar: each label over its HMI button
         const by = H - this.barH();
         const btns = this.buttons().map((b) => ({ id: b.id, label: b.label, x: b.x - this.barOff - pl.x, w: b.w }));

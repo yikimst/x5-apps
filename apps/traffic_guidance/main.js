@@ -1,23 +1,6 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.106
- * 0.6.106 (kit runtime: the picture starts at the renderer's app area, below the HU title, on iDrive 7 too, as mgu-store)
- * 0.6.105 (kit runtime: a screen with "hide_title" has no app name in its header; the MAIN screen sets it)
- * 0.6.104 (kit runtime, embed only: the whole app area is claimed so the renderer routes touch to the app, as mgu-store)
- * 0.6.103 (kit runtime, embed only: the HU title strip shows above the picture; the app draws no "Traffic ETA" header there)
- *
- * 0.6.102 (kit runtime: the embed host's proxies take the HMI focus and presses; FrontCCU moves the focus without the HMI controller gate)
- * 0.6.101 (kit runtime: the embed host is the drawn state while the renderer offers embed; see the README)
- * 0.6.100 (the MAIN canvas names its embed host state "embed_host": the build adds it, the runtime does not open it yet)
- * 0.6.99: the MAIN screen has no title (the HU's own, not 'Traffic ETA') and no SETTINGS button: Settings is the menu's last row.
- * 0.6.98: the kit's embed plumbing (kit/runtime renderd.js, display.js, kit/tools build.py) and kit/store-gpu are committed with it; no app change.
- * 0.6.97: Settings is the last row of the menu (opens the SETTINGS screen); the header tabs are gone.
- * 0.6.96: the page menu starts at the canvas's left edge (x 0, w 150), right of the HMI's home/back column; content from x 170.
- * 0.6.95: the MAIN screen asks for mgu-render's embed placement ("embed": true in app.json; iDrive 7 only). Needs the renderer
- * to offer it (X_READY); otherwise the kit's layer placement, as before.
- * 0.6.94: the preview (kit/tools/preview.js) checked the menu and the Summary and Status pages; no code change.
- * 0.6.93: the page tabs are a menu column on the left of the app area (under the HU title and alerts, which the car draws);
- * the pages start right of it (mapX). The header is no longer used for the tabs.
+ * Traffic ETA (traffic_guidance) 0.6.88
  *
  * 0.6.88: the car clock (AutoTime current) is a change subscription, not read every 60 s (pollMs removed).
  * 0.6.87: the ETA is also pushed to the cluster app (cluster_eta) over the socket /dev/shm/traffic_guidance/eta.sock: each
@@ -93,22 +76,16 @@ function drTheme(base) { return Object.assign({}, base, DR_STYLE); }
 // Only text, fills, rounded boxes and clips move; the tab bar is drawn at its own place (cv.raw).
 const SHIFT_UP = 56;
 const CARD_BOTTOM = 496;   // the bottom margin matches the top one: the page ends 24 px above the edge
-// The app area: the HU's title and alerts stay on top (not drawn here); the page menu is a column on the left,
-// the page content starts right of it. Positions of the page code (x 48..1552) map into CONTENT_X0..CONTENT_X1.
-const MENU = { x: 0, y: 62, w: 150, h: 393 };   // the canvas starts at screen x 124 (HMI7.img), right of the HMI's home/back column
-const CONTENT_X0 = 170, CONTENT_X1 = W - 24;
-const SX = (CONTENT_X1 - CONTENT_X0) / (1552 - 48);
-const mapX = (x) => CONTENT_X0 + (x - 48) * SX;
 function shifted(cv) {
     return new Proxy(cv, {
         get(t, k) {
             if (k === 'raw') return t;
             const v = t[k];
             if (typeof v !== 'function') return v;
-            if (k === 'text') return (str, x, y, ...r) => t.text(str, mapX(x), y - SHIFT_UP, ...r);
-            if (k === 'fillRect') return (x, y, w, h, c) => t.fillRect(mapX(x), y - SHIFT_UP, w * SX, h, c);
-            if (k === 'roundRect') return (x, y, w, h, r, c) => t.roundRect(mapX(x), y - SHIFT_UP, w * SX, h, r, c);
-            if (k === 'clip') return (x, y, w, h) => t.clip(mapX(x), y - SHIFT_UP, w * SX, h);
+            if (k === 'text') return (str, x, y, ...r) => t.text(str, x, y - SHIFT_UP, ...r);
+            if (k === 'fillRect') return (x, y, w, h, c) => t.fillRect(x, y - SHIFT_UP, w, h, c);
+            if (k === 'roundRect') return (x, y, w, h, r, c) => t.roundRect(x, y - SHIFT_UP, w, h, r, c);
+            if (k === 'clip') return (x, y, w, h) => t.clip(x, y - SHIFT_UP, w, h);
             return v.bind(t);
         },
     });
@@ -485,22 +462,9 @@ mgu.run({
         const tomtomOn = () => settings.get('tomtomRoute') !== 'off';
 
         // page tabs in the car's header (G.frame; only the HMI header takes them, so the emulator shows none)
-        // the page menu: a column on the left of the app area (PAGES, the selected one lit); its rows are touch targets
         function tabs(cv, t) {
-            const raw = cv.raw || cv;
-            // the menu's rows: the pages, then Settings (the HMI's SETTINGS screen, not a page)
-            const rows = PAGES.concat(['Settings']);
-            const ih = MENU.h / rows.length;
-            raw.tabRects = [];
-            rows.forEach((name, i) => {
-                const y = MENU.y + i * ih, on = i === page && i < PAGES.length;
-                raw.tabRects.push({ i, x: MENU.x, y, w: MENU.w, h: ih });
-                if (on) {
-                    raw.roundRect(MENU.x + 4, y + 6, MENU.w - 8, ih - 12, 14, DR_STYLE.card);
-                    raw.roundRect(MENU.x, y + ih * 0.25, 5, ih * 0.5, 2.5, DR_STYLE.accent);
-                }
-                raw.text(name, MENU.x + MENU.w / 2 + 2, y + ih / 2 + 8, 24, on ? DR_STYLE.text : DR_STYLE.dim, { align: 'center', font: on ? 'bold' : undefined });
-            });
+            if (!cv.chrome) return;
+            G.frame(cv.raw || cv, t, PAGES, page, []);
         }
 
         function header(cv, t, title, right, now) {
@@ -971,11 +935,7 @@ mgu.run({
             // a tap on the widget opens the app on its route page
             ctx.widget.onTap(() => { page = PAGE_EVENTS; eventsY = 0; setActionLabel(); render(); });
         }
-        ctx.onTab((i) => {
-            // the last menu row opens the app's settings (the HMI's SETTINGS screen); the others are pages
-            if (i >= PAGES.length) { ui.open('SETTINGS'); return; }
-            page = i; setActionLabel(); render();
-        });
+        ctx.onTab((i) => { page = i; setActionLabel(); render(); });
         setActionLabel();
         // Clock: the car's own local time (Harman AutoTime 'current') gives the offset, DST included; until it has been
         // read, the 'utcOffset' setting is used.
