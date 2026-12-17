@@ -25,7 +25,7 @@ const ETA_RETRY_MS = 5000;   // a connection that failed or closed is made again
 const DME_SAMPLES = 10;      // engine unit answers asked for the fuel calibration, then no more this run
 const W = 1600, H = 520;   // the head unit's page size; the page is drawn at this size
 const BW = 260, BH = 112;   // the ETA box size; its place (x, y) is the settings boxX / boxY
-const AW = 127, AH = 248;   // (was 190 wide: the box keeps its right edge, so its x moves right by the difference)
+const AW = 160, AH = 248;   // (was 190 wide: the box keeps its right edge, so its x moves right by the difference)
 const AW_WAS = 190;   // the trip average box (on the right, where the stock efficiency gauge was); its place is avgX / avgY
 const AVG_UNIT = { VERBRAUCH_IN_MPG_US: 'mpg', VERBRAUCH_IN_MPG_UK: 'mpg UK', VERBRAUCH_IN_L_S_100KM: 'l/100km', VERBRAUCH_IN_KM_S_L: 'km/l' };
 const STALE_S = 180;              // no update for this long: show ETA -- instead of the old value
@@ -152,9 +152,11 @@ mgu.run({
             .catch((e) => log.info('fuel injection signal NOT subscribed: ' + (e && e.message ? e.message : e)));
         const subCds = () => sub(ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
             statusEngineStatus: (v) => { const e = first(v).statusEngineRunDrive; car.eng = e === 'MOTOR_LAEUFT' || e === 'MOTOR_STARTET' || e === 2 || e === 1; },
+            // 0.1.56: the 12 V battery's charge in %, sent by the car without a request (the edrive app reads it the same way)
+            statusBattery2: (v) => { const c = first(v).conditionBatteryChargingCondition; bat12 = typeof c === 'number' && c >= 0 && c <= 100 ? c : null; },
         }, log)).then(() => log.info('engine status subscribed'))
             .catch((e) => log.info('engine status NOT subscribed: ' + (e && e.message ? e.message : e)));
-        let regen = false;
+        let regen = false, bat12 = null;   // bat12: the 12 V battery's charge (%), null until the car sends it
         const subRegen = () => sub(ctx.signals.watch('de.bmw.infotainment.drivingexcitement.Efficiencytainment', '1', {
             // 0 or 10 only: 10 while the car recovers energy (the cluster's charging bar)
             statusPowerRelativRecuperation: (v) => { const e = first(v).displayECOActualValuePowerRelativeRecuperation; regen = typeof e === 'number' && e > 0; },
@@ -240,15 +242,21 @@ mgu.run({
             return { v: Math.min(90, 235.215 / (lph / car.speed * 100)).toFixed(1) };
         }
 
+        // 0.1.60: text with a black outline (8 offsets, then the text on top), so it reads on any picture
+        function outlineText(cv, s, x, y, size, c, o) {
+            const d = Math.max(1, Math.round(size / 16));
+            for (const [dx, dy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, -d], [-d, d], [d, d]]) cv.text(s, x + dx, y + dy, size, '#000000', o);
+            return cv.text(s, x, y, size, c, o);
+        }
         function draw(st) {
             // the ETA box (boxX / boxY)
-            const cv = new Canvas(BW, BH).clear([12, 12, 14, 90]);
+            const cv = new Canvas(BW, BH).clear([0, 0, 0, 0]);   // 0.1.59: no background either
             const big = st.eta === null ? 'ETA: --' : 'ETA: ' + st.eta + ' mins';
             // the colour is the worst traffic level on the route (green, yellow, orange, red): the edge and the value
             const col = st.eta === null ? '#9aa0a6' : (LEVEL_C[st.worst] || '#ffffff');
             cv.fillRect(0, 0, 5, BH, col);
-            cv.text(big, 16, 42, 40, col, { font: 'bold' });
-            cv.text(st.eta !== null && st.arrive ? 'Arrive at ' + st.arrive : (st.stale ? 'data old' : ''), 16, 88, 32, st.stale ? '#ffb000' : '#ffffff');
+            outlineText(cv, big, 16, 42, 40, col, { font: 'bold' });
+            outlineText(cv, st.eta !== null && st.arrive ? 'Arrive at ' + st.arrive : (st.stale ? 'data old' : ''), 16, 88, 32, st.stale ? '#ffb000' : '#ffffff');
             if (!ref) {
                 ref = cr.image({ target: 'panel', klass: 'overlay', x: BX, y: BY, w: BW, h: BH, iw: BW, ih: BH });
                 if (!ref) { log.warn('image not made'); return; }
@@ -271,21 +279,31 @@ mgu.run({
         function drawAvg(force) {
             if (!shown) return;
             const a = avgShown(), n = nowShown();
-            const key = JSON.stringify([a.v, a.u, a.trip, n.v, regen]);
+            const key = JSON.stringify([a.v, a.u, a.trip, n.v, regen, bat12]);
             if (key === lastAvgKey && !force) return;
             lastAvgKey = key;
             // the trip average (as before), then the live figure underneath
-            const av = new Canvas(AW, AH).clear([12, 12, 14, 90]);
+            // 0.1.59: no background (fully transparent); the text and the battery are drawn on the cluster as they are
+            const av = new Canvas(AW, AH).clear([0, 0, 0, 0]);
             av.fillRect(0, 0, AW, 3, '#ffb000');
-            av.text(a.u.toUpperCase() + ' Trip', 16, 40, 22, '#ffb000');
-            av.text(a.v, 16, 92, 52, mpgColor(a.v), { font: 'bold' });
-            av.text(a.u.toUpperCase() + ' Live', 16, 140, 22, '#ffb000');
-            av.text(n.v, 16, 190, 44, mpgColor(n.v), { font: 'bold' });
+            outlineText(av, a.u.toUpperCase() + ' Trip', 16, 40, 22, '#ffb000');
+            outlineText(av, a.v, 16, 92, 52, mpgColor(a.v), { font: 'bold' });
+            outlineText(av, a.u.toUpperCase() + ' Live', 16, 140, 22, '#ffb000');
+            outlineText(av, n.v, 16, 190, 44, mpgColor(n.v), { font: 'bold' });
+            // the battery under the live figure: blue with a bolt while the car charges (regeneration); else white with the 12 V charge in %
+            const bc = regen ? REGEN_C : '#ffffff';
+            av.strokeRoundRect(14, 208, 54, 30, 6, 5, '#000000');   // 0.1.60: black edge under the icon
+            av.fillRect(64, 215, 8, 16, '#000000');
+            av.strokeRoundRect(16, 210, 50, 26, 4, 3, bc);
+            av.fillRect(66, 217, 4, 12, bc);
+            const bars = regen ? 3 : bat12 == null ? 0 : Math.min(3, Math.ceil(bat12 / 33.4));
+            for (let i = 0; i < bars; i++) av.fillRect(22 + i * 14, 215, 10, 14, bc);
             if (regen) {
-                // the battery under the live figure, blue while the car charges (regeneration)
-                av.strokeRoundRect(16, 210, 50, 26, 4, 3, REGEN_C);
-                av.fillRect(66, 217, 4, 12, REGEN_C);
-                for (let i = 0; i < 3; i++) av.fillRect(22 + i * 14, 215, 10, 14, REGEN_C);
+                av.polyline([[84, 212], [79, 224], [85, 224], [80, 236]], 7, '#000000');
+                av.polyline([[84, 212], [79, 224], [85, 224], [80, 236]], 3, REGEN_C);   // the charging bolt
+            } else {
+                // 0.1.58: two spaces after the battery, one space before the %; the box is 160 px wide now (its right edge kept)
+                outlineText(av, '  ' + (bat12 == null ? '--' : String(Math.round(bat12))) + ' %', 68, 232, 18, '#ffffff', { font: 'bold' });
             }
             if (!avgRef) {
                 avgRef = cr.image({ target: 'panel', klass: 'overlay', x: AX, y: AY, w: AW, h: AH, iw: AW, ih: AH });
@@ -305,6 +323,7 @@ mgu.run({
             if (avgRef && shown) cr.set(avgRef, { visible: false });
             shown = false;
             carUnsubscribe();
+            bat12 = null;   // (read again when shown: no old value)
             lastAvgKey = '';
             lastText = 'hidden';
         }
