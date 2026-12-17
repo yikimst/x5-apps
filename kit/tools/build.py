@@ -298,7 +298,8 @@ def build_ui(spec, language='en', hmi='ID7'):
         # clickable lists (LT_State_Wide only renders a single text block)
         # settings: the wide state (full screen width), as BMW's own settings lists
         # menu: an app's own main menu (buttons, then its settings), in the same wide state
-        widget = 'LT_State_Laptimer' if kind == 'canvas' else 'LT_State_Wide' if kind in ('settings', 'menu') else 'LT_State_Regular_ContentHidden'
+        # a canvas screen with "embed": true is drawn by mgu-render into the HMI's page template (the Store's embed placement)
+        widget = 'LT_State_A4A_WelcomeApp' if (kind == 'canvas' and scr.get('embed') and not id8) else 'LT_State_Laptimer' if kind == 'canvas' else 'LT_State_Wide' if kind in ('settings', 'menu') else 'LT_State_Regular_ContentHidden'
         if id8:
             widget = STATE8
         cont = {'type': 'state', 'name': scr['name'], 'components': {}}

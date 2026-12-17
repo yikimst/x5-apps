@@ -34,6 +34,7 @@ const CLAIM = 9, TOUCH = 105, CLOSED = 106;
 // mgu-render/1 (mgu-store native/mgu-render/PROTOCOL.md)
 const X = { MODE: 0x4d520001, GRAB: 0x4d520002, READY: 0x4d520101, STATE: 0x4d520102, CCU: 0x4d520103 };
 const X_MODE_LAYER = 1;
+const X_MODE_EMBED = 2;   // mgu-render/1: the app's page drawn into the HMI's own page template (LT_State_A4A_WelcomeApp)
 
 function msg(type, payload) {
     const len = payload ? payload.length : 0;
@@ -69,10 +70,15 @@ class RenderClient extends EventEmitter {
         this.info = null;            // X_READY: { touch, controller, frontGate }
         this.area = null;            // X_READY: the app area { x, y, w, h } (screen px), null: not told
         this.onScreen = null;        // X_STATE: the renderer shows us (null: not told)
+        this.embedAsked = !!opts && opts.mode === 'embed';   // opts.mode 'embed': the app's screen in the HMI page (mgu-render/1 only; layer otherwise)
+        this.embedOffered = false;   // X_READY: the renderer offers the embed placement now
     }
 
     /** Socket exists (the renderer is installed and running)? */
     static available(path) { return path ? isSocket(path) : SOCKETS.some(isSocket); }
+
+    /** The X_MODE word: embed when asked for and offered, else layer (the kit's placement, unchanged). */
+    _modeWord() { return this.embedAsked && this.embedOffered ? X_MODE_EMBED : X_MODE_LAYER; }
 
     connect() {
         if (this.opts.file) {
@@ -211,6 +217,7 @@ class RenderClient extends EventEmitter {
                 const caps = p.readUInt32LE(8);
                 this.native = true;
                 this.info = { touch: !!(caps & 1), controller: !!(caps & 2), frontGate: !!(caps & 4) };
+                this.embedOffered = !!(p.readUInt32LE(4) & 2);
                 // the app area (where the HMI leaves room for apps, in screen px): after the embed box
                 this.area = p.length >= 44 ? { x: p.readInt32LE(28), y: p.readInt32LE(32), w: p.readInt32LE(36), h: p.readInt32LE(40) } : null;
             } else if (type === E.READY) {
@@ -219,7 +226,7 @@ class RenderClient extends EventEmitter {
                 this.touch = p.length >= 16 && p.readUInt32LE(12) !== 0;
                 this.log.info('renderd: connected, screen ' + this.screen.w + 'x' + this.screen.h +
                     (this.native ? ', mgu-render/1 ' + JSON.stringify(this.info) : this.opts.native ? ', upstream dialect (no mgu-render/1)' : ''));
-                if (this.native) this._write(this._u32msg(X.MODE, [X_MODE_LAYER]));
+                if (this.native) this._write(this._u32msg(X.MODE, [this._modeWord()]));
                 else if (this.grabbing && this.opts.native) this._write(this._u32msg(M.GRAB, [1]));
                 this.emit('ready', this.screen);
                 // after the app's placement (sent in 'ready'): SHOW again. A SHOW sent before the renderer

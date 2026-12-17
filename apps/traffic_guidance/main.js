@@ -1,7 +1,11 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.94
+ * Traffic ETA (traffic_guidance) 0.6.97
  *
+ * 0.6.97: Settings is the last row of the menu (opens the SETTINGS screen); the header tabs are gone.
+ * 0.6.96: the page menu starts at the canvas's left edge (x 0, w 150), right of the HMI's home/back column; content from x 170.
+ * 0.6.95: the MAIN screen asks for mgu-render's embed placement ("embed": true in app.json; iDrive 7 only). Needs the renderer
+ * to offer it (X_READY); otherwise the kit's layer placement, as before.
  * 0.6.94: the preview (kit/tools/preview.js) checked the menu and the Summary and Status pages; no code change.
  * 0.6.93: the page tabs are a menu column on the left of the app area (under the HU title and alerts, which the car draws);
  * the pages start right of it (mapX). The header is no longer used for the tabs.
@@ -82,8 +86,8 @@ const SHIFT_UP = 56;
 const CARD_BOTTOM = 496;   // the bottom margin matches the top one: the page ends 24 px above the edge
 // The app area: the HU's title and alerts stay on top (not drawn here); the page menu is a column on the left,
 // the page content starts right of it. Positions of the page code (x 48..1552) map into CONTENT_X0..CONTENT_X1.
-const MENU = { x: 70, y: 62, w: 167, h: 393 };
-const CONTENT_X0 = 250, CONTENT_X1 = W - 24;
+const MENU = { x: 0, y: 62, w: 150, h: 393 };   // the canvas starts at screen x 124 (HMI7.img), right of the HMI's home/back column
+const CONTENT_X0 = 170, CONTENT_X1 = W - 24;
 const SX = (CONTENT_X1 - CONTENT_X0) / (1552 - 48);
 const mapX = (x) => CONTENT_X0 + (x - 48) * SX;
 function shifted(cv) {
@@ -475,10 +479,12 @@ mgu.run({
         // the page menu: a column on the left of the app area (PAGES, the selected one lit); its rows are touch targets
         function tabs(cv, t) {
             const raw = cv.raw || cv;
-            const ih = MENU.h / PAGES.length;
+            // the menu's rows: the pages, then Settings (the HMI's SETTINGS screen, not a page)
+            const rows = PAGES.concat(['Settings']);
+            const ih = MENU.h / rows.length;
             raw.tabRects = [];
-            PAGES.forEach((name, i) => {
-                const y = MENU.y + i * ih, on = i === page;
+            rows.forEach((name, i) => {
+                const y = MENU.y + i * ih, on = i === page && i < PAGES.length;
                 raw.tabRects.push({ i, x: MENU.x, y, w: MENU.w, h: ih });
                 if (on) {
                     raw.roundRect(MENU.x + 4, y + 6, MENU.w - 8, ih - 12, 14, DR_STYLE.card);
@@ -956,7 +962,11 @@ mgu.run({
             // a tap on the widget opens the app on its route page
             ctx.widget.onTap(() => { page = PAGE_EVENTS; eventsY = 0; setActionLabel(); render(); });
         }
-        ctx.onTab((i) => { page = i; setActionLabel(); render(); });
+        ctx.onTab((i) => {
+            // the last menu row opens the app's settings (the HMI's SETTINGS screen); the others are pages
+            if (i >= PAGES.length) { ui.open('SETTINGS'); return; }
+            page = i; setActionLabel(); render();
+        });
         setActionLabel();
         // Clock: the car's own local time (Harman AutoTime 'current') gives the offset, DST included; until it has been
         // read, the 'utcOffset' setting is used.
