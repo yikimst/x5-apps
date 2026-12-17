@@ -1418,6 +1418,17 @@ mgu.run({
                 // 0.1.52: the video ended: a play button shows again, the same video from its start (the list stays behind Close)
                 ctl('ov:play', cx, cy, 58, again, (c) => tri(cv, cx + 5, cy, 46, c));
                 cv.text(translate('Play again'), cx, cy + 100, 26, '#dddddd', { literal: true, align: 'center' });
+                // 0.1.53: the next video of the list, a button and its title under the picture's end (taps play it now)
+                if (queue.length) {
+                    const nx = cx + 230;
+                    ctl('ov:next', nx, cy, 58, () => skipNext(false), (c) => {
+                        tri(cv, nx - 8, cy, 40, c);
+                        cv.fillRect(nx + 16, cy - 20, 7, 40, c);
+                    });
+                    cv.text(translate('Next'), nx, cy + 100, 26, '#dddddd', { literal: true, align: 'center' });
+                    const nl = translate('Up next') + ': ' + String(queue[0].title || queue[0].id);
+                    cv.text(fit(cv, nl, 26, SW - 2 * LX, LIT), cx, cy + 190, 26, '#ffffff', { literal: true, align: 'center' });
+                }
             }
             if (mid) cv.text(fit(cv, mid, 30, SW - 2 * LX, LIT), cx, model.state === 'preparing' || live || up || ((model.state === 'error' || model.state === 'ended') && model.id) ? cy + 150 : cy + 10, 30, '#ffffff', { literal: true, align: 'center' });
             if (mid && offlineHint()) cv.text(fit(cv, offlineHint(), 26, SW - 2 * LX, LIT), cx, model.id ? cy + 196 : cy + 56, 26, '#ffd27a', { literal: true, align: 'center' });
