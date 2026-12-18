@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.214';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.218';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -1947,6 +1947,11 @@ Daemon.prototype.sendLogs = async function (app) {
 // value of the previous one (a seek still pending, an anidec position, a chunk number, a transcode) is never read here.
 // Kept: this.ram, the codec and the daemon's own settings; codecRetry is per video id (its own guard), so it stays.
 Daemon.prototype.resetVideoState = function () {
+    // 0.1.215: the clock and the stop place are the video's too: a new video must not start at the last one's end
+    // (the subtitle and the first chunk read them). They were missing here before.
+    this.elapsed = 0;
+    this.stoppedAt = null;
+    this.heldAt = null;
     this.videoSeekPending = null;   // a seek waiting for its chunk: the fetch's play position (sendFetchPos)
     this.videoBehind = false;       // a seek past the fetched video (anidecSeek)
     this.anidecKnew = Infinity;     // fetchedMs when the running anidec started
@@ -1997,6 +2002,8 @@ Daemon.prototype.play = async function (id, rect, fill, at, quality, skip, resto
     try { chapters = mb ? JSON.parse(mb.toString('utf8')).chapters : undefined; } catch (e) { /* none */ }
     this.cur = { id: id, title: meta0.title, durationMs: meta0.duration_s > 0 ? meta0.duration_s * 1000 : undefined, dir: dir, rect: rect, fill: fill, noUpscale: !!noUpscale, gen: gen, height: qualityHeight(quality, readJson(this.opts.leaseFile)),
         skip: Array.isArray(skip) ? skip.filter((x) => typeof x === 'string') : null, chapters: chapters, next: hudNext(next) };
+    // 0.1.216: the new video's clock starts at 0 now, while it waits (libraryReady, fetch): a subtitle asked then read the last video's clock
+    this.elapsed = 0; this.stoppedAt = null; this.heldAt = null;
     // a library video starts at 0 (its own resume point is not kept)
     if (!restore && !own.sought) own.ms = 0;
     this.posAt = Date.now();
@@ -2515,6 +2522,8 @@ Daemon.prototype.subtitleCmd = async function (id) {
     try { n = libNo(id); } catch (e) { return this.emit({ ev: 'subtitle', id: id, cues: [], error: 'bad id' }); }
     // 0.1.163: the subtitle goes to the RAM folder of the video's chunks, as chunks.json does (flash when no RAM folder)
     const sdir = this.ram || null;
+    // 0.1.215: a subtitle for another video than the one playing starts its clock at 0 (it read the last video's clock before)
+    if (!this.cur || this.cur.id !== id) { this.elapsed = 0; this.stoppedAt = null; }
     // 0.1.165: every step logged, so a report shows where the subtitle stopped
     this.log('subtitle ' + n + ': start, ram ' + (sdir || 'NONE'));
     let got = null, failed = false;
@@ -2683,7 +2692,7 @@ Daemon.prototype.fetchVideo = function (id, dir, how, at) {
         const child = this.spawnJob(this.fetchJob(id, dir), { MGU_LIB_TOKEN: this.libToken(), MGU_LIB_ORIGIN: this.libOrigin(), MGU_ANI_FETCH_CMD: JSON.stringify(this.opts.fetchCmd) });
         if (child.stdin) child.stdin.on('error', () => { /* it ended: close says */ });
         this.fetcher = child;
-        this.sendFetchPos();   // 0.1.66: where the play is now (the fetch starts at it)
+        this.sendFetchPos(startMs);   // 0.1.66: where the play is now (the fetch starts at it). 0.1.218: startMs, not this.elapsed (the last video's clock until play resets it)
         this.preparing = id;
         this.fetchedMs = stream ? startMs : 0;
         if (stream) { c.stream = true; c.lowMs = startMs; c.fedMax = startMs; }
@@ -3152,6 +3161,9 @@ Daemon.prototype.onTime = function (v) {
     // 0.1.181: the video is the reference: in a library chunk the clock (and what is sent to anidec) is the picture's own; the
     // sound's ticks only show that it plays. The sound is set to the picture at each chunk switch (switchToChunk).
     if (this.cur && isLib(this.cur.id) && this.chunkMode() && this.vidAnchor) v = Object.assign({}, v, { elapsed: this.videoPos() });
+    // 0.1.217: a seek into a chunk not fetched yet, before any chunk is open (no picture clock yet): the sound's tick still
+    // shows the old place, and it would move the clock back and restart the picture there. The seek's place holds until its chunk opens.
+    if (this.cur && isLib(this.cur.id) && this.chunkMode() && !this.vidAnchor && this.videoSeekPending !== null && this.videoSeekPending !== undefined) return this.dropped('seek waits for its chunk');
     // 0.1.66: the fetch's play position follows the player's clock every 5 s, video on or off (no timer: the clock's own ticks)
     if (this.cur && isLib(this.cur.id) && (this.videoSeekPending === null || this.videoSeekPending === undefined) && Math.abs(v.elapsed - (this.posSent || 0)) >= 5000) this.sendFetchPos(v.elapsed);
     if (this.tickWaiter) { this.tickWaiter(); return this.dropped('tickWaiter'); } // resume(): the restarted file plays, its setTime can follow

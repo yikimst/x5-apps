@@ -2048,6 +2048,38 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
 
+## 0.1.218: 새 영상의 가져오기 시작 위치 (두 번째 영상이 청크 65/66을 먼저 받던 문제)
+
+- 증상: 두 번째 영상(lib-11)이 청크 0보다 먼저 청크 65/66을 받았습니다 (로그: `fetch from 1380003`).
+- 원인: `play()`는 가져오기(`fetchVideo`) 뒤에야 시계를 0으로 되돌립니다. `fetchVideo`가 `sendFetchPos()`를 인자 없이 불러 이전 영상의 시계(`this.elapsed`)를 가져오기에 보냈습니다.
+- 수정: `sendFetchPos(startMs)`로 가져오기 시작 위치를 직접 보냅니다. 새 재생은 0, 재시도/복구는 기존 위치입니다.
+- 검증: `test/sim_fetch_pos.js`. 0.1.217에서 FAIL(`pos 1419859`), 0.1.218에서 PASS(`pos 0`).
+- 버전 0.1.218(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+
+## 0.1.217: 청크가 아직 없을 때의 seek 위치 (소리 틱이 옛 위치로 되돌리던 문제)
+
+- 증상: 영상 시작 직후(아직 청크가 열리지 않음) 아직 가져오지 않은 곳으로 skip하면, 소리 플레이어의 옛 위치 틱이 시계를 옛 위치로 되돌리고 화면을 그 위치에서 다시 시작했습니다 (시뮬레이션 `test/sim_seek_unfetched.js` 변형: 옛 위치 틱 5000 ms → spawnAnidec 5000).
+- 원인: 화면 시계(`vidAnchor`)는 청크를 연 뒤에야 생깁니다. 그 전에는 `onTime`이 소리 틱의 위치를 그대로 시계로 씁니다.
+- 수정: 청크를 기다리는 seek(`videoSeekPending`)가 있고 화면 시계가 없으면 `onTime`이 틱을 버립니다. 청크가 열리면 `openVideo`가 seek 위치로 화면 시계를 맞춥니다.
+- 검증: `sim_seek_unfetched.js`(화면 시계 있음)와 변형(화면 시계 없음) 모두 PASS 목표. 0.1.216에서 변형은 FAIL.
+- 버전 0.1.217(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+
+## 0.1.216: 새 영상이 기다리는 동안의 시계 (자막이 이전 영상 시계를 읽던 문제)
+
+- 증상: 두 번째 영상(74Z8N53U, lib-11)의 자막 로그가 `clock 1419858 ms`(이전 영상 끝)를 보고, 자막이 어긋났습니다.
+- 원인: `play()`가 `this.cur`를 먼저 세우고, 시계(`elapsed`, `stoppedAt`, `heldAt`)는 청크 준비/가져오기가 끝난 뒤에야 0으로 초기화했습니다. 그 사이 온 자막 요청은 `cur.id === id`라서 0 초기화를 건너뛰고 이전 값을 읽었습니다.
+- 수정: `this.cur`를 세운 바로 다음에 시계를 0으로 초기화합니다. 이후 기존 초기화는 그대로입니다.
+- 검증: 시뮬레이션 `test/sim_subtitle_during_play.js` (기다리는 중 자막 요청). 0.1.215에서는 FAIL(1419858), 0.1.216에서는 PASS(0).
+- 버전 0.1.216(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+
+## 0.1.215: 새 영상의 시계와 멈춘 위치를 초기화 (이전 영상 값이 남던 문제)
+
+- 로그 `74Z8N53U`(0.1.214): 두 번째 영상(lib-11)이 이전 영상(lib-10)의 끝 위치 근처 청크(65, 66)부터 받았고, 자막 시계가 `1419858 ms`(이전 영상 끝)였습니다. 소리는 `000000.m4a`를 넣으며 `ITEM_UNPLAYABLE`로 실패했습니다.
+- 원인 (코드 근거): `resetVideoState()`가 `elapsed`, `stoppedAt`, `heldAt`을 지우지 않았습니다. 그래서 0.1.197의 "이전 영상 값 초기화"는 이 값들을 빠뜨린 상태였습니다. 자막은 `play()` 전에 시작해서 이전 영상의 시계를 읽었습니다.
+- 바꾼 것: `resetVideoState()`에서 `elapsed`, `stoppedAt`, `heldAt`을 0 또는 null로 지웁니다. `subtitleCmd()`는 재생 중인 영상과 다른 영상의 자막이면 시계를 0으로 시작합니다.
+- 아직 확인하지 않은 것: fetcher가 이전 영상의 재생 위치(`sendFetchPos`)를 쓰고 있었는지. 로그상 lib-11의 fetch가 1380003 ms부터 시작했는데, 이 값이 어디서 왔는지는 확정하지 못했습니다.
+- 버전 0.1.215(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 테스트는 아직 없습니다. 커밋은 하지 않았습니다.
+
 ## 0.1.214: 두 번째 영상에서 소리가 안 나던 문제 (플레이어 중복 시작, ALSA busy, 위치 이중 계산)
 
 - 로그 `GGMVWMK4`(0.1.213): 두 번째 영상(lib-9) 시작 때 `new player for 000000.m4a`와 `player start`가 같은 시각에 두 번 나왔습니다(seek과 replay가 동시에 시작). 옛 플레이어가 ALSA를 잡고 있어 `snd_pcm_open ... Device or resource busy`가 반복되고 소리가 안 났습니다. 옛 feed는 지워진 lib-8 파일을 읽어 `adts exit 1`이 났습니다.
