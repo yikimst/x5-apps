@@ -2010,3 +2010,11 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 원인: `anid.js`의 `someipGen()`은 `require(oapgen).load(...)`를 호출하는데, `oapgen.js`는 `main`만 내보냈습니다.
 - 바꾼 것: `oapgen.js`가 `load`도 내보냅니다(`module.exports = { main, load }`). 버전 0.1.206(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 로그로 확인할 것: `someip: RoutingControlObserver from catalog`, `routing: description of ... from catalog`, `routing: source 287 available {...}`, `connection state`에서 287이 CS_CONNECTED인지.
+
+## 0.1.207: tidal과 비교해 RoutingControlObserver 프록시가 제공자를 기다리도록 함
+
+- tidal `car_audio.js`와 비교한 차이: tidal은 프록시를 만든 뒤 제공자가 나타날 때까지 최대 5 s 기다립니다(주석: 새 프록시는 제공자를 찾기 전까지 "Service unavailable"을 돌려줌). rideani-d 0.1.205/0.1.206은 `init()` 직후 바로 `hookSourceAvailablityStatusChange`를 호출했습니다.
+- 바꾼 것: `pcm_audio.js` `routing()`에서 `init()` 뒤에 `isAvailable()`/`subscribeToAvailability()`로 최대 5 s 기다리고, 로그에 `routing: provider available` 또는 `not available after 5 s`를 남깁니다.
+- 설명 출처(카탈로그 → `hookSourceAvailablityStatusChange`, 인스턴스 `1`)는 tidal app.json의 `_methods`/`_instances`와 같습니다.
+- 버전 0.1.207(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 차에서 확인할 것: `routing: provider available`, `routing: source 287 available {...}` 또는 오류 메시지, `connection state`에서 287이 CS_CONNECTED인지.

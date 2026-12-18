@@ -153,6 +153,14 @@ PcmAudio.prototype.routing = async function (on) {
             const someip = typeof this.opts.someip === 'string' ? require(this.opts.someip) : this.opts.someip;
             const rco = await someip.buildProxy(desc, '1');
             await rco.init();
+            // tidal's car_audio.js waits up to 5 s for the provider: a fresh proxy answers "Service unavailable" until it is found
+            if (!(rco.isAvailable && rco.isAvailable())) {
+                await new Promise((res) => {
+                    const t = setTimeout(res, 5000);
+                    try { rco.subscribeToAvailability((a) => { if (a) { clearTimeout(t); res(); } }); } catch (e) { clearTimeout(t); res(); }
+                });
+            }
+            this.log('routing: provider ' + (rco.isAvailable && rco.isAvailable() ? 'available' : 'not available after 5 s (trying anyway)'));
             this.rco = rco;
         }
         const r = await this.rco.callMethod('hookSourceAvailablityStatusChange',
