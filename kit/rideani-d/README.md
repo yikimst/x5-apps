@@ -2048,6 +2048,24 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
 
+## 0.1.222: 로그를 촘촘하게 (tick마다, 청크 feed의 시각과 양)
+
+- PCM 로그에 tick을 매번 찍습니다(이전에는 1번째와 20번째만). 줄마다 벽시계 시각, 플레이어 pos, 직전 tick과의 pos 차이(ms)와 벽시계 차이(ms), state(playing/buffering/paused), buffered, dropped가 들어갑니다.
+- 청크를 플레이어로 넣을 때 시작 시각, 끝 시각, 넘긴 바이트 수, 걸린 시간, exit 코드를 찍습니다.
+- 플레이어 입력이 찼다가 다시 비는 순간(drain)을 찍습니다.
+- 사용자의 seek가 다른 청크로 갈 때(seekAudio) `audio.replay(file, { userSeek: true })`로 부릅니다. 이때 replay()는 실행 중인 스트림에 join하지 않고 새 플레이어를 띄웁니다. 이전에는 청크 join이 되어 이전 청크의 소리가 계속 나오고 seek가 안 되는 것처럼 보였습니다.
+- 데몬의 자연스러운 청크 전환(switchToChunk)은 flag 없이 불러 기존 join 동작을 그대로 씁니다.
+- 로그만 늘었고, 위 seek 분기 외에는 동작을 바꾸지 않았습니다. 차에서 seek 재현 확인이 필요합니다. 시뮬레이션은 test_pcm_scenario, sim_pcm_pause, sim_pcm_cuts로 확인합니다.
+- tidal-player 쪽 쓰기 시각은 네이티브 빌드가 필요해서 이번 변경에 없습니다.
+
+## 0.1.221: 일시정지된 PCM 스트림이 소리를 다시 내지 않던 문제 (처음 재생에서 소리가 늘어지며 끊김)
+
+- 로그: ZKL9LKWV (PCM, 0.1.220). 첫 재생에서 seek 94659를 기다리는 동안 데몬이 `STOP`으로 플레이어를 멈췄습니다. 청크 4가 준비되자 데몬은 `resume`(화면)만 보내고 소리는 되살리지 않았습니다. 그 뒤 청크 4를 스트림에 이어 붙였는데, 스트림은 4.9초에 멈춘 채였습니다. 다음 seek들이 플레이어를 여러 번 새로 띄우며 끊김이 이어졌습니다.
+- 수정: (1) `control`이 일시정지 상태를 기록합니다. (2) 청크 이어 붙이기는 달리는 스트림이고 청크가 스트림 위치에서 한 청크(25초) 안에 있을 때만 합니다. 멈춘 스트림이나 너무 앞선 청크는 새 플레이어를 띄웁니다. (3) 이어 붙인 seek가 일시정지된 스트림이면 재개합니다.
+- 검증: `test/sim_pcm_pause.js` — 0.1.220에서 P1/P2 FAIL, 0.1.221에서 PASS. `sim_pcm_cuts.js` A/B/C PASS, `test_pcm_scenario` 11/11 통과.
+- 주의: 시뮬레이션은 가짜 플레이어와 피더입니다. 차에서 확인해야 합니다.
+- 버전 0.1.221(`anid.js` VERSION, `component.json`, `pcm_audio.js`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+
 ## 0.1.220: PCM 소리 끊김 세 가지 (시작 무음, 재개 때 플레이어 두 번 시작, 청크 전환 때 재시작)
 
 - 로그: 58EQGU5Y, RV4XFS2J (PCM, 0.1.218). 시작 직후 큐 1.5초뒤 다음 청크를 기다려 약 2~3초 무음, 재개 때 `play` 후 `seek`로 플레이어 두 번 시작, 청크 1로 넘어갈 때 `joined` 직후 `seek`가 4.7초 차이로 새 플레이어를 띄움.

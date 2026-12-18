@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.220';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.222';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -2400,7 +2400,8 @@ Daemon.prototype.seekAudio = async function (ms) {
         // the picture is at ms from now on; the new file starts a little later (playFile), so the player is set at
         // where the picture is by then, not at ms (the car: sound a start-delay behind a seek's picture)
         const t0 = Date.now();
-        await this.audio.replay(this.playingFile);
+        // 0.1.222: a user's seek into another chunk: replay() must not join the running stream (it plays the old chunk on)
+        await this.audio.replay(this.playingFile, { userSeek: true });
         const at = Math.min(ms + (Date.now() - t0), this.chunkEnd - 1);
         await this.audio.seek(this.localMs(at));
         this.elapsed = at; this.lastTickAt = Date.now();   // the ticks held while switching would have said this

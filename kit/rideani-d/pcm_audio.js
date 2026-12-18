@@ -264,7 +264,7 @@ PcmAudio.prototype.startSessionNow = async function (file, startMs, q) {
     if (this.connId === null) await this.connect();
     const gen = ++this.gen;
     const { list, note } = feedList(file, startMs, this.chunkTable);
-    this.log('pcm: player start at ' + path.basename(file) + ' ' + Math.round(startMs || 0) + ' ms');
+    this.log('pcm: player start at ' + path.basename(file) + ' ' + Math.round(startMs || 0) + ' ms, wall ' + Date.now() + ' ms, gen ' + gen);
     this.log('pcm: chunk lengths from ' + (note || '?') + ': ' + list.slice(0, 3).map((c) => path.basename(c.path) + ' ' + c.dur + ' ms').join(', '));
     const env = Object.assign({}, process.env, {
         MGU_AUDIO: 'alsa:' + ALSA,
@@ -281,11 +281,16 @@ PcmAudio.prototype.startSessionNow = async function (file, startMs, q) {
     const rl = readline.createInterface({ input: proc.stdout });
     rl.on('line', (line) => { if (this.session === s) this.onLine(s, line); });
     proc.stderr.on('data', (d) => this.log('player: ' + String(d).trim().slice(0, 300)));
-    proc.on('exit', (code) => {
+    // 0.1.222: every exit with its code, signal, wall time and how long it ran; a stop of ours is marked as one
+    const spawnedAt = Date.now();
+    proc.on('exit', (code, signal) => {
+        const wasOurs = this.session !== s;
         if (this.session === s) this.session = null;
+        this.log('pcm: player exit code ' + code + ' signal ' + (signal || '-') + ' at ' + Date.now() + ' ms, ran ' + (Date.now() - spawnedAt) + ' ms, gen ' + gen + ', ' + (s.ended ? 'the end' : (wasOurs ? 'stopped by the daemon' : 'NOT stopped by the daemon')));
         if (!s.ended && code !== 0) this.log('player exit ' + code);
     });
     proc.on('error', (e) => this.log('player: ' + e.message));
+    proc.stdin.on('error', (e) => this.log('pcm: player input error at ' + Date.now() + ' ms: ' + e.message));
     this.feed(s).catch((e) => this.log('feed: ' + (e && e.message || e)));
     return s;
 };
@@ -315,12 +320,23 @@ PcmAudio.prototype.feed = async function (s) {
         t += c.dur;
         await new Promise((resolve, reject) => {
             const child = cp.spawn(py, ['-I', ADTS, c.path], { stdio: ['ignore', 'pipe', 'pipe'] });
+            // 0.1.222: how fast this chunk went into the player (bytes, time), and when the player's input was full (drain)
+            const feedT0 = Date.now();
+            let feedBytes = 0;
+            this.log('pcm: feed ' + path.basename(c.path) + ' start at ' + feedT0 + ' ms (session ' + Math.round(t - c.dur) + ' ms, ' + c.dur + ' ms long)');
+            child.stdout.on('data', (d) => { feedBytes += d.length; });
+            child.stderr.on('data', (d) => this.log('pcm: feed ' + path.basename(c.path) + ' stderr at ' + Date.now() + ' ms: ' + String(d).trim().slice(0, 200)));
+            child.on('error', (e) => this.log('pcm: feed ' + path.basename(c.path) + ' error at ' + Date.now() + ' ms: ' + e.message));
+            s.proc.stdin.once('drain', () => this.log('pcm: player input drained at ' + Date.now() + ' ms'));
             s.child = child;   // 0.1.214: killed when the session stops (it wrote into a player that was gone)
             child.stderr.on('data', (d) => this.log('adts: ' + String(d).trim().slice(0, 200)));
             child.stdout.pipe(s.proc.stdin, { end: false });
             child.on('error', reject);
             // 0.1.214: a feeder killed on purpose (its session stopped) is not an error
-            child.on('close', (code) => (code === 0 || this.session !== s ? resolve() : reject(new Error('adts exit ' + code + ' for ' + path.basename(c.path)))));
+            child.on('close', (code) => {
+                this.log('pcm: feed ' + path.basename(c.path) + ' end at ' + Date.now() + ' ms: ' + feedBytes + ' B in ' + (Date.now() - feedT0) + ' ms, exit ' + code);
+                if (code === 0 || this.session !== s) resolve(); else reject(new Error('adts exit ' + code + ' for ' + path.basename(c.path)));
+            });
         });
     }
     if (this.session === s && !s.proc.stdin.destroyed) s.proc.stdin.end();
@@ -342,7 +358,14 @@ PcmAudio.prototype.onLine = function (s, line) {
         let cur = s.chunks && s.chunks.length ? s.chunks[0] : null;
         if (s.chunks) for (const c of s.chunks) if (c.at <= sessionMs) cur = c;
         s.ticks = (s.ticks || 0) + 1;
-        if (s.ticks === 1 || s.ticks % 20 === 0) this.log('pcm: tick #' + s.ticks + ' pos ' + ev.pos + ' s, session ' + sessionMs + ' ms, chunk at ' + (cur && cur.at) + ' dur ' + (cur && cur.dur) + ', state ' + ev.state);
+        // 0.1.222: every tick, with the wall clock: the player's pos against the time between its ticks shows whether
+        // the sound runs slow (pos grows less than the wall) or the ticks come late (the player or the pipe stalled)
+        const nowMs = Date.now();
+        const dWall = s.lastTickWall ? nowMs - s.lastTickWall : 0;
+        const dPos = s.lastTickPos != null ? sessionMs - s.lastTickPos : 0;
+        this.log('pcm: tick #' + s.ticks + ' wall ' + nowMs + ' pos ' + ev.pos + ' s (+' + Math.round(dPos) + ' ms in +' + dWall + ' ms wall), state ' + ev.state + ', buffered ' + ev.buffered + ' s, dropped ' + ev.dropped + ', chunk at ' + (cur && cur.at) + ' dur ' + (cur && cur.dur));
+        s.lastTickWall = nowMs;
+        s.lastTickPos = sessionMs;
         if (cur && cur.dur > 1) this.emitTime({ elapsed: Math.max(0, sessionMs - cur.at), total: cur.dur });
         else this.log('pcm: tick not sent to the daemon: no chunk (or dur <= 1)');
     } else if (ev.ev === 'end') {
@@ -358,6 +381,8 @@ PcmAudio.prototype.emitState = function (v) { if (typeof this.h.state === 'funct
 PcmAudio.prototype.emitTime = function (v) { if (typeof this.h.time === 'function') { try { this.h.time(v); } catch (e) { this.log('time: ' + e); } } };
 
 PcmAudio.prototype.control = function (s, line) {
+    if (line === 'pause') s.paused = true;   // 0.1.221: the daemon's STOP (a seek waiting for its chunk) leaves the stream paused
+    if (line === 'resume') s.paused = false;
     try { s.proc.stdio[3].write(line + '\n'); } catch (e) { this.log('control: ' + e.message); }
 };
 
@@ -366,6 +391,7 @@ PcmAudio.prototype.stopSession = async function () {
     const s = this.session;
     this.session = null;
     if (!s) return;
+    this.log('pcm: stop at ' + Date.now() + ' ms: player ' + (s.proc.exitCode === null && !s.proc.signalCode ? 'running' : 'already gone') + ', feed ' + (s.child ? 'stopped' : 'none') + ', stream at ' + (typeof s.lastMs === 'number' ? Math.round(s.lastMs) : '?') + ' ms');
     if (s.child) { try { s.child.kill('SIGKILL'); } catch (e) { /* already done */ } }
     const gone = new Promise((res) => {
         if (s.proc.exitCode !== null || s.proc.signalCode) return res();
@@ -397,19 +423,42 @@ PcmAudio.prototype.play = function (file) {
     return p;
 };
 
+// 0.1.221: a join needs a running stream that reaches the chunk soon. A paused stream never does, and a chunk more than one
+// chunk ahead of the stream's place comes after audio the stream would play first (ZKL9LKWV: paused at 4.9 s, chunk 4 at 80 s).
+PcmAudio.prototype.joinable = function (s, name) {
+    if (s.paused) return false;
+    const i = s.list.findIndex((c) => path.basename(c.path) === name);
+    if (i < 0) return false;
+    let at = 0;
+    for (let k = 0; k < i; k++) at += s.list[k].dur || 0;
+    const ahead = at - (typeof s.lastMs === 'number' ? s.lastMs : 0);
+    return ahead >= -JOIN_TOLERANCE_MS && ahead <= 25000;
+};
+PcmAudio.prototype.resumeIfPaused = function () {
+    const s = this.session;
+    if (s && s.paused) { this.log('pcm: the stream was paused at the wait: resumed'); this.control(s, 'resume'); }
+};
+
 // the next chunk of the playing session is in its list: the stream goes on, nothing restarts. Else a new player, with the reason logged.
-PcmAudio.prototype.replay = function (file) {
+PcmAudio.prototype.replay = function (file, opts) {
     const s = this.session;
     const name = path.basename(file);
     const inList = !!(s && s.list && s.list.some((c) => path.basename(c.path) === name));
     const sameDir = !!(s && path.dirname(file) === path.dirname(s.file));
+    const userSeek = !!(opts && opts.userSeek);   // 0.1.222: the user's seek, not the daemon's chunk switch: never a join
     this.file = file;
-    if (inList && sameDir) {
+    if (userSeek) {
+        this.log('pcm: user seek into ' + name + ': new player (no join)');
+        const p0 = this.startSession(file, 0);
+        this.pending = p0.catch(() => {});
+        return p0;
+    }
+    if (inList && sameDir && this.joinable(s, name)) {
         this.log('pcm: chunk ' + name + ' is in the running stream: joined, no restart');
         this.joined = { file: name };   // 0.1.220: seek() to this chunk's start does not restart the stream
         return Promise.resolve();
     }
-    this.log('pcm: new player for ' + name + ': ' + (!s ? 'no session' : !sameDir ? 'other folder' : 'not in the stream'));
+    this.log('pcm: new player for ' + name + ': ' + (!s ? 'no session' : !sameDir ? 'other folder' : !inList ? 'not in the stream' : 'paused, or too far ahead of the stream'));
     const p = this.startSession(file, 0);
     this.pending = p.catch(() => {});
     return p;
@@ -441,7 +490,8 @@ PcmAudio.prototype.seek = function (ms) {
         return q.promise;
     }
     if (jn && jn.file === path.basename(file) && want0 <= JOIN_TOLERANCE_MS && this.session) {   // 0.1.220: a joined chunk's start
-        this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(want0) + ' ms: the joined chunk start is in the stream: no restart');
+        this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(want0) + ' ms: the joined chunk start is in the stream (stream ' + Math.round(this.session.lastMs || 0) + ' ms): no restart');
+        this.resumeIfPaused();
         return Promise.resolve();
     }
     if (q && q.file === file && Math.abs(q.startMs - want0) < JOIN_TOLERANCE_MS) {
@@ -455,6 +505,7 @@ PcmAudio.prototype.seek = function (ms) {
             const want = c.at + want0;
             if (Math.abs(want - s.lastMs) < JOIN_TOLERANCE_MS) {
                 this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(ms) + ' ms: the stream is there (stream ' + Math.round(s.lastMs) + ' ms, want ' + Math.round(want) + ' ms): no restart');
+                this.resumeIfPaused();
                 return Promise.resolve();
             }
             this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(ms) + ' ms: stream ' + Math.round(s.lastMs) + ' ms, want ' + Math.round(want) + ' ms: new player');
