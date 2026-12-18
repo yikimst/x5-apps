@@ -2047,3 +2047,20 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
   - `pcm_audio.js` `feedList()`: 길이는 데몬 표를 먼저 쓰고, 없으면 `index.json`을 씁니다. 로그 `pcm: chunk lengths from daemon|index.json: ...`에 어느 쪽을 썼는지 남습니다.
 - 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
+
+## 0.1.212: PCM 청크 전환에서 플레이어를 다시 띄우지 않음 (이어 넣기)
+
+- 로그 `XJNBV333`(0.1.210): 청크 경계(예: 18:06:46)와 되감기·재개 때마다 `control: quit` 후 `starting at 0.0xx s`, `playing: 1.6 s queued`가 나서 1.5~2 s 공백이 생겼습니다.
+- 바꾼 것: `pcm_audio.js` `replay()`: 다음 청크가 세션의 청크 목록(`s.list`)에 있으면 플레이어를 건드리지 않고 그대로 이어 넣습니다. 목록 밖(세션 시작 앞, 다른 폴더)일 때만 새 플레이어를 띄우고, 이유를 로그에 남깁니다.
+- 로그 추가: `pcm: chunk ... is in the running stream: joined, no restart`, `pcm: new player for ... : <이유>`, `pcm: player start at ... ms`.
+- 아직 남은 것: 되감기(seek)는 ADTS 스트림 중간으로 갈 수 없어서 새 플레이어를 띄웁니다(프리버퍼 1.5 s 공백). 
+- 버전 0.1.212(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 차에서 확인할 것: 청크 경계에서 `control: quit`가 없는지, `joined, no restart` 줄이 나오는지.
+
+## 0.1.211: PCM 청크 경계에서 소리가 끊기던 문제 (다음 청크를 기다리지 않음)
+
+- 로그 `LHX4DJAM`(0.1.210): 화면은 청크를 넘어 움직입니다(`clock out #20`, `#60`, `#140`). 소리는 청크마다 끊깁니다.
+- 원인 (로그 근거): 세션이 청크 목록을 다음 청크까지 한꺼번에 받는데, 아직 받지 않은 청크 파일이 있으면 `adts: FileNotFoundError ... 000001.m4a`로 `feed: adts exit 1`이 나고, 플레이어 입력이 끝납니다. 그 뒤 청크 경계에서 플레이어가 `control: quit` 후 `starting at 0.0xx s`로 다시 시작해 1.5 s 가량 공백이 생깁니다.
+- 바꾼 것: `pcm_audio.js` `feed()`: 각 청크는 파일이 있고 표(`chunkTable`)에서 `done`이 될 때까지 기다린 뒤 넣습니다(최대 180 s, 5 s마다 상태를 로그에 남김).
+- 버전 0.1.211(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 차에서 확인할 것: `pcm: waiting for 00000N.m4a (...)` 줄, `adts: FileNotFoundError`가 사라졌는지, 청크 경계에서 `control: quit` / `starting at`이 줄었는지, 소리가 끊기지 않는지.

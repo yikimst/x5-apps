@@ -238,6 +238,7 @@ PcmAudio.prototype.startSession = async function (file, startMs) {
     if (this.connId === null) await this.connect();
     const gen = ++this.gen;
     const { list, note } = feedList(file, startMs, this.chunkTable);
+    this.log('pcm: player start at ' + path.basename(file) + ' ' + Math.round(startMs || 0) + ' ms');
     this.log('pcm: chunk lengths from ' + (note || '?') + ': ' + list.slice(0, 3).map((c) => path.basename(c.path) + ' ' + c.dur + ' ms').join(', '));
     const env = Object.assign({}, process.env, {
         MGU_AUDIO: 'alsa:' + ALSA,
@@ -270,6 +271,19 @@ PcmAudio.prototype.feed = async function (s) {
     let t = 0;   // the chunks' start on the session clock (ms), estimated from index dur_ms
     for (const c of s.list) {
         if (this.session !== s || s.proc.stdin.destroyed) return;
+        // 0.1.211: the list runs on into chunks not fetched yet: a missing file made adts fail and the player's input end
+        // (a gap at each boundary, the player restarted there). The chunk is waited for: its file, and done in the daemon's table.
+        const waitStart = Date.now();
+        for (;;) {
+            if (this.session !== s || s.proc.stdin.destroyed) return;
+            const name = path.basename(c.path);
+            const row = Array.isArray(this.chunkTable) ? this.chunkTable.find((k) => k && k.file === name) : null;
+            const ready = fs.existsSync(c.path) && (!row || row.done !== false);
+            if (ready) break;
+            if (Date.now() - waitStart > 180000) { this.log('pcm: ' + name + ' not ready after 180 s: the sound ends here'); return; }
+            if (Date.now() - waitStart > 0 && (Date.now() - waitStart) % 5000 < 250) this.log('pcm: waiting for ' + name + ' (' + (row ? (row.done ? 'done' : 'not done') : 'not in the table') + ', file ' + (fs.existsSync(c.path) ? 'there' : 'missing') + ')');
+            await new Promise((r) => setTimeout(r, 250));
+        }
         s.chunks = s.chunks || [];
         s.chunks.push({ file: path.basename(c.path), at: t, dur: c.dur });
         t += c.dur;
@@ -342,13 +356,20 @@ PcmAudio.prototype.play = function (file) {
     return p;
 };
 
-// the next chunk of the playing session is already in the stream: nothing to restart. Another file: a new player.
+// 0.1.212: the next chunk is joined to the running stream, not restarted. A chunk in the session's list (the feed
+// runs on through the list, so it is there before its switch) is already going into the player: nothing to do.
+// A chunk outside the list (before the session start, or another folder) gets a new player, logged with the reason.
 PcmAudio.prototype.replay = function (file) {
     const s = this.session;
-    if (s && s.chunks && s.chunks.some((c) => c.file === path.basename(file)) && path.dirname(file) === path.dirname(s.file)) {
+    const name = path.basename(file);
+    const inList = !!(s && s.list && s.list.some((c) => path.basename(c.path) === name));
+    const sameDir = !!(s && path.dirname(file) === path.dirname(s.file));
+    if (inList && sameDir) {
+        this.log('pcm: chunk ' + name + ' is in the running stream: joined, no restart');
         this.file = file;
         return Promise.resolve();
     }
+    this.log('pcm: new player for ' + name + ': ' + (!s ? 'no session' : !sameDir ? 'other folder' : 'not in the stream'));
     const p = this.startSession(file, 0).then(() => { this.file = file; });
     this.pending = p.catch(() => {});
     return p;
