@@ -96,10 +96,10 @@ public:
                    ResultQueue &out);
     // camera thread: a sampled picture of this pair (never blocks for decoding)
     void push(SampleJob &&job);
+    // 0.1.105: wakes the worker thread when the request, the model or the app connection changed (no timer)
+    void wake();
     // worker thread body (never returns)
     void run();
-    // 0.1.107: the command thread tells the worker that a request, a model or the app's connection changed
-    void wake();
     unsigned long dropped() const { return dropped_; }
 
 private:
@@ -123,7 +123,7 @@ private:
     std::mutex m_;                                      // guards incoming_
     std::condition_variable cv_;
     std::deque<std::shared_ptr<const SampleJob>> incoming_;
-    bool wake_ = false;   // 0.1.107: set by wake() (guarded by m_); the worker clears it before it reads the state
+    bool wake_ = false;   // 0.1.105: set by wake(), guarded by m_
 
     // worker thread only
     std::deque<std::shared_ptr<const SampleJob>> pending_;  // to work, oldest first

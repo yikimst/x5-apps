@@ -69,16 +69,6 @@ void InputState::control(bool &receive, Blinker &analyse) const {
     analyse = has_ ? analyse_ : Blinker::None;
 }
 
-void InputState::set_ui_shown(bool on) {
-    std::lock_guard<std::mutex> g(m_);
-    ui_shown_ = on;
-}
-
-bool InputState::ui_shown() const {
-    std::lock_guard<std::mutex> g(m_);
-    return ui_shown_;
-}
-
 void InputState::note_picture(double now_s) {
     std::lock_guard<std::mutex> g(m_);
     pic_s_ = now_s;
