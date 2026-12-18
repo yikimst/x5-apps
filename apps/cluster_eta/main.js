@@ -303,7 +303,8 @@ mgu.run({
                 av.polyline([[84, 212], [79, 224], [85, 224], [80, 236]], 3, REGEN_C);   // the charging bolt
             } else {
                 // 0.1.58: two spaces after the battery, one space before the %; the box is 160 px wide now (its right edge kept)
-                outlineText(av, '  ' + (bat12 == null ? '--' : String(Math.round(bat12))) + ' %', 68, 232, 18, '#ffffff', { font: 'bold' });
+                // 0.1.61: the % text is 26 px (was 18), the height of the 26 px battery icon; its baseline (y 232) puts the capitals on the icon's middle
+                outlineText(av, '  ' + (bat12 == null ? '--' : String(Math.round(bat12))) + ' %', 68, 232, 26, '#ffffff', { font: 'bold' });
             }
             if (!avgRef) {
                 avgRef = cr.image({ target: 'panel', klass: 'overlay', x: AX, y: AY, w: AW, h: AH, iw: AW, ih: AH });
