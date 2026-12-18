@@ -282,13 +282,17 @@ PcmAudio.prototype.onLine = function (s, line) {
     try { ev = JSON.parse(line.slice(4)); } catch (e) { return; }
     if (ev.ev === 'open') {
         s.duration = typeof ev.duration === 'number' ? ev.duration : null;
+        this.log('pcm: open event, duration ' + s.duration + ' ms');
     } else if (ev.ev === 'tick') {
         const sessionMs = (s.startMs || 0) + (ev.pos || 0) * 1000;
-        if (!s.sawTick) { s.sawTick = true; this.emitState('PLAYER_STATE_PLAY'); }
+        if (!s.sawTick) { s.sawTick = true; this.log('pcm: first tick pos ' + ev.pos + ' s, session ' + sessionMs + ' ms: PLAYER_STATE_PLAY'); this.emitState('PLAYER_STATE_PLAY'); }
         // the chunk the clock is in: its own clock (from 0) is what the daemon reads as elapsed
         let cur = s.chunks && s.chunks.length ? s.chunks[0] : null;
         if (s.chunks) for (const c of s.chunks) if (c.at <= sessionMs) cur = c;
+        s.ticks = (s.ticks || 0) + 1;
+        if (s.ticks === 1 || s.ticks % 20 === 0) this.log('pcm: tick #' + s.ticks + ' pos ' + ev.pos + ' s, session ' + sessionMs + ' ms, chunk at ' + (cur && cur.at) + ' dur ' + (cur && cur.dur) + ', state ' + ev.state);
         if (cur && cur.dur > 1) this.emitTime({ elapsed: Math.max(0, sessionMs - cur.at), total: cur.dur });
+        else this.log('pcm: tick not sent to the daemon: no chunk (or dur <= 1)');
     } else if (ev.ev === 'end') {
         s.ended = true;
         this.emitState('PLAYER_STATE_STOP');

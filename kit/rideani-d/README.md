@@ -2018,3 +2018,22 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 설명 출처(카탈로그 → `hookSourceAvailablityStatusChange`, 인스턴스 `1`)는 tidal app.json의 `_methods`/`_instances`와 같습니다.
 - 버전 0.1.207(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `routing: provider available`, `routing: source 287 available {...}` 또는 오류 메시지, `connection state`에서 287이 CS_CONNECTED인지.
+
+## 0.1.208: PCM 화면 진단 로그 (소리는 0.1.207에서 나옴, 화면은 아직 멈춤)
+
+- 로그 `3R8E5E2N`(0.1.207): 소리 정상(`source 287 available undefined`, `connection state`에서 287 CS_CONNECTING이 두 개, 재생 중 `tidal-player: decoded ... 0 errors`). 화면은 `video: chunk 0 open`과 `frame 854x480` 뒤에 시계 줄 없이 멈춘 것으로 보입니다.
+- 원인은 아직 확정하지 않았습니다. tidal-player의 `tick`(500 ms)은 `pcm_audio.js` `onLine()`에서 `emitTime`으로 시계가 되지만, 현재 로그에는 tick이 도착했는지 남지 않습니다.
+- 바꾼 것(진단만): `pcm: open event, duration ...`, `pcm: first tick pos ... PLAYER_STATE_PLAY` 로그. 재생 로직은 바꾸지 않았습니다.
+- 버전 0.1.208(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+
+## 0.1.209: 틱과 시계 진단 로그 (재생 동작은 그대로, 로그만 추가)
+
+- 목적: 화면이 멈추는 원인을 한 번의 로그로 확인. 틱이 오는지, 오면 어디서 버려지는지, 시계가 anidec로 나가는지.
+- 추가된 로그:
+  - `pcm: tick #n pos ... session ... chunk at ... dur ... state ...`: tidal-player 틱이 올 때 1번째와 20번째마다(약 10 s). 청크가 없으면 `pcm: tick not sent to the daemon`.
+  - `tick in #n: ticking ..., elapsed ..., total ..., state ...`: `onTime()`이 받은 틱마다 1번째와 20번째.
+  - `tick dropped: <이유> (first time)`: `onTime()`이 버린 이유를 종류별로 처음 한 번씩(ticking off, total <= 1, tickWaiter, replaying, switching, paused, seekWait, settle).
+  - `tick: restart at ... the first 3 s of times are settled`: 재시작 위치에서 3 s 동안 시간을 무시할 때.
+  - `clock out #n: elapsed ..., child ...`: anidec로 `clock`을 보낼 때 1번째와 20번째.
+- 재생 로직은 바꾸지 않았습니다. 버전 0.1.209(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 이 로그를 보고 확인할 것: `tick #1`이 찍히는지, `tick in #1`이 찍히는지, `tick dropped`에 어떤 이유가 나오는지, `clock out #1`이 찍히는지.

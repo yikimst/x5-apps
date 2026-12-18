@@ -31,7 +31,7 @@ const MEDIA_FILES = ['audio.m4a', 'index.bin', 'video.h264'];
 // pass through; no read bit, so nobody lists it (and the cache above is 0711: the video ids aren't listed either)
 const VIDEO_DIR_MODE = 0o711;
 // 0.1.149: the verbose log lines are commented out (search 'VERBOSE 0.1.149'): the car's log stays small. Restore: remove the // there.
-const VERSION = '0.1.207';   // component.json's (test_anid.js checks): sent with a log report
+const VERSION = '0.1.209';   // component.json's (test_anid.js checks): sent with a log report
 // the day this build was released (UTC), bumped with VERSION at each release (tools/release.py refuses one in the
 // future). A head unit clock before it is provably wrong: only then does TLS skip the certificate dates (certTime)
 const BUILT = '2026-12-16';
@@ -3135,28 +3135,36 @@ Daemon.prototype.refetch = async function (quality, h) {
 };
 
 // ---- MediaPlayer events
+// 0.1.209 (diagnostic): a tick that onTime drops is logged once per reason (the first time since the daemon started)
+Daemon.prototype.dropped = function (why) {
+    this.dropLog = this.dropLog || {};
+    if (!this.dropLog[why]) { this.dropLog[why] = 1; this.log('tick dropped: ' + why + ' (first time)'); }
+    return undefined;
+};
 Daemon.prototype.onTime = function (v) {
-    if (!this.ticking || !v || typeof v.elapsed !== 'number') return;
-    if (!(v.total > 1)) return; // {elapsed:0,total:1} right after playFile
+    this.tickIn = (this.tickIn || 0) + 1;
+    if (this.tickIn === 1 || this.tickIn % 20 === 0) this.log('tick in #' + this.tickIn + ': ticking ' + this.ticking + ', elapsed ' + (v && v.elapsed) + ', total ' + (v && v.total) + ', state ' + this.state);
+    if (!this.ticking || !v || typeof v.elapsed !== 'number') return this.dropped('ticking off or no elapsed');
+    if (!(v.total > 1)) return this.dropped('total <= 1'); // {elapsed:0,total:1} right after playFile
     if (this.cur && isLib(this.cur.id)) v = Object.assign({}, v, { elapsed: v.elapsed + (this.chunkBase || 0) });   // 0.1.15: the chunk's own clock, on the video's
     // 0.1.181: the video is the reference: in a library chunk the clock (and what is sent to anidec) is the picture's own; the
     // sound's ticks only show that it plays. The sound is set to the picture at each chunk switch (switchToChunk).
     if (this.cur && isLib(this.cur.id) && this.chunkMode() && this.vidAnchor) v = Object.assign({}, v, { elapsed: this.videoPos() });
     // 0.1.66: the fetch's play position follows the player's clock every 5 s, video on or off (no timer: the clock's own ticks)
     if (this.cur && isLib(this.cur.id) && (this.videoSeekPending === null || this.videoSeekPending === undefined) && Math.abs(v.elapsed - (this.posSent || 0)) >= 5000) this.sendFetchPos(v.elapsed);
-    if (this.tickWaiter) { this.tickWaiter(); return; } // resume(): the restarted file plays, its setTime can follow
-    if (this.replayingNow()) return; // replayAt: the file restarts at 0, our setTime is still to come
-    if (this.switching) return; // the restart's times
+    if (this.tickWaiter) { this.tickWaiter(); return this.dropped('tickWaiter'); } // resume(): the restarted file plays, its setTime can follow
+    if (this.replayingNow()) return this.dropped('replaying'); // replayAt: the file restarts at 0, our setTime is still to come
+    if (this.switching) return this.dropped('switching'); // the restart's times
     if (this.paused && this.stoppedAt !== null && this.stoppedAt !== undefined) { // paused: the place is stoppedAt, not the player's
         if (this.heldAt !== null && v.elapsed > this.heldAt + 1500) this.heldOn(v.elapsed);   // (also waiting past the head)
         if (!this.total) this.total = v.total; // no length known at the pause: this tick's
         this.firstTime(this.stoppedAt);
-        return;
+        return this.dropped('paused');
     }
-    if (this.seekWait) return; // a paused player
+    if (this.seekWait) return this.dropped('seekWait'); // a paused player
     // 0.1.26: a chunk_done kept while paused or switching (doneDue) is taken on the first tick that is not held
     if (this.doneDue !== null && this.doneDue !== undefined) this.dueBoundary();
-    if (this.settle && Date.now() < this.settle.until && v.elapsed < this.settle.ms - 2000) return; // before our setTime landed
+    if (this.settle && Date.now() < this.settle.until && v.elapsed < this.settle.ms - 2000) return this.dropped('settle (elapsed ' + v.elapsed + ' < ' + this.settle.ms + ')'); // before our setTime landed
     const step = v.elapsed - this.elapsed;
     if (step > 0 && step < 2000) this.played = (this.played || 0) + step;   // the watchdog's audio time (seeks excluded)
     this.elapsed = v.elapsed;
@@ -3178,10 +3186,13 @@ Daemon.prototype.onTime = function (v) {
             // the player's next times can still be the old place: none of them goes out as `time` (the app's first one
             // after a play says where it resumed: "Resumed at 12:34")
             this.settle = { ms: at, until: Date.now() + 3000 };
+            this.log('tick: restart at ' + at + ' ms, the first 3 s of times are settled');
             return;
         }
     }
     
+    this.clockOut = (this.clockOut || 0) + 1;
+    if (this.clockOut === 1 || this.clockOut % 20 === 0) this.log('clock out #' + this.clockOut + ': elapsed ' + v.elapsed + ', child ' + !!this.child);
     this.toYtdec('clock ' + v.elapsed + ' ' + monoMs());
     
     this.catchUp(v.elapsed);
