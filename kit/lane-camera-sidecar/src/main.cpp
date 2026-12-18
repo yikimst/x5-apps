@@ -142,7 +142,8 @@ public:
         std::string last;
         for (;;) {
             // 0.1.106: while the MAIN screen shows, a status at least every second; hidden, only a kick wakes this
-            // (no polling), and a kick while hidden works nothing (the screen gets the status when it shows again)
+            // (no polling). 0.1.108: a kick is sent even while hidden: the warning (the lane change gong) does not
+            // depend on the screen showing; the line goes out only when it changed
             const bool shown = input_.ui_shown();
             {
                 std::unique_lock<std::mutex> l(m_);
@@ -151,7 +152,6 @@ public:
                 else cv_.wait(l, ready);
                 kicked_ = false;
             }
-            if (!input_.ui_shown()) continue;
             const std::string line = format_status(with_worker_state(input_.status(now_s())));
             if (line != last) {
                 event_send(line, 0);
