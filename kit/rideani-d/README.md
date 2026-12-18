@@ -2048,6 +2048,19 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
 
+## 0.1.214: 두 번째 영상에서 소리가 안 나던 문제 (플레이어 중복 시작, ALSA busy, 위치 이중 계산)
+
+- 로그 `GGMVWMK4`(0.1.213): 두 번째 영상(lib-9) 시작 때 `new player for 000000.m4a`와 `player start`가 같은 시각에 두 번 나왔습니다(seek과 replay가 동시에 시작). 옛 플레이어가 ALSA를 잡고 있어 `snd_pcm_open ... Device or resource busy`가 반복되고 소리가 안 났습니다. 옛 feed는 지워진 lib-8 파일을 읽어 `adts exit 1`이 났습니다.
+- 바꾼 것 (`pcm_audio.js`):
+  - `startSession()`은 시작을 한 줄로 세웁니다(`startChain`). 동시에 두 플레이어가 뜨지 않습니다.
+  - `stopSession()`은 플레이어가 끝날 때까지(최대 3 s, 그 뒤 SIGKILL) 기다립니다. ADTS 자식 프로세스도 같이 끊습니다.
+  - 틱의 위치를 `pos`만으로 계산합니다. 플레이어의 `pos`는 이미 파일 안의 위치라서, 시작 위치(`startMs`)를 한 번 더 더하던 것을 뺐습니다. 이 이중 계산 때문에 seek 뒤 소리가 화면보다 시작 위치만큼 앞섰습니다.
+  - `play()`/`replay()`는 파일 이름을 바로 바꿉니다. 그 뒤에 온 `seek()`가 옛 파일(앞 영상의 마지막 청크)을 잡아 앞 영상 소리를 다시 틀던 문제를 막습니다. 대기 중인 같은 위치 시작이 있으면 `seek()`는 그 시작에 합칩니다.
+  - 일부러 멈춘 ADTS 피더의 실패는 오류로 기록하지 않습니다.
+- 테스트: `test/test_pcm_scenario.js` (영상 A가 끝나고 영상 B가 재생되는 흐름, 가짜 플레이어·ADTS 사용). 11개 항목 모두 통과(`node test/test_pcm_scenario.js`). 차에서의 소리는 확인하지 않았습니다.
+- 버전 0.1.214(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+- 차에서 확인할 것: 영상을 바꾸거나 껐다 켜도 `Device or resource busy`가 없는지, `player did not quit in 3 s` 줄이 있는지, 소리가 화면과 맞는지.
+
 ## 0.1.213: 청크 전환에서 seek()가 플레이어를 다시 띄우던 문제
 
 - 원인 (코드 근거): `anid.js` `switchToChunk()`는 청크가 바뀔 때 `audio.replay()` 뒤에 `audio.seek(청크 안 위치)`를 또 부릅니다. `PcmAudio.seek()`는 항상 새 플레이어를 띄워서, 0.1.212의 `replay()` 이어 넣기만으로는 막히지 않았습니다. 로그의 `control: quit` + `starting at 0.022 s`가 이 seek입니다.

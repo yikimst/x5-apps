@@ -56,6 +56,7 @@ function PcmAudio(opts, base, handlers) {
     this.asked = {};               // 287 connections of nobody's we already asked to end
     this.watch = null;             // the timer that looks for a newer claim while we hold 287
     this.yieldedTo = null;
+    this.startChain = Promise.resolve();   // 0.1.214: starts run one after another (two players at once was the cause of the busy ALSA device)
 }
 
 PcmAudio.prototype.log = function (s) { this.opts.log('pcm: ' + s); };
@@ -233,7 +234,16 @@ function feedList(file, startMs, table) {
 }
 
 // starts the player at file (from startMs into it), the chunks after it fed in order
-PcmAudio.prototype.startSession = async function (file, startMs) {
+// 0.1.214: the starts run one after another: a second start (seek + replay at once) no longer spawns a second player
+PcmAudio.prototype.startSession = function (file, startMs) {
+    const q = { file: file, startMs: startMs || 0, promise: null };
+    const run = this.startChain.then(() => { if (this.queued === q) this.queued = null; return this.startSessionNow(file, startMs); });
+    q.promise = run;
+    this.queued = q;   // 0.1.214: the start that is waiting (seek() joins it when it is the same place)
+    this.startChain = run.catch(() => {});
+    return run;
+};
+PcmAudio.prototype.startSessionNow = async function (file, startMs) {
     await this.stopSession();   // one player at a time
     if (this.connId === null) await this.connect();
     const gen = ++this.gen;
@@ -289,10 +299,12 @@ PcmAudio.prototype.feed = async function (s) {
         t += c.dur;
         await new Promise((resolve, reject) => {
             const child = cp.spawn(py, ['-I', ADTS, c.path], { stdio: ['ignore', 'pipe', 'pipe'] });
+            s.child = child;   // 0.1.214: killed when the session stops (it wrote into a player that was gone)
             child.stderr.on('data', (d) => this.log('adts: ' + String(d).trim().slice(0, 200)));
             child.stdout.pipe(s.proc.stdin, { end: false });
             child.on('error', reject);
-            child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('adts exit ' + code + ' for ' + path.basename(c.path)))));
+            // 0.1.214: a feeder killed on purpose (its session stopped) is not an error
+            child.on('close', (code) => (code === 0 || this.session !== s ? resolve() : reject(new Error('adts exit ' + code + ' for ' + path.basename(c.path)))));
         });
     }
     if (this.session === s && !s.proc.stdin.destroyed) s.proc.stdin.end();
@@ -306,7 +318,8 @@ PcmAudio.prototype.onLine = function (s, line) {
         s.duration = typeof ev.duration === 'number' ? ev.duration : null;
         this.log('pcm: open event, duration ' + s.duration + ' ms');
     } else if (ev.ev === 'tick') {
-        const sessionMs = (s.startMs || 0) + (ev.pos || 0) * 1000;
+        // 0.1.214: the player's pos is already the file's own position (the start skip included): the start is not added again
+        const sessionMs = (ev.pos || 0) * 1000;
         s.lastMs = sessionMs;
         if (!s.sawTick) { s.sawTick = true; this.log('pcm: first tick pos ' + ev.pos + ' s, session ' + sessionMs + ' ms: PLAYER_STATE_PLAY'); this.emitState('PLAYER_STATE_PLAY'); }
         // the chunk the clock is in: its own clock (from 0) is what the daemon reads as elapsed
@@ -332,12 +345,21 @@ PcmAudio.prototype.control = function (s, line) {
     try { s.proc.stdio[3].write(line + '\n'); } catch (e) { this.log('control: ' + e.message); }
 };
 
+// 0.1.214: the player is gone (exit) before this returns: the ALSA device is free only then (a new player found it busy)
 PcmAudio.prototype.stopSession = async function () {
     const s = this.session;
     this.session = null;
     if (!s) return;
+    if (s.child) { try { s.child.kill('SIGKILL'); } catch (e) { /* already done */ } }
+    const gone = new Promise((res) => {
+        if (s.proc.exitCode !== null || s.proc.signalCode) return res();
+        s.proc.once('exit', () => res());
+        setTimeout(res, 3000);
+    });
     this.control(s, 'quit');
     try { s.proc.stdin.destroy(); } catch (e) { /* already closed */ }
+    await gone;
+    if (s.proc.exitCode === null && !s.proc.signalCode) { try { s.proc.kill('SIGKILL'); } catch (e) { /* gone */ } this.log('pcm: player did not quit in 3 s: killed'); }
 };
 
 PcmAudio.prototype.disconnect = async function (id) {
@@ -351,27 +373,27 @@ PcmAudio.prototype.disconnect = async function (id) {
     await this.routing(false);   // 0.1.204: the source is unavailable again once we let go
 };
 
+// 0.1.214: play() and replay() set the file at once (not when the start has run): a seek that comes next uses the new file
 PcmAudio.prototype.play = function (file) {
-    const p = this.startSession(file, 0).then(() => { this.file = file; });
+    this.file = file;
+    const p = this.startSession(file, 0);
     this.pending = p.catch(() => {});
     return p;
 };
 
-// 0.1.212: the next chunk is joined to the running stream, not restarted. A chunk in the session's list (the feed
-// runs on through the list, so it is there before its switch) is already going into the player: nothing to do.
-// A chunk outside the list (before the session start, or another folder) gets a new player, logged with the reason.
+// the next chunk of the playing session is in its list: the stream goes on, nothing restarts. Else a new player, with the reason logged.
 PcmAudio.prototype.replay = function (file) {
     const s = this.session;
     const name = path.basename(file);
     const inList = !!(s && s.list && s.list.some((c) => path.basename(c.path) === name));
     const sameDir = !!(s && path.dirname(file) === path.dirname(s.file));
+    this.file = file;
     if (inList && sameDir) {
         this.log('pcm: chunk ' + name + ' is in the running stream: joined, no restart');
-        this.file = file;
         return Promise.resolve();
     }
     this.log('pcm: new player for ' + name + ': ' + (!s ? 'no session' : !sameDir ? 'other folder' : 'not in the stream'));
-    const p = this.startSession(file, 0).then(() => { this.file = file; });
+    const p = this.startSession(file, 0);
     this.pending = p.catch(() => {});
     return p;
 };
@@ -392,11 +414,17 @@ const JOIN_TOLERANCE_MS = 1500;
 PcmAudio.prototype.seek = function (ms) {
     const file = this.file;
     if (!file) return Promise.resolve();
+    const want0 = Math.max(0, ms);
+    const q = this.queued;
+    if (q && q.file === file && Math.abs(q.startMs - want0) < JOIN_TOLERANCE_MS) {
+        this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(want0) + ' ms: the same start is already queued: no second player');
+        return q.promise;
+    }
     const s = this.session;
     if (s && s.sawTick && s.chunks && typeof s.lastMs === 'number' && path.dirname(file) === path.dirname(s.file)) {
         const c = s.chunks.find((x) => x.file === path.basename(file));
         if (c) {
-            const want = c.at + Math.max(0, ms);
+            const want = c.at + want0;
             if (Math.abs(want - s.lastMs) < JOIN_TOLERANCE_MS) {
                 this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(ms) + ' ms: the stream is there (stream ' + Math.round(s.lastMs) + ' ms, want ' + Math.round(want) + ' ms): no restart');
                 return Promise.resolve();
@@ -404,7 +432,7 @@ PcmAudio.prototype.seek = function (ms) {
             this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(ms) + ' ms: stream ' + Math.round(s.lastMs) + ' ms, want ' + Math.round(want) + ' ms: new player');
         }
     }
-    const p = this.startSession(file, Math.max(0, ms)).then(() => {});
+    const p = this.startSession(file, want0).then(() => {});
     this.pending = p.catch(() => {});
     return p;
 };
