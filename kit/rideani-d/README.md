@@ -2003,3 +2003,10 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.205(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 로그로 확인할 것: `someip: RoutingControlObserver from catalog`, `routing: description of ... from catalog`, `routing: source 287 available {...}`, `connection state [...]`에서 287이 CS_CONNECTED인지.
 - 확인 안 됨: 차에서 소리가 나는지. 설명 생성(IFConfigGenerator)이 이 서비스에서 실패하면 로그에 `none`과 `no description`이 남습니다.
+
+## 0.1.206: 카탈로그 설명 생성 오류 (oapgen이 `load`를 내보내지 않음)
+
+- 증상: 0.1.205 로그(`K48SZ5V9`)에서 `someip: MainApp ..., catalog db v0.1.0, require(...).load is not a function`. 카탈로그는 읽었지만 설명을 만들지 못해서 `RoutingControlObserver from none`, `lacks instance 1 hookSourceAvailablityStatusChange`로 끝났습니다. 그래서 PCM 소리는 여전히 나지 않았습니다(`no description ...`, 소스 287 CS_CONNECTING).
+- 원인: `anid.js`의 `someipGen()`은 `require(oapgen).load(...)`를 호출하는데, `oapgen.js`는 `main`만 내보냈습니다.
+- 바꾼 것: `oapgen.js`가 `load`도 내보냅니다(`module.exports = { main, load }`). 버전 0.1.206(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 차에서 로그로 확인할 것: `someip: RoutingControlObserver from catalog`, `routing: description of ... from catalog`, `routing: source 287 available {...}`, `connection state`에서 287이 CS_CONNECTED인지.
