@@ -2048,6 +2048,23 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
 
+## 0.1.220: PCM 소리 끊김 세 가지 (시작 무음, 재개 때 플레이어 두 번 시작, 청크 전환 때 재시작)
+
+- 로그: 58EQGU5Y, RV4XFS2J (PCM, 0.1.218). 시작 직후 큐 1.5초뒤 다음 청크를 기다려 약 2~3초 무음, 재개 때 `play` 후 `seek`로 플레이어 두 번 시작, 청크 1로 넘어갈 때 `joined` 직후 `seek`가 4.7초 차이로 새 플레이어를 띄움.
+- A (시작): `startSessionNow`가 다음 청크(2개)가 준비될 때까지 최대 8초 기다린 뒤 플레이어를 띄웁니다 (`waitFirstChunks`). 준비가 안 되면 로그 `start anyway`.
+- B (재개): 시작을 기다리는 중인 플레이어가 있으면 `seek`가 그 시작 위치만 바꿉니다. 새 플레이어를 띄우지 않습니다.
+- C (청크 전환): `replay`가 청크를 스트림에 이어 붙이면 `joined` 표시를 남기고, 바로 이어지는 청크 시작 `seek`(1.5초 이내)는 재시작하지 않습니다.
+- 검증: `test/sim_pcm_cuts.js` — 0.1.219(커밋 c0132a5 파일)에서는 A/B/C 모두 FAIL, 0.1.220에서는 모두 PASS. `test/test_pcm_scenario.js` 11/11 통과.
+- 주의: 시뮬레이션은 가짜 플레이어와 피더입니다. 실제 차에서 무음이 사라졌는지는 로그로 확인해야 합니다. 시작은 다음 청크를 기다리는 만큼 늦어집니다(최대 8초).
+- 버전 0.1.220(`anid.js` VERSION, `component.json`, `pcm_audio.js`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+
+## 0.1.219: PCM을 기본 소리 방식으로
+
+- 바꾼 것: `MGU_ANI_AUDIO`가 `mediaplayer`가 아니면 PCM(tidal-player over CarLife)을 씁니다. 기본값이 MediaPlayer에서 PCM으로 바뀌었습니다.
+- 되돌리기: `MGU_ANI_AUDIO=mediaplayer`로 MediaPlayer를 씁니다.
+- 주의: PCM 재생 중 청크 대기와 재개 때 재시작에서 생기는 끊김(0.1.218 로그 58EQGU5Y, RV4XFS2J)이 기본 경로에 그대로 남아 있습니다. 이 버전에서는 수정하지 않았습니다.
+- 버전 0.1.219(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+
 ## 0.1.218: 새 영상의 가져오기 시작 위치 (두 번째 영상이 청크 65/66을 먼저 받던 문제)
 
 - 증상: 두 번째 영상(lib-11)이 청크 0보다 먼저 청크 65/66을 받았습니다 (로그: `fetch from 1380003`).

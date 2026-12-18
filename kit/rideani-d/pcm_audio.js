@@ -12,7 +12,7 @@
  *
  * What the daemon sees is the MediaPlayer's shape: its `time` ({elapsed, total} in ms) and `state`
  * ('PLAYER_STATE_PLAY' / 'PLAYER_STATE_STOP') come from the player's ticks and end, so anid.js's chunk switch and
- * end handling run as before. The default stays 'mediaplayer'; this is taken with MGU_ANI_AUDIO=pcm.
+ * end handling run as before. 0.1.219: PCM is the default; MGU_ANI_AUDIO=mediaplayer takes the MediaPlayer backend.
  *
  * The claims of the other apps (tidal's car_audio.js, 0.8.x rules, folder /tmp/aurelm-287): each app that wants
  * the speakers writes <app>.json there with the time it started wanting them. Before connecting, 287 connections
@@ -236,14 +236,30 @@ function feedList(file, startMs, table) {
 // starts the player at file (from startMs into it), the chunks after it fed in order
 // 0.1.214: the starts run one after another: a second start (seek + replay at once) no longer spawns a second player
 PcmAudio.prototype.startSession = function (file, startMs) {
-    const q = { file: file, startMs: startMs || 0, promise: null };
-    const run = this.startChain.then(() => { if (this.queued === q) this.queued = null; return this.startSessionNow(file, startMs); });
+    const q = { file: file, startMs: startMs || 0, promise: null, started: false };
+    this.joined = null;   // 0.1.220: a chunk joined by replay() (seek() checks it)
+    const run = this.startChain.then(() => { q.started = true; if (this.queued === q) this.queued = null; return this.startSessionNow(file, q.startMs, q); });
     q.promise = run;
     this.queued = q;   // 0.1.214: the start that is waiting (seek() joins it when it is the same place)
     this.startChain = run.catch(() => {});
     return run;
 };
-PcmAudio.prototype.startSessionNow = async function (file, startMs) {
+// 0.1.220: the player waits for the next chunk too (its file, done): with only one chunk queued (1.5 s) the sound stopped
+// at the chunk's end until the next one was fed (58EQGU5Y, RV4XFS2J). q.startMs is read after the wait: a seek may have moved it.
+PcmAudio.prototype.chunkReady = function (p) {
+    const name = path.basename(p);
+    const row = Array.isArray(this.chunkTable) ? this.chunkTable.find((k) => k && k.file === name) : null;
+    return fs.existsSync(p) && (!row || row.done !== false);
+};
+PcmAudio.prototype.waitFirstChunks = async function (file, n, maxMs) {
+    const need = feedList(file, 0, this.chunkTable).list.slice(0, n);
+    const end = Date.now() + maxMs;
+    while (!need.every((c) => this.chunkReady(c.path)) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+    if (!need.every((c) => this.chunkReady(c.path))) this.log('pcm: start anyway: the next chunk is not there after ' + maxMs + ' ms');
+};
+PcmAudio.prototype.startSessionNow = async function (file, startMs, q) {
+    await this.waitFirstChunks(file, 2, 8000);
+    if (q) startMs = q.startMs;
     await this.stopSession();   // one player at a time
     if (this.connId === null) await this.connect();
     const gen = ++this.gen;
@@ -390,6 +406,7 @@ PcmAudio.prototype.replay = function (file) {
     this.file = file;
     if (inList && sameDir) {
         this.log('pcm: chunk ' + name + ' is in the running stream: joined, no restart');
+        this.joined = { file: name };   // 0.1.220: seek() to this chunk's start does not restart the stream
         return Promise.resolve();
     }
     this.log('pcm: new player for ' + name + ': ' + (!s ? 'no session' : !sameDir ? 'other folder' : 'not in the stream'));
@@ -416,6 +433,17 @@ PcmAudio.prototype.seek = function (ms) {
     if (!file) return Promise.resolve();
     const want0 = Math.max(0, ms);
     const q = this.queued;
+    const jn = this.joined;
+    this.joined = null;
+    if (q && !q.started && q.file === file) {   // 0.1.220: the start not begun yet takes this place: no second player
+        q.startMs = want0;
+        this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(want0) + ' ms: the start not begun yet takes it: no second player');
+        return q.promise;
+    }
+    if (jn && jn.file === path.basename(file) && want0 <= JOIN_TOLERANCE_MS && this.session) {   // 0.1.220: a joined chunk's start
+        this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(want0) + ' ms: the joined chunk start is in the stream: no restart');
+        return Promise.resolve();
+    }
     if (q && q.file === file && Math.abs(q.startMs - want0) < JOIN_TOLERANCE_MS) {
         this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(want0) + ' ms: the same start is already queued: no second player');
         return q.promise;
