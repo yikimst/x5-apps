@@ -214,15 +214,22 @@ PcmAudio.prototype.startWatch = function () {
 PcmAudio.prototype.stopWatch = function () { if (this.watch) { clearInterval(this.watch); this.watch = null; } };
 
 // the chunk list to feed: the folder's index.json from the file on (a chunk), else the file alone
-function feedList(file, startMs) {
+// 0.1.210: the chunk lengths come from the daemon's own table (the library's chunks, passed in as table: file, start_ms,
+// dur_ms) first, then from audio/index.json; a chunk with no length is logged (its clock would never reach the daemon).
+function feedList(file, startMs, table) {
     const dir = path.dirname(file), base = path.basename(file);
     let ix = null;
     try { ix = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')); } catch (e) { ix = null; }
-    if (!Array.isArray(ix)) return { list: [{ path: file, start: 0, dur: 0 }], first: 0 };
-    const at = ix.findIndex((c) => c && c.file === base);
-    if (at < 0) return { list: [{ path: file, start: 0, dur: 0 }], first: 0 };
-    const list = ix.slice(at).map((c) => ({ path: path.join(dir, c.file), start: c.start_ms || 0, dur: c.dur_ms || 0 }));
-    return { list, first: at, startMs: startMs };
+    const tab = Array.isArray(table) && table.length ? table : (Array.isArray(ix) ? ix : null);
+    if (!tab) return { list: [{ path: file, start: 0, dur: 0 }], first: 0, note: 'no index' };
+    const at = tab.findIndex((c) => c && c.file === base);
+    if (at < 0) return { list: [{ path: file, start: 0, dur: 0 }], first: 0, note: 'file not in the table (' + tab.length + ' entries)' };
+    const list = tab.slice(at).map((c) => {
+        const own = Array.isArray(ix) ? ix.find((x) => x && x.file === c.file) : null;
+        const d = Number(c.dur_ms) || (own && Number(own.dur_ms)) || 0;
+        return { path: path.join(dir, c.file), start: Number(c.start_ms) || 0, dur: d };
+    });
+    return { list, first: at, startMs: startMs, note: 'table ' + (table && table.length ? 'daemon' : 'index.json') };
 }
 
 // starts the player at file (from startMs into it), the chunks after it fed in order
@@ -230,7 +237,8 @@ PcmAudio.prototype.startSession = async function (file, startMs) {
     await this.stopSession();   // one player at a time
     if (this.connId === null) await this.connect();
     const gen = ++this.gen;
-    const { list } = feedList(file, startMs);
+    const { list, note } = feedList(file, startMs, this.chunkTable);
+    this.log('pcm: chunk lengths from ' + (note || '?') + ': ' + list.slice(0, 3).map((c) => path.basename(c.path) + ' ' + c.dur + ' ms').join(', '));
     const env = Object.assign({}, process.env, {
         MGU_AUDIO: 'alsa:' + ALSA,
         MGU_RUN_AS: this.opts.pcmRunAs || 'nobody',

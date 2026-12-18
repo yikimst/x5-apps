@@ -2037,3 +2037,13 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
   - `clock out #n: elapsed ..., child ...`: anidec로 `clock`을 보낼 때 1번째와 20번째.
 - 재생 로직은 바꾸지 않았습니다. 버전 0.1.209(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 이 로그를 보고 확인할 것: `tick #1`이 찍히는지, `tick in #1`이 찍히는지, `tick dropped`에 어떤 이유가 나오는지, `clock out #1`이 찍히는지.
+
+## 0.1.210: PCM 화면이 멈추던 원인 (청크 길이가 0이라 시계가 데몬으로 가지 않음)
+
+- 로그 `MG9YU7PE`(0.1.209): 틱은 도착합니다(`pcm: tick #1 pos 0.459 s`, 재생 중 계속). 그런데 `pcm: tick not sent to the daemon: no chunk (or dur <= 1)`이 계속 찍혔고, `chunk at 0 dur 0`이었습니다. 청크 길이가 0이면 `emitTime()`을 부르지 않으므로 데몬은 시계를 받지 못하고, 화면은 첫 프레임에서 멈춥니다.
+- 원인: `pcm_audio.js` `feedList()`가 청크 길이를 `audio/index.json`에서만 읽었는데, 그 파일을 찾지 못하거나 파일 이름이 맞지 않으면 길이를 0으로 남겼습니다. 데몬은 같은 청크 길이를 `chunks.json` 표(`this.cur.chunks`, `start_ms`, `dur_ms`)로 이미 알고 있습니다.
+- 바꾼 것:
+  - `anid.js` `startAudio()`: PCM 백엔드에 라이브러리 청크 표(`this.cur.chunks`)를 넘깁니다.
+  - `pcm_audio.js` `feedList()`: 길이는 데몬 표를 먼저 쓰고, 없으면 `index.json`을 씁니다. 로그 `pcm: chunk lengths from daemon|index.json: ...`에 어느 쪽을 썼는지 남습니다.
+- 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
+- 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
