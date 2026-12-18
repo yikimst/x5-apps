@@ -1,5 +1,12 @@
 # Lane Change Alert (`lane_change_alert`) 0.1.71 - 진단용
 
+## 0.1.140: 사이드카 경고 신호를 받는 즉시 gong 판단 (폴링 없이)
+
+- 사이드카는 경고가 바뀌면 이벤트 소켓으로 상태 줄을 바로 보냅니다. 앱은 그 줄을 받아 경고 래치를 걸었지만, gong 판단은 1초마다 도는 `setInterval`에서만 했습니다. 그래서 검출부터 gong까지 최대 1초 늦을 수 있었습니다.
+- 바꾼 것: 판단 본문을 `gongRule()` 함수로 뺐습니다. 상태 줄이 올 때마다 바로 부릅니다.
+- 동작: 경고 상태 줄(warn 1)을 받으면 바로 gong을 걸고, 그때부터 1초 루프(`startWarnLoop`)를 돌립니다. 루프는 gong이 꺼지면(`stopWarnLoop`) 멈춥니다. 경고가 없을 때는 아무 타이머도 돌지 않습니다. set/speed/stalk 입력이 바뀔 때도 바로 판단합니다.
+- 버전 0.1.140 (`app.json`). 차에서 확인할 것: `sidecar status` 줄과 `requestGong #n`이 같은 초 안에 찍히는지.
+
 ## 버전 규칙 (매 커밋)
 
 - 소스를 고치면 버전을 올립니다. 소스 쪽 버전 표기(예: `anid.js`의 VERSION, `source.py` 독스트링)와 `component.json`(또는 `app.json`, `VERSION`)의 version을 **같은 값으로 같이** 올립니다. 하나만 올리면 안 됩니다.

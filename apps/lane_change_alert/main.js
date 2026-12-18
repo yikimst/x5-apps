@@ -569,6 +569,7 @@ mgu.run({
             sendSidecarLine('set\t' + (receive ? 1 : 0) + '\t' + side + '\n');
             // the car speed (km/h, one decimal) for the sidecar's motion check; na when unknown (0.1.74)
             sendSidecarLine('speed\t' + (speedKmh === null ? 'na' : speedKmh.toFixed(1)) + '\n');
+            gongRule();   // 0.1.140: a change of the detection inputs is judged at once
         }
 
         // ----- lane-camera-sidecar warning (0.1.79: pushed, not polled). The sidecar's event socket sends each status
@@ -634,7 +635,13 @@ mgu.run({
                 if (key !== lastStatusKey) { lastStatusKey = key; fileLog('sidecar status: ' + trim(line, 300)); }
                 sidecarSeen = { at: Date.now(), f: f.length >= 9 ? f : null };
                 // 0.1.123: a warn 1 rings the gong for at least 1 s, even if the sidecar drops it sooner
-                if (f.length >= 9 && f[8] === '1') warnLatchUntil = Date.now() + WARN_LATCH_MS;
+                // 0.1.140: the sidecar's warn goes straight to the gong; the latch ends by a one-shot timer (no poll)
+                // 0.1.140: a warn starts the gong at once, and the 1 s loop runs only while there is a warn (or its latch)
+                if (f.length >= 9 && f[8] === '1') {
+                    warnLatchUntil = Date.now() + WARN_LATCH_MS;
+                    startWarnLoop();
+                }
+                gongRule();
             } else if (line.startsWith('log\t')) {
                 sidecarLines.push(line.slice(4));
                 if (sidecarLines.length > LOG_KEEP) sidecarLines.splice(0, sidecarLines.length - LOG_KEEP);
@@ -732,7 +739,12 @@ mgu.run({
                 duration: 'INTERMITTENT', type: gongType(), distance: 0, angle: 0 });
         }
         let gongRuleSeen = '';
-        setInterval(() => {   // 0.1.119: the gong rule (see gongOn above)
+        let warnLoop = null;   // 0.1.140: the 1 s loop of the gong rule; it runs only from a warn until the gong is off
+        function startWarnLoop() { if (!warnLoop) warnLoop = setInterval(gongRule, 1000); }
+        function stopWarnLoop() { if (warnLoop) { clearInterval(warnLoop); warnLoop = null; } }
+        // 0.1.140: the gong rule runs at once on each sidecar status line (onSidecarLine) and on each change of the set/speed/stalk
+        //          inputs (sendSidecar). A warn also starts a 1 s loop that runs only while the gong is on (or its latch), then stops.
+        function gongRule() {
             const on = detectionOn();
             // 0.1.121: the rule's inputs go to the drive log when they change (diagnosis of "no requestGong")
             const ruleState = 'detection ' + (on ? 'on' : 'off') + ', warn ' + (sidecarWarn() ? 1 : 0) +
@@ -753,7 +765,8 @@ mgu.run({
                 fileLog('gong off: detection ' + (on ? 'on' : 'off') + ', warn ' + (sidecarWarn() ? 1 : 0) + ': stopGong sent');
                 sendGong('sidecar stopGong', 'stopGong', { identifier: GONG_IDENTIFIER, handle: GONG_HANDLE });
             }
-        }, 1000);
+            if (!gongOn) stopWarnLoop();
+        }
         Promise.resolve(ctx.signals.watch(SIG_VEH, INST, { statusCarSpeed2: (v) => {
             const s = (Array.isArray(v) ? v[0] : v) || {};
             const c = s.speedVehicleCentreOfGravity;
