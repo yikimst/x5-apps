@@ -2048,6 +2048,14 @@ The MP4 Range requests (animp4) now go through `mp4get.js`, a Node https helper,
 - 버전 0.1.210(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다.
 - 차에서 확인할 것: `pcm: chunk lengths from table daemon: 000000.m4a 20020 ms`, `tick #20`과 `pcm: tick ... dur 20020`(이전의 `no chunk` 줄이 없어야 함), `clock out #1`, 화면이 움직이는지.
 
+## 0.1.213: 청크 전환에서 seek()가 플레이어를 다시 띄우던 문제
+
+- 원인 (코드 근거): `anid.js` `switchToChunk()`는 청크가 바뀔 때 `audio.replay()` 뒤에 `audio.seek(청크 안 위치)`를 또 부릅니다. `PcmAudio.seek()`는 항상 새 플레이어를 띄워서, 0.1.212의 `replay()` 이어 넣기만으로는 막히지 않았습니다. 로그의 `control: quit` + `starting at 0.022 s`가 이 seek입니다.
+- 바꾼 것: `pcm_audio.js` `seek()`: 같은 폴더의 세션이 돌고 있고, 목표 위치가 스트림의 현재 위치와 1.5 s 안이면 재시작하지 않습니다. 틱마다 `s.lastMs`를 갱신합니다. 진짜 되감기(다른 위치)는 그대로 새 플레이어입니다.
+- 로그 추가: `pcm: seek to ... : the stream is there ... no restart` / `... new player`.
+- 버전 0.1.213(`anid.js` VERSION, `component.json`). BUILT는 그대로입니다. 커밋은 하지 않았습니다.
+- 차에서 확인할 것: 청크 경계에서 `control: quit`/`starting at`이 없고 `the stream is there` 줄이 나오는지. 되감기는 여전히 새 플레이어(의도된 것)입니다.
+
 ## 0.1.212: PCM 청크 전환에서 플레이어를 다시 띄우지 않음 (이어 넣기)
 
 - 로그 `XJNBV333`(0.1.210): 청크 경계(예: 18:06:46)와 되감기·재개 때마다 `control: quit` 후 `starting at 0.0xx s`, `playing: 1.6 s queued`가 나서 1.5~2 s 공백이 생겼습니다.

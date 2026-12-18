@@ -307,6 +307,7 @@ PcmAudio.prototype.onLine = function (s, line) {
         this.log('pcm: open event, duration ' + s.duration + ' ms');
     } else if (ev.ev === 'tick') {
         const sessionMs = (s.startMs || 0) + (ev.pos || 0) * 1000;
+        s.lastMs = sessionMs;
         if (!s.sawTick) { s.sawTick = true; this.log('pcm: first tick pos ' + ev.pos + ' s, session ' + sessionMs + ' ms: PLAYER_STATE_PLAY'); this.emitState('PLAYER_STATE_PLAY'); }
         // the chunk the clock is in: its own clock (from 0) is what the daemon reads as elapsed
         let cur = s.chunks && s.chunks.length ? s.chunks[0] : null;
@@ -384,9 +385,25 @@ PcmAudio.prototype.button = function (b) {
 };
 
 // a seek inside the playing file: a new player at that place (the chunk that holds it is found by the daemon's ms)
+// 0.1.213: the daemon's chunk switch calls replay() and then seek() to the chunk's start. When the running stream is
+// already at that place (within 1.5 s: the chunk is joined in the stream), seek() changes nothing: no player restart.
+// A real seek (another place) still starts a new player.
+const JOIN_TOLERANCE_MS = 1500;
 PcmAudio.prototype.seek = function (ms) {
     const file = this.file;
     if (!file) return Promise.resolve();
+    const s = this.session;
+    if (s && s.sawTick && s.chunks && typeof s.lastMs === 'number' && path.dirname(file) === path.dirname(s.file)) {
+        const c = s.chunks.find((x) => x.file === path.basename(file));
+        if (c) {
+            const want = c.at + Math.max(0, ms);
+            if (Math.abs(want - s.lastMs) < JOIN_TOLERANCE_MS) {
+                this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(ms) + ' ms: the stream is there (stream ' + Math.round(s.lastMs) + ' ms, want ' + Math.round(want) + ' ms): no restart');
+                return Promise.resolve();
+            }
+            this.log('pcm: seek to ' + path.basename(file) + ' ' + Math.round(ms) + ' ms: stream ' + Math.round(s.lastMs) + ' ms, want ' + Math.round(want) + ' ms: new player');
+        }
+    }
     const p = this.startSession(file, Math.max(0, ms)).then(() => {});
     this.pending = p.catch(() => {});
     return p;
