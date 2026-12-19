@@ -80,6 +80,13 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.35: 신호 라이브러리를 kit 안으로 (라이드에니와 같은 배치)
+
+- 원인: 데몬이 `/var/opt/mgu-runtime/current/signals.js`를 고정 경로로 불러와서, 차에 그 파일이 없으면 시작하자마자 죽었습니다(재시작 반복).
+- 고침: 라이드에니의 `runtime/signals.js` 사본을 `runtime/signals.js`로 넣었습니다. `app.json`과 같은 폴더라서 라이드에니와 상대 위치가 같습니다. 데몬은 `path.join(__dirname, 'runtime', 'signals.js')`를 씁니다(`LANE_CAMERA_CONTROL_SIGNALS`로 덮어쓸 수 있음).
+- `component.json`: `runtime/signals.js`를 설치 파일에 추가했습니다.
+- 확인: 아래 시뮬레이션 결과. 차에서 데몬이 계속 살아 있는지와 SOME/IP 구독은 아직 확인하지 못했습니다.
+
 ## 0.1.34: UI 소켓을 사이드카처럼 systemd 소켓 활성화로 받음
 
 - 원인: 데몬(root)이 소켓을 직접 만들면 소켓 그룹이 root입니다. UI 앱(tm_oap_app)이 연결하지 못했습니다. 사이드카는 `lane-camera-sidecar.socket`의 `SocketGroup=tm_oap_app`으로 systemd가 소켓을 만들어 넘겼습니다.

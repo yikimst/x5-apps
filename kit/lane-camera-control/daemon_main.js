@@ -10,7 +10,8 @@ const { createDaemon } = require('./daemon.js');
 const SOCK = process.env.LANE_CAMERA_CONTROL_SOCK || '/run/lane-camera-control/ui.sock';
 const STATE = process.env.LANE_CAMERA_CONTROL_STATE || '/var/opt/lane-camera-control/state';
 const MODEL_ROOT = process.env.LANE_CAMERA_CONTROL_MODEL_ROOT || '/var/opt/lane-camera-control/current/lane-camera-control';
-const SIGNALS_LIB = process.env.LANE_CAMERA_CONTROL_SIGNALS || '/var/opt/mgu-runtime/current/signals.js';
+// 0.1.35: the signal library is the kit's own runtime/signals.js (the same copy RideAni uses), not the car's mgu-runtime.
+const SIGNALS_LIB = process.env.LANE_CAMERA_CONTROL_SIGNALS || path.join(__dirname, 'runtime', 'signals.js');
 
 // 0.1.33: the same lines also go to a file the UI app reads for "Send logs to the developer" (kept even when the daemon
 // is down). /run/lane-camera-control is the unit's RuntimeDirectory (0755), so the file is readable by the UI app.

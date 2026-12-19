@@ -9,7 +9,7 @@ const store = require('./settings_store.js');
 const { readSettings, readChange, KEYS } = require('./settings.js');
 const { watchSleep } = require('./sleep_watch.js');
 const RING_MAX = 400;   // 0.1.28: the recent log lines kept for the developer log (the UI app sends them)
-const VERSION = '0.1.34';
+const VERSION = '0.1.35';
 
 // the one-shot settings: applied on each time they come as true, then stored as false
 const ONE_SHOT = ['clearModel', 'resetStatus'];
