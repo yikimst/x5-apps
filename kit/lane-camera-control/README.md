@@ -80,6 +80,12 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.38: someip 로드 실패 이유를 로그에
+
+- 0.1.37 차 로그: `someip configs: 8 written`은 성공. 그 뒤 `start failed: someip native module not available`. 로드 에러를 버리고 있어서 원인을 알 수 없었습니다.
+- 고침: `runtime/signals.js`가 로드 에러 메시지를 남기고, 어댑터가 시작할 때 `someip load failed: ...`로 로그에 씁니다. 원인이 ABI(`Module did not self-register`, `was compiled against a different Node.js version`)인지, 경로인지, 다른 라이브러리인지 로그로 구분합니다.
+- 자식 프로세스 방식은 이 로그를 보고 결정합니다.
+
 ## 0.1.37: 신호 설정(someipInterfaces)을 카탈로그에서 생성
 
 - 라이드에니 데몬과 같은 방식: 시작할 때 `/etc/oap/someip/someip-interfaces.json`(`LANE_CAMERA_CONTROL_CATALOG`로 덮어쓸 수 있음)에서 `someip_gen.js`가 앱 `app.json`의 `signals`를 읽어 인터페이스별 설정을 만듭니다. 규칙은 `kit/tools/build.py`의 `manifest_for()`와 같습니다. 생성기는 `oapgen.js`(라이드에니와 같은 파일)가 펌웨어에서 `IFConfigGenerator`를 불러옵니다.

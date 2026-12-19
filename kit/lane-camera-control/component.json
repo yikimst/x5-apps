@@ -1,7 +1,7 @@
 {
   "id": "lane-camera-control",
   "kind": "tool",
-  "version": "0.1.37",
+  "version": "0.1.38",
   "license": "GPL-3.0-or-later",
   "title": "Lane control",
   "description": "Car-side control for the lane change alert: receives the turn signal, the car speed and the lane data, sends the sidecar its check request, and asks the car for the warning gong. The camera work (AVB input, decode, inference) is in the native addon; the sidecar process is not used.",

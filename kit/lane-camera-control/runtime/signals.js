@@ -20,7 +20,9 @@ const path = require('path');
 let someip = null;
 try { someip = require('someip'); } catch (e) { /* not on the module path */ }
 // 0.1.36: the car's SOME/IP binding is /usr/lib/someip.node (the same one RideAni's daemon loads)
-if (!someip) { try { someip = require(process.env.LANE_CAMERA_CONTROL_SOMEIP || '/usr/lib/someip.node'); } catch (e) { /* host preview */ } }
+// 0.1.38: the load error is kept, so the daemon's log says why the binding is missing (ABI, path, or a library it needs)
+let someipLoadError = null;
+if (!someip) { try { someip = require(process.env.LANE_CAMERA_CONTROL_SOMEIP || '/usr/lib/someip.node'); } catch (e) { someipLoadError = String(e && e.message || e).slice(0, 300); } }
 
 const APP_ROOT = path.resolve(__dirname, '..', '..', '..');
 const DIRS = [path.join(APP_ROOT, 'someipInterfaces'), path.join(__dirname, '..', '..', 'someipdefs')];
@@ -118,4 +120,4 @@ function onAvailable(p, fn) {
         .then(() => { if (p.isAvailable && p.isAvailable()) fn(true); });
 }
 
-module.exports = { watch, proxy, call, set, on, onAvailable, loadConfig, hasNative: () => !!someip };
+module.exports = { watch, proxy, call, set, on, onAvailable, loadConfig, hasNative: () => !!someip, someipLoadError: () => someipLoadError };
