@@ -494,3 +494,61 @@ FusedSensorDetectionData(objects), DAADataServer의 ObjectListMerged와 ObjectAs
 ## 0.1.135
 
 - 버전을 다시 올렸습니다(버전 규칙 확인). 코드 변경 없음.
+
+## 0.1.145: 설정 항목 이름을 라이드에니와 맞춤
+
+- 설정의 "개발자에게 로그 보내기" 항목 이름을 "Send logs to the developer (On sends, then Off; the code shows on the Log page)"로 바꿨습니다 (라이드에니의 버튼 이름과 같은 말).
+- 앱 `APP_VERSION`은 0.1.145입니다.
+
+## 0.1.144: 개발자 로그를 UI 앱이 보냅니다 (인터넷과 DNS는 라이드에니 방식)
+
+- `app.json`에 `"internet": true`를 넣었습니다. 빌드가 `mguInternet`을 넣고, 설치 도구가 앱을 uplink 허용 목록에 넣습니다 (`traffic_guidance`와 같은 방식).
+- `dev_log.js`: 보고서 만들기, 가리기, `POST {서버}/v1/report` (헤더 `X-Api-Token`), 응답 해석. 라이드에니와 같은 요청과 같은 응답(200+id, 410 closed, 429 busy, 그 밖 failed)입니다.
+- DNS: uplink 임대 파일 `/run/mgu-uplink/lease.json`의 `dns` 서버로 조회합니다 (`traffic_guidance`의 `httpsGet`과 같은 방식, 라이드에니 데몬의 `uplinkLookup`과 같은 파일). 임대가 없으면 시스템 리졸버입니다.
+- 흐름: 설정의 "Send the log to the developer"를 On으로 바꾸면 데몬에 요청하고, 데몬이 최근 로그를 돌려주면 이 앱이 Log 줄과 함께 보고서를 보냅니다. 응답 코드 또는 이유(closed, busy, failed, offline)를 Log 페이지에 씁니다.
+- 서버와 토큰: `main.js`의 `LOG_SERVER`, `LOG_TOKEN` (라이드에니 `library.js`의 BUILT_IN과 같은 값). 토큰이 앱 코드에 들어갑니다.
+- 시뮬레이션 `test/sim_report.js` (21개 점검, 가짜 릴레이 상대).
+
+## 0.1.143: 개발자 로그 보내기
+
+- 설정에 "Send the log to the developer" 원샷 항목을 추가했습니다. On으로 바꾸면 데몬에 보내고 Off로 되돌립니다 (`clearModel`과 같은 방식).
+- 데몬이 최근 로그와 사이드카 상태를 가리고(토큰, 쿠키, 이메일, URL은 호스트만), 라이드에니와 같은 서버로 `POST /v1/report`를 보냅니다. 응답의 코드를 Log 페이지에 보여줍니다. 실패하면 이유(closed, busy, failed, offline, off)를 보여줍니다.
+- 보고서에는 이 앱의 최근 로그(화면 Log 페이지의 줄, 최대 400줄)가 함께 갑니다. 앱의 `APP_VERSION`은 0.1.143입니다.
+
+## 0.1.142: 데몬 설정 우선
+
+- 연결할 때 보내는 스냅샷으로 데몬의 저장된 설정을 덮어쓰지 않습니다. 데몬이 돌려보내는 `settings`를 받아 화면에 반영하고, 그 반영은 다시 데몬으로 보내지 않습니다.
+- 설정 변경은 `set`으로 한 항목씩 보냅니다.
+- 종단 점검 `test/sim_ui_daemon_e2e.js`에 재연결 후 데몬 설정이 유지되는 점검을 추가했습니다.
+
+## 0.1.141: 디코더 선택 설정 제거 (H/W GPU만 사용)
+
+- 설정 "H/W GPU decoder (Off: software FFmpeg)"를 없앴습니다. `app.json`의 설정 목록과 `main.js`의 설정 키(`hwDecoder`)에서 뺐습니다.
+- 디코더는 항상 GPU(Intel Media SDK)입니다. 데몬(`lane-control` 0.1.23)과 사이드카(0.1.109)의 기본값도 GPU입니다.
+- 테스트 스모크에서도 `hwDecoder`를 뺐습니다.
+
+## 0.1.140: 킷 버전 맞춤 (lane-control 0.1.22, lane-camera-sidecar 0.1.108)
+
+- 이 앱이 쓰는 킷이 바뀌었습니다. 앱 코드는 그대로입니다.
+  - `kit/lane-control`: 데몬을 jap-node22(Node 22)로 실행하고, 차량용 addon을 Docker에서 빌드하는 `build.sh`를 만들었습니다. 0.1.22.
+  - `kit/lane-camera-sidecar`: `YoloPairWorker::request_stop()`(워커 정지 요청)을 추가했습니다. 사이드카의 동작은 그대로입니다. 0.1.108.
+- 차량용 addon(`build/lane_native.node`)은 WSL에서 `build.sh`로 만들어 커밋해야 합니다. 이 절의 버전은 그 빌드를 기다리지 않고 올렸습니다.
+
+## 0.1.139: 데몬 소켓 경로를 /run/lane-control/ui.sock으로
+- 데몬의 UI 소켓이 `/run/lane-control/ui.sock`입니다 (rideani-d와 같은 RuntimeDirectory 방식). 코드 다른 변경 없음.
+
+## 0.1.138: 차량 신호를 읽지 않고 데몬 상태를 그림
+- UI 앱은 차량 신호를 구독하지 않고, 사이드카 소켓에 직접 연결하지도 않습니다. 데몬 (kit/lane-control)과의 유닉스 소켓 (`/dev/shm/lane-control/ui.sock`, `daemon_link.js`) 하나만 씁니다.
+- 연결되면 설정 전체를 `snapshot`으로 보내고, 설정이 바뀔 때마다 `set`으로 한 항목씩 보냅니다. 소켓이 끊기면 재시도하고, 끊긴 동안에는 보내지 않습니다 (복귀 때 snapshot이 전부 다시 보냄).
+- Status 화면: 데몬 연결, 검사 (receive), 턴 방향, 속도, 사이드카 상태, 분석, 디코더와 모델, AVI link (상태와 오류), gong 통계와 사유, 자동차 gong 상태.
+- Log 화면: 데몬의 log 줄 (최대 400줄, 최신이 위). Clear log는 화면의 줄만 지웁니다.
+- Lane Warning 화면: 데몬 상태의 `lever`와 `lanes`로 그림.
+- 빠진 것: Test gong 버튼, 드라이브 로그, Live 페이지들, 진단 신호 목록, 사이드카 직접 제어 (데몬이 함).
+- `app.json`: signals는 비움. 버튼은 Clear log, Settings.
+- 테스트: `test/sim_daemon_link.js` (소켓 연결 끊김, 재시도, 송신 제한). 스모크 테스트 (`test/smoke_ui.js`, 가짜 MGU 모듈과 가짜 데몬 소켓)에서 상태 표시, snapshot과 set 전송, Log와 Lane Warning 그리기를 확인. 통과.
+- 확인되지 않음: MGU 런타임에서의 실제 화면 (렌더러 API는 기존 코드 그대로 씀), `daemon_link.js`가 앱 패키지에 들어가는지, 데몬을 `/dev/shm/lane-control/ui.sock`로 띄우는 시작 방법 (systemd는 건드리지 않기로 해서 미정).
+
+## 0.1.137
+- 상태 화면의 카메라 행을 AVI 연결 상태로 바꿨습니다 (na, err, wait, ok, lost).
+- 드라이브 레코더 (mgu-driverec-rx) 상태 읽기 (`pollDrRx`)를 뺐습니다.
+- 아직 UI는 사이드카에서 값을 읽습니다. 데몬의 `camera` 값으로 바꾸는 것은 UI 정리 때 합니다.

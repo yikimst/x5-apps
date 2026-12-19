@@ -9,6 +9,8 @@
 // 0.1.44: --bench-live N: the workers decode and infer on the live rolling stream as if a request were on, N samples
 // per pair, print the statistics and exit (benchmark on the unit; no UI needed).
 // 0.1.43: per-sample decode and inference timing printed to stderr every 50 samples (avg and max per window); removed in 0.1.97.
+// 0.1.107: SIGTERM / SIGINT (systemd stop, suspend) end the main loop; the AVB receiver is stopped with a 1 s bound
+// (shutdown_stop.h) and the process exits at once. The service's TimeoutStopSec is 3 s.
 // lane-camera-sidecar 0.1.42: threads get a 1 MB stack by default (was 8 MB); with the page lock the stacks were resident in full.
 // 0.1.41: the default model folder is found next to the executable (the unit starts in / and found no model).
 // 0.1.40: the decoded picture and the detector's input and output buffers are reused (no allocation per sample).
@@ -45,6 +47,7 @@
 
 #include "au_stream.h"
 #include "avb_source.h"
+#include "shutdown_stop.h"
 #include "detect_inferencer.h"
 #include "frame_decoder.h"
 #include "input_state.h"
@@ -258,6 +261,21 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
 
 }  // namespace
 
+// 0.1.107: the stop request. The handler only sets the flag (the one thing a signal handler may do here); the main loop
+// checks it at least every 200 ms (its pop timeout) and then stops the AVB receiver with a bound.
+static std::atomic<bool> g_stop{false};
+static void on_stop_signal(int) { g_stop.store(true); }
+static const int kStopWaitMs = 1000;   // the AVB stop may take this long; the service allows 3 s in all
+
+// 0.1.107: the stop path: the AVB receiver is stopped for at most kStopWaitMs, then the process ends with _Exit (no
+// static destructors, and no waiting for the detached worker and server threads). A stop that did not finish is logged.
+[[noreturn]] static void stop_and_exit(AvbSource &avb) {
+    const bool released = shutdown_stop::stop_bounded([&avb]() { avb.stop(); }, kStopWaitMs);
+    std::fprintf(stderr, "stop: AVB receiver %s, exiting\n", released ? "released" : "NOT released within 1 s");
+    std::fflush(stderr);
+    std::_Exit(0);
+}
+
 int main(int argc, char **argv) {
     // 0.1.47: the log and status times are America/Los_Angeles (the unit's clock zone is UTC). The POSIX rule has the US
     // daylight saving dates (second Sunday of March to first Sunday of November), so no zoneinfo file is needed.
@@ -319,6 +337,8 @@ int main(int argc, char **argv) {
     log_tap().set_listener([](const std::string &l) { event_send("log\t" + l + "\n", 1); });   // 0.1.71: the log channel
     // a write to a closed client must return EPIPE, not kill the process
     std::signal(SIGPIPE, SIG_IGN);
+    std::signal(SIGTERM, on_stop_signal);   // 0.1.107
+    std::signal(SIGINT, on_stop_signal);
 
     InputState input;
     StatusNotifier notifier(input);
@@ -527,6 +547,7 @@ int main(int argc, char **argv) {
     double last_log_s = -1.0;
     bool last_warn = false;
     for (;;) {
+        if (g_stop.load()) break;   // 0.1.107
         SampleResult r;
         if (!results.pop(r, 200)) continue;
         judge.add(r);
@@ -552,4 +573,5 @@ int main(int argc, char **argv) {
                          r.side == Blinker::Left ? "left" : (r.side == Blinker::Right ? "right" : "none"));
         }
     }
+    stop_and_exit(avb);   // 0.1.107
 }

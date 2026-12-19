@@ -1,0 +1,241 @@
+# lane-control
+
+버전: 0.1.29
+BUILT: 2026-12-18
+
+## 목적
+차량 통신과 경고음 판단을 Node 데몬으로 옮깁니다. 카메라 입력, 디코딩, 추론은 `lane-camera-sidecar`(C++)가 그대로 맡습니다.
+
+## 0.1.0 (이번 단계)
+- `gong_rule.js`: 경고음 규칙만 있는 순수 로직. 앱 `lane_change_alert`의 규칙(턴 홀드 3 s, 차선 0.4, 속도/차선 게이트, 경고 래치 1 s, 1 s 주기)과 같은 결정을 냅니다.
+- `config.json`: `GONG_LOCATION`, `GONG_IDENTIFIER`, `GONG_HANDLE`. 차에서 설정하는 값이며 현재 0, 0, 1입니다.
+- `test/sim_gong_rule.js`: 9개 시나리오(A~I), 시각별 requestGong/stopGong 기대값을 규칙에서 직접 계산해 비교합니다.
+- `lane_control.js` (0.1.1): 차 신호 구독과 판단 조립. `signals`와 `sidecar`를 밖에서 받습니다.
+  - 구독: Vehicle2 `statusCarSpeed2`, Light `IndicatorSteeringColumn`, Lanes `LanesDetection`, 경고음 `IGPCommand`
+  - 사이드카: `set\t<0|1>\t<side>`는 바뀔 때만, `speed\t<km/h>`는 0.5 s마다 보냅니다.
+  - 사이드카 `status` 줄의 8번 필드(warn)로 경고 래치를 겁니다.
+  - 경고음: `requestGong`(INTERMITTENT), `stopGong`을 같은 인자로 보냅니다.
+- 아직 없음: 실제 SOME/IP 연결(`someip` 애드온 경로), 실제 사이드카 소켓 클라이언트(cmd.sock/event.sock), 프로세스 시작(systemd). 다음 버전에서 추가합니다.
+
+## 0.1.2: 신호가 바뀔 때만 처리 (주기 폴링 없음)
+- 200 ms 주기 루프를 없앴습니다. 차가 가만히 있으면 아무것도 깨어나지 않습니다 (idle 60 s, 깨어남 0회).
+- 타이머는 필요할 때만 겁니다: 경고음 on 동안 1 s 반복, 래치 끝, 턴 홀드 끝, 속도 0.5 s 제한.
+- 경고음 정지: 깜박이가 꺼지면 앱처럼 다음 1 s 틱을 기다리지 않고 바로 `stopGong`을 보냅니다.
+- 경고 시작(0→1)은 바로 `requestGong`을 보냅니다.
+- 속도는 바뀔 때 보내고, 0.5 s 안에 여러 번 바뀌면 마지막 값을 0.5 s 뒤에 한 번 보냅니다.
+- 시뮬레이션 `test/sim_lane_control.js`: 시나리오 8개와 디코딩 5개, 깨어남 횟수 확인. 모두 통과.
+
+## 0.1.3: 신호 목록은 앱 매니페스트에서 가져옴
+- `app.json`: `apps/lane_change_alert/app.json`의 `signals` 중 네 개를 그대로 복사했습니다. Vehicle2(statusCarSpeed2), Light(IndicatorSteeringColumn), Lanes(LanesDetection), IGPCommand(requestGong, stopGong).
+- 나머지 항목(AutoTime, Lifecycle, 진단용 LaneChange, Road, LaneBoundaries)은 가져오지 않았습니다. lane-control이 쓰지 않습니다.
+- `test/sim_manifest.js`: 복사본이 원본과 같은지, 코드가 구독하는 신호가 모두 있는지 확인합니다. 통과.
+
+## 0.1.4: N-API 애드온 (native/) 과 진입점 (index.js)
+- `native/lane_native.cc`: N-API (C API). 내보내는 함수: `init({modelDir, engine})`, `setCheck(receive, side)`, `setSpeed(kmh|null)`, `setModel(dir, engine)`, `onWarn(fn)`, `stop()`.
+- 워커 스레드의 warn은 스레드 안전 함수로 Node 메인 스레드에 전달됩니다. Node 메인 스레드는 기다리지 않습니다.
+- `native/core.h`: 애드온이 호출하는 코어의 인터페이스. 모델은 `init`과 `setModel`에서만 로드합니다.
+- `native/core_stub.cc`: 시뮬레이션용 스텁입니다. 차 빌드에는 쓰지 않습니다. 실제 코어(AVB 입력, 디코딩, 추론)는 `lane-camera-sidecar/src`의 코드를 옮겨서 같은 인터페이스로 구현합니다.
+- 빌드: `native/`에서 `make` (dev VM의 Node 헤더 사용). 출력 `native/build/lane_native.node`는 저장소에 넣지 않습니다.
+- `index.js`: 신호, 애드온, LaneControl을 잇습니다. 경로는 호출자가 넘깁니다.
+- 시뮬레이션: `test/sim_native.js` (애드온 13개 확인), `test/sim_integration.js` (신호에서 경고음까지 전체 경로 4개 확인). 모두 통과.
+
+## 0.1.5: UI 앱의 설정을 그대로 적용
+- `settings.js`: 앱 `main.js`가 설정을 읽는 방식 그대로 (speedThreshold 단계 10~40, 아니면 15; gateLane 기본 켜짐; sampleFps 5/4/3/2, 아니면 3; hwDecoder 기본 켜짐; detectRuntime, 아니면 ov-int8; warnSound는 `=== true`; gongSound 비면 CWA). 하드코딩한 값은 없습니다.
+- `index.js start({ settings, modelRoot })`: UI 앱의 설정 스냅샷이 없으면 시작하지 않습니다. 각 변경은 `change(key, raw)`로 들어와 바로 적용합니다.
+  - speedThreshold, gateLane, warnSound, gongSound: 판단 규칙에 바로 반영
+  - sampleFps, hwDecoder: 네이티브 `setOptions`
+  - detectRuntime: 모델 로드 (`setModel`). 모델 경로는 `modelRoot` + `config.runtimes`
+  - clearModel: 한 번만 기본 모델(ov-int8)로
+  - resetStatus: 수락만 함 (상태 카운터는 UI 앱에 있음)
+- 네이티브 `setOptions`와 코어 `set_options` 추가.
+- `test/sim_settings.js`: 읽기 규칙 10개, 적용 13개 확인. 통과.
+- 시뮬레이션 `sim_integration.js`, `sim_lane_control.js`, `sim_gong_rule.js`, `sim_native.js`, `sim_manifest.js`, `sim_signals_adapter.js` 모두 통과.
+- `modelRoot`는 lane-camera-sidecar 구성요소의 설치 루트입니다. 근거 (소스):
+  - `kit/lane-camera-sidecar/lane-camera-sidecar.service`: `ExecStart=/var/opt/lane-camera-sidecar/current/lane-camera-sidecar`. 설치 루트는 `/var/opt/lane-camera-sidecar/current`.
+  - `src/main.cpp` (기본 모델 경로): 실행 파일 폴더 + `models/yolo11n_320x160_int8roi160_ncnn`. 그래서 모델은 `<루트>/models/<폴더>`에 있습니다.
+  - `component.json` `files`: 모델 파일 경로가 `models/...`로 루트 기준입니다.
+  - `src/yolo_worker.cpp` `set_model_root`: 모델 폴더 앞에 붙이는 경로가 `<루트>/models/`입니다. 런타임 폴더 이름은 `ov-int8` → `yolo11n_320x160_int8roi160_ov`, `ov-fp32` → `yolo11n_320x160_fp32_ov`.
+- 그래서 `config.runtimes`의 `dir`은 `models/<폴더>`이고, `modelRoot`는 `/var/opt/lane-camera-sidecar/current`여야 합니다. 코드에는 이 경로를 넣지 않고 호출자가 넘깁니다.
+- 남은 확인: UI 앱이 설정을 데몬에 넘기는 소켓 프로토콜 (아직 없음).
+
+## 0.1.6: UI 앱과의 소켓 (차량 데이터는 데몬만 받음)
+- UI 앱은 차량 신호를 받지 않습니다. 화면에 뿌릴 값은 데몬이 소켓으로 보냅니다. 데몬은 설정을 UI 앱에서 받습니다.
+- `ui_link.js`: 유닉스 소켓, 한 줄에 JSON 하나.
+  - 데몬 → UI: `{"t":"state","receive","side","speed","warn","gongOn"}` (바뀔 때만), `{"t":"log","text"}`, `{"t":"ack","what","ok","key"}`, `{"t":"error","text"}`
+  - UI → 데몬: `{"t":"snapshot","settings":{...}}` (처음 한 번, 설정 전체), `{"t":"set","key","value"}` (바뀔 때마다)
+  - 나중에 연결한 UI는 마지막 state를 먼저 받습니다.
+- `daemon.js`: 소켓을 먼저 열고, UI의 설정 스냅샷을 받은 뒤에 판단과 네이티브를 시작합니다. 그 전의 변경은 거부합니다 (`ack ok:false`).
+- 소켓 경로는 호출자가 넘깁니다 (코드에 경로를 넣지 않음).
+- `test/sim_daemon.js`: 소켓으로 설정 전달, 상태와 로그 수신, 임계값 변경 반영, 변경 때만 상태 전송, 늦게 붙은 UI의 상태 수신 확인. 통과.
+- 다음: `lane_change_alert` 앱에서 차량 신호 구독과 판단 로직을 빼고, 이 소켓 메시지로 화면만 그리도록 바꿉니다. 앱의 버전을 올려야 하고, 이 작업은 아직 하지 않았습니다.
+
+## 0.1.7: 상태 화면의 데이터를 데몬이 받아서 처리하고 소켓으로 보냄
+- 데몬이 받는 차량 신호 (`app.json`, 앱 매니페스트에서 복사): Vehicle2 속도, Light 방향지시등, Lanes (LaneChange, LanesDetection), IGPCommand (requestGong, stopGong, 상태 이벤트), Lifecycle 전원, LaneChangeInformation (laneChange), Road (LaneChangeFused), LaneBoundaries (LaneChange).
+- `state` 메시지 (바뀔 때): `receive, side, speed, warn, gongOn` + `car` (신호 개수, 전원 텍스트, 마지막 gong 상태 이벤트) + `gong` (보냄/수락/거부 개수, 마지막 결과, 거부 사유, 걸린 ms) + `sidecar` (네이티브 상태 JSON).
+- 네이티브: `onStatus(fn(jsonText))` 추가. 코어는 상태가 바뀔 때 JSON 텍스트를 넘깁니다. 스텁은 state, warn, recv, side, camera, analysis, decoder, model 키를 넣습니다 (camera, decoder, model 값은 스텁이라 실제가 아님).
+- `gong` 호출은 즉시 보내고, 결과는 응답이 오면 상태에 반영합니다.
+- 소켓 쪽 (`ui_link.js`): 백그라운드 UI가 읽지 않아도 데몬은 막히지 않습니다. 상태는 최신 것만, 로그는 500줄까지 (넘치면 가장 오래된 것부터 버리고 개수를 알림), 쓰기는 소켓이 받을 때만. UI를 끊지 않습니다.
+- 테스트: `sim_status.js` (신호 개수, 전원, gong 통계와 거부 사유, 네이티브 상태 전달) 통과. `sim_backpressure.js` 통과 (읽지 않는 UI에서 4만 줄 전송, 힙 증가 60 MB 미만, 전달 + 버린 개수 = 보낸 개수).
+- 아직 없음:
+  - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
+  - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
+
+## 0.1.29: 개발자 로그는 UI 앱이 보냅니다 (데몬은 로그만 넘김)
+
+- 0.1.28의 전송 코드(`dev_log.js`의 POST, `config.json`의 report, 환경 변수)는 데몬에서 뺐습니다. 데몬은 인터넷 연결도 토큰도 없습니다. `dev_log.js`는 `_to_delete/`로 옮겼습니다.
+- 데몬은 UI의 `sendLogs` 요청을 받으면 최근 로그 400줄과 사이드카 마지막 상태를 `{t:'logs', ev:'lines', lines, service}`로 UI에 보냅니다.
+- 보고서 전송, 가리기, DNS는 UI 앱 (`apps/lane_change_alert`, 0.1.144)이 합니다. 라이드에니 앱처럼 데몬에서 보내지 않습니다.
+- 시뮬레이션 `test/sim_dev_log.js`는 데몬 쪽만 봅니다 (네트워크 코드 없음, 줄 수 제한, 응답 형식).
+
+## 0.1.28: 개발자 로그 보내기 (라이드에니와 같은 방식)
+
+- `dev_log.js`: 로그를 가려서(토큰, 쿠키, 이메일, URL은 호스트만, Bearer) 라이드에니와 같은 서버에 `POST /v1/report`로 보냅니다. 헤더 `X-Api-Token`, 본문 `{app, service, os, log}`. 응답의 `id`가 코드입니다. 410은 closed, 429는 busy, 그 밖은 failed입니다.
+- 보고서의 로그는 두 부분입니다. UI 앱의 최근 로그(요청과 함께 받음)와 데몬의 최근 로그(400줄 링 버퍼) + 사이드카 상태.
+- 서버와 토큰: `config.json`의 `report` (라이드에니의 BUILT_IN과 같은 값), 환경 변수 `LANE_REPORT_URL`, `LANE_REPORT_TOKEN`이 우선합니다. 서버가 없으면 off입니다.
+- 응답 id 검사를 고쳤습니다. id가 없을 때 문자열 `"undefined"`가 코드로 통과하던 문제입니다 (라이드에니의 같은 검사도 같은 약점이 있습니다).
+- 시뮬레이션 `test/sim_dev_log.js` (가짜 릴레이 상대로 23개 점검). `build.sh` 목록에 넣었습니다.
+
+## 0.1.27: 검출 신호가 꺼지면 경고음이 꺼지는지 점검
+
+- 검출이 꺼지는 경로(깜박이 끔, 짧은 깜박이의 3초 유지가 끝남, 속도 미달, 인접 차선 상실, 대향 차선 출현, 게이트 설정 켬)에서 경고음이 즉시 꺼지는 것을 확인했습니다. 꺼질 때 래치(1초)를 남기지 않습니다 (`tick()`의 `if (!on) latchUntil = 0`). 코드는 바꾸지 않았습니다.
+- 짧은 깜박이는 3초 유지(0.1.84) 동안 검출이 켜진 상태로 남으므로, 그 동안 경고음도 이어집니다. 유지가 끝나는 시점에 꺼집니다.
+- 시뮬레이션 `test/sim_detection_off.js`를 추가했습니다 (12개 경우, 점검 17개). `build.sh` 테스트 목록에도 넣었습니다.
+
+## 0.1.26: 경고음 래치와 절전 중 경고 상태, 시뮬레이션 재작성
+
+- 래치: 코어는 경고 상태가 바뀔 때만 알려 줍니다. 앱은 상태 줄(점수가 들어 있어 경고 중 계속 옴)마다 래치를 갱신했으므로, 마지막 경고 1 표본 + 1초가 기준입니다. 그래서 상승뿐 아니라 하강 때도 래치를 1초 연장합니다 (`gong_rule.js` `setWarn`).
+- 절전에 들어가면 경고 상태를 비웁니다 (`resetWarn`). 이전에는 절전 중 경고가 끝나도 `warn`이 남아 깨어난 뒤 경고음이 울 수 있었습니다.
+- 시뮬레이션 `test/sim_warn_cases.js`를 다시 만들었습니다 (20개 경우, 점검 31개). 코어처럼 변화 때만 경고를 넣고, 차선 프레임은 10 Hz입니다. 요청 주기, 시작·정지, 펄스, 깜빡인 신호, 차단 조건, 경고음 끔, 게이트 끔, 깜빡이 유지, 차선 변경, 절전 중 등을 확인합니다.
+- 기존 시뮬레이션 `sim_gong_rule`, `sim_lane_control`, `sim_integration`의 정지 시점과 요청 횟수를 새 래치 기준으로 고쳤습니다.
+
+## 0.1.25: 경고음 요청 주기 수정
+
+- 경고가 켜져 있으면 `requestGong`을 시작할 때 한 번, 그 뒤 1초마다 한 번만 보냅니다. 이전에는 차선 프레임(약 10 Hz)이 들어올 때마다 보내서 3초에 31번까지 나갔습니다 (`gong_rule.js`의 `lastReqAt`, `WARN_REPEAT_MS`).
+- 반복 타이머는 마지막 요청에서 1초 뒤로 맞춥니다. 경고음을 끈 상태에서도 타이머가 1초마다 돌아 래치 끝에 정지합니다.
+- 절전 중(`active` false)에는 네이티브의 경고 상태를 무시합니다 (`onWarn`).
+- 새 시뮬레이션 `test/sim_warn_cases.js`를 추가했습니다 (23개 경우: 요청 주기, 시작·정지 시점, 래치, 무차선·저속·차선 확률·대향 차선 차단, 경고음 끔, 게이트 끔, 깜빡이 유지 3초, 차선 변경, 절전). `build.sh` 테스트 목록에도 넣었습니다.
+
+## 0.1.24: 절전 진입 순서, 데몬 설정 우선, UI 연결 점검 수정
+
+- 절전 진입 시 `onSleep()`에서 소켓을 먼저 멈추고 그 다음 로그를 남깁니다. 이전에는 "sleep" 로그 한 줄이 절전 중 UI로 나갔습니다.
+- 데몬 설정이 우선합니다. 연결할 때 UI가 보내는 스냅샷은 저장된 설정을 덮어쓰지 않습니다. 데몬은 현재 설정을 `settings` 메시지로 UI에 돌려보내고, UI는 그 값을 화면에 반영하되 되돌려 보내지 않습니다. 설정 변경은 UI가 `set`으로 한 항목씩 보냅니다.
+- UI↔데몬 종단 점검 `apps/lane_change_alert/test/sim_ui_daemon_e2e.js`로 확인했습니다. 설정 파일 형식(`{settings:{...}}`)에 맞게 점검을 고치고, 데몬 단독 복원과 재연결 후 설정 유지 점검을 추가했습니다. 시뮬레이션 `sim_settings_store`, `sim_sleep`은 설정 변경을 `set`으로 보내도록 바꿨습니다. 전체 통과.
+
+## 0.1.23: 디코더 설정 제거 (GPU만)
+
+- `setOptions`는 샘플링 속도(`sampleFps`)만 받습니다. 디코더는 항상 GPU(Intel Media SDK)입니다. `settings.js`, `index.js`, 테스트에서 `hwDecoder`를 뺐습니다.
+- addon(`lane_native.cc`)의 `setOptions`도 `hwDecoder`를 요구하지 않습니다. 이 변경으로 기존 `build/lane_native.node`는 맞지 않으므로 `build.sh`로 다시 빌드해야 합니다.
+- 시뮬레이션 전부 통과(stub addon 다시 빌드).
+
+## 0.1.22: build.sh가 차량용 addon을 Docker에서 직접 빌드
+
+- `build.sh` 순서: (1) `make -C native car-target`으로 Docker 안에서 addon 빌드, (2) `lane-camera-sidecar/tools/check_unit_abi.py --shared`로 차량 한계(GLIBC 2.27, GLIBCXX 3.4.24, CXXABI 1.3.11) 검사, (3) 테스트, (4) `build/lane_native.node`로 복사, (5) MGU Store 패커로 `dist/lane-control@<version>.tgz`.
+- 필요: Docker(WSL에서 Docker Desktop 통합), `MGU_STORE`, Node 22 헤더(`NAPI_INC`, 기본은 이 PC의 `node` 옆 `include/node`).
+- `native/Makefile`의 car 빌드에 `-static-libstdc++ -static-libgcc`를 넣었습니다. 차량 libstdc++는 6.0.24(GLIBCXX 3.4.24)라서 컨테이너의 libstdc++를 그대로 링크하면 로드되지 않습니다.
+- `check_unit_abi.py`에 `--shared` 옵션을 추가했습니다(addon에는 인터프리터가 없으므로 인터프리터 검사를 건너뜁니다).
+- 확인: 개발 VM의 addon으로 검사를 돌리면 GLIBC 2.34, GLIBCXX 3.4.30에서 실패합니다(예상대로). Docker 빌드 자체는 이 VM에서 실행하지 못했습니다.
+
+## 0.1.21: 데몬을 jap-node22(Node 22)로 실행
+
+- 차량의 `/usr/bin/node`는 Node 8입니다(rideani-d README의 "anid.js, Node 8"). addon이 N-API threadsafe 함수(Node 10.6 이상)를 쓰므로 Node 8에서는 로드되지 않습니다.
+- `systemd/lane-control.service`의 `ExecStart`를 `/var/opt/jap-node22/current/bin/node`로 바꿨습니다. rideani-d가 Node 22 작업에 jap-node22를 쓰는 방식과 같습니다. 단, rideani-d는 Node 22를 자식 프로세스로 띄우고 메인 데몬은 Node 8에 둡니다. lane-control은 addon이 데몬 프로세스 안에서 로드되므로 데몬 전체를 Node 22로 돌립니다.
+- `component.json`의 `requires`에 `jap-node22` 22.23.4를 넣었고, `check.sh`도 jap-node22로 addon을 로드합니다.
+- 이전 0.1.20 README의 "차량 `/usr/bin/node` 버전 미확인"은 잘못된 기록입니다. 차량 Node는 8입니다.
+
+## 0.1.20: 차량용 addon을 차량 툴체인 이미지에서 빌드 (`make -C native car-target`)
+
+- `native/Makefile`의 `car-target`: 사이드카의 `make target`과 같은 방식입니다. `../../renderd/docker`의 Ubuntu 18.04 이미지(glibc 2.27, gcc 7.5)를 만들고, 그 안에서 `make build/lane_native_car.node`를 돌립니다. 결과는 `native/build/lane_native_car.node`이고, `build.sh`가 이 파일을 씁니다.
+- N-API 헤더는 이 PC의 Node include 디렉터리(`NAPI_INC`, 기본값 `NODE_INC`)에서 가져옵니다. addon은 Node 내부 헤더를 쓰지 않습니다.
+- 제약: addon은 N-API threadsafe 함수를 씁니다(Node 10.6 이상). 차량의 `/usr/bin/node` 버전이 이보다 낮으면 로드가 실패하고, `check.sh`에서 롤백됩니다. 차량 `/usr/bin/node`가 이 조건을 만족하는지 확인해야 합니다. 안 되면 `jap-node22`로 데몬을 돌리는 방식을 검토합니다.
+- 확인: `make -n car-target`으로 명령만 확인했습니다. 개발 VM에 Docker가 없어서 실제 컨테이너 빌드는 아직 실행하지 못했습니다.
+- `build.sh`의 안내 문구도 `car-target`으로 바꿨습니다.
+
+## 0.1.19: rideani-d와 같은 빌드/배포 구조
+
+- `build.sh`: 차량용 addon(`native/build/lane_native_car.node`, 사이드카의 Ubuntu 18.04 이미지에서 빌드)을 확인하고 `build/lane_native.node`로 복사한 뒤 테스트를 돌리고 MGU Store의 `deploy/hu artifact`로 `dist/lane-control@<version>.tgz`를 만듭니다. `MGU_STORE`는 mgu-store 클론 경로입니다.
+- addon 검사: x86-64 ELF이고 GLIBC 심볼이 2.27 이하여야 합니다. 개발 VM의 addon(GLIBC 2.34)은 이 검사에서 막힙니다.
+- `check.sh`: `component.json`의 `check`로 실행됩니다. 차량의 `/usr/bin/node`가 addon(N-API)을 로드하는지 확인하고, 실패하면 이전 버전으로 롤백됩니다.
+- `component.json`: 소스 파일은 `from`으로 패키지 루트의 파일을 가리킵니다(이전에는 `from`이 없어서 패커가 실패했습니다). addon은 `native/build/lane_native.node`로 설치되고, 네이티브 소스와 Makefile은 패키지에 넣지 않습니다. `recmgr`에 `lane-control`을 추가했습니다. `requires`의 `lane-camera-sidecar`는 0.1.108입니다.
+- 확인: 패커를 임시 복사본에서 돌려 `lane-control@0.1.19.tgz`가 만들어지는 것을 확인했습니다(개발 VM의 addon으로, 차량용 아님). 차량용 addon으로 `build.sh`를 돌리는 것은 아직 못 했습니다.
+- 아직 없음: 차량 이미지에서 addon 빌드(Docker 타깃), 차량 `/usr/bin/node` 버전 확인, GPL 라이선스 파일 포함 여부.
+
+## 0.1.18: 차량 빌드 = MSDK(GPU) + ncnn (FFmpeg 없음)
+
+- 차량용 addon 타깃 `make build/lane_native_car.node`: `-DLCS_MSDK -DLCS_NCNN`, 사이드카의 소스 목록 + `ncnn_detector.cpp` + `msdk_decoder.cpp`, 헤더는 사이드카 `third_party/mfx`, ncnn은 정적 링크입니다. 사이드카 unit 빌드와 같은 구성입니다.
+- FFmpeg은 차량 빌드에서 빠집니다. 소프트웨어 디코더 대체가 없습니다(UI의 H/W 설정이 꺼져 있어도 GPU 경로를 씁니다). 결정: 사용자 선택.
+- 개발 VM 확인: 빌드 통과, 스모크 테스트 통과(시작, 상태, 체크, 재시작). 디코더는 libmfxhw64가 없어서 "GPU NOT open"입니다. 개발 VM의 .node는 glibc 2.35라 차량에서 로드되지 않습니다. 차량용은 사이드카의 Ubuntu 18.04 이미지에서 빌드해야 합니다.
+- 아직 없음: 차량 이미지에서의 빌드와 로드 확인, 차량 패키지 구성(사이드카 소스와 ncnn 포함 여부), 차량 GPU 디코더 실제 동작 확인.
+
+## 0.1.17: 실제 코어 (native/core_real.cc), 개발 VM host 빌드
+
+- `native/core_real.cc`: lane-camera-sidecar의 파이프라인(AVB 참가와 재시도, RTP→Annex B, SEI 9/10 픽처 샘플링, 쌍별 워커 2개, 판정)을 소켓 없이 `Core` 인터페이스로 옮겼습니다. 판정 1.0 s 유지, 상태 JSON 키는 스텁과 같습니다.
+- 워커 정지: 사이드카 0.1.108의 `YoloPairWorker::request_stop()`을 씁니다.
+- 빌드: `make build/lane_native_real.node` (개발 VM). 사이드카 host 빌드와 같은 소스 목록(MSDK, FFmpeg, ncnn, ONNX, OpenVINO 제외)이라 디코더와 검출기는 들어가지 않습니다. 차량 빌드에서는 이 디코더와 검출기를 매크로(`LCS_MSDK`, `LCS_FFMPEG`, `LCS_NCNN`)로 추가해야 합니다.
+- 확인: 시작, 상태 발행, 체크(recv 1), 속도, 정지, 재시작을 확인했습니다. AVB 브리지가 없는 개발 VM에서는 camera가 err로 나오고, 재시도 대기 후 다시 시도합니다. 판정(warn)은 프레임이 없어서 이 VM에서는 확인하지 못했습니다.
+
+## 0.1.16: 시작 방식은 rideani-d와 같음 (패키지의 systemd 유닛)
+- `systemd/lane-control.service`: rideani-d.service와 같은 구조입니다. `component.json`의 `units`, `enable` (multi-user.target), `restart`로 설치합니다. ExecStart는 `/usr/bin/node`로 `daemon_main.js`를 실행합니다 (rideani-d와 같은 노드 경로).
+- `daemon_main.js`: 차량용 진입점. 소켓 `/run/lane-control/ui.sock` (RuntimeDirectory), 설정 `/var/opt/lane-control/state/settings.json`, 모델 루트 `/var/opt/lane-camera-sidecar/current`, 신호 라이브러리 `LANE_CONTROL_SIGNALS` (기본 값은 차량에서 확인 필요). SIGTERM과 SIGINT를 받으면 코어와 소켓을 닫고 끝냅니다.
+- 소켓은 시스템이 만든 뒤 0660으로 바꿉니다 (UI 앱이 붙도록).
+- UI 앱의 `DAEMON_SOCK`을 `/run/lane-control/ui.sock`으로 맞췄습니다.
+- 차량에서 확인할 것: 설치 경로 (`/var/opt/lane-control/current/lane-control/`는 files의 경로 규칙을 따른 것), `/usr/bin/node`의 버전 (rideani-d는 jap-node22 컴포넌트를 requires), 신호 라이브러리 경로, 소켓 그룹 (UI 앱이 붙는지).
+- 아직 배포하지 않습니다: 네이티브 addon은 스텁입니다 (실제 코어 없음). 스텁을 차에 올리면 안 됩니다.
+
+## 0.1.15: 상태에 레버와 차선 값을 넣음 (UI 정리용)
+- 데몬 상태 메시지에 `lever` (turnShown: left, right 또는 null)과 `lanes: {pl, pr, ocl, ocr}`를 추가했습니다. UI의 Lane Warning 화면이 차량 신호를 직접 읽지 않고 이 값을 씁니다.
+
+## 0.1.14: 슬립 중에는 데몬과 UI가 통신하지 않음
+- `ui_link.pause()`: 쓰기 (상태, 로그, ack)를 멈추고, UI 소켓의 읽기도 멈춥니다 (`sock.pause()`). 슬립 중 UI가 보낸 설정은 소켓에 그대로 남습니다.
+- 슬립 중 데몬이 만든 상태와 로그는 큐에 쌓이고 (기존 한도 안에서), `resume()`에서 한꺼번에 나갑니다. 설정은 복귀 뒤에 읽어서 저장하고 적용합니다.
+- 복귀 순서: `link.resume()` (읽기와 쓰기 재개) 뒤 `ctl.wake()`. 슬립 순서: `link.pause()` 뒤 `ctl.sleep()`. 그래서 슬립 중 생기는 상태 변화도 밖으로 나가지 않습니다.
+- 테스트: `sim_sleep.js`에서 슬립 중 UI가 받는 줄이 없고, UI의 설정이 읽히지 않으며 (ack 없음, 저장 안 됨), 복귀 뒤 읽히는지 확인.
+
+## 0.1.13: 슬립 중에는 주기 동작을 모두 멈춤
+- 슬립 중 도는 타이머는 UI 링크의 1 s heartbeat 하나였습니다. `ui_link.pause()`로 멈추고, `resume()`에서 UI가 붙어 있으면 다시 시작합니다.
+- lane_control의 타이머 (속도 간격, gong 반복, 홀드)는 `deactivate()`에서 모두 지웁니다 (0.1.11).
+- 남는 것: `dbus-monitor`의 신호 대기 (이벤트 대기, 폴링 아님). `PrepareForSleep(false)`를 받으려면 이 대기는 남아야 합니다.
+- 신호 라이브러리 (`kit/runtime/signals.js`)의 `pollMs` 간격 조회는 lane-control이 `pollMs`를 주지 않으므로 돌지 않습니다.
+- 테스트: `sim_sleep.js`에 슬립 중 heartbeat가 없고 복귀 뒤 다시 나오는지 검사를 추가. 통과해야 합니다.
+
+## 0.1.11: 슬립과 복귀 (PrepareForSleep)
+- `sleep_watch.js`: systemd-logind의 `PrepareForSleep` (시스템 D-Bus)을 `dbus-monitor --system` 자식 프로세스로 읽습니다 (D-Bus 라이브러리 없음). true = 슬립 전, false = 깨어난 뒤. 자식이 끝나거나 시작하지 못하면 2 s 뒤 다시 시작합니다.
+- true (슬립): 데몬이 `ctl.sleep()`을 부릅니다. 타이머를 멈추고, 켜져 있던 gong은 stopGong으로 끄고, 자동차 신호 처리는 무시합니다 (`active = false`). 네이티브 코어는 `native.stop()`으로 내려서 카메라 (AVB) 연결과 디코더, 모델을 놓습니다.
+- false (복귀): `ctl.wake(현재 설정)`을 부릅니다. 네이티브 콜백을 다시 등록하고 코어를 다시 초기화 (`init`, 카메라 설정 포함, 옵션 적용)한 뒤, 설정 중 바뀐 값을 모두 적용하고 자동차 신호 처리를 다시 씁니다.
+- 자동차 신호는 다시 구독하지 않습니다. 신호 라이브러리에 구독 해제 함수가 없어서 구독을 한 번만 두고, 처리기만 켜고 끕니다.
+- 슬립 중 UI에서 바뀐 설정은 파일에 저장되고, 복귀 때 적용됩니다.
+- 테스트: `sim_sleep_watch.js` (줄 구분, 값 읽기, 자식 재시작, dbus-monitor 없음), `sim_sleep.js` (슬립 중 자동차 신호가 네이티브에 가지 않음, 슬립 중 설정은 저장만, 복귀 때 코어 재시작과 콜백 재등록, 구독 중복 없음, 복귀 후 속도 전달). 통과.
+- 차에서 확인할 것: `dbus-monitor`가 있는지, lane-control이 시스템 버스를 읽을 권한이 있는지 (`PrepareForSleep` 로그: `sleep:`/`wake:` 줄). 시뮬레이션만 통과했습니다.
+
+## 0.1.10: UI에 AVI 연결 상태 (error, wait 등)를 보냄
+- 데몬 상태 메시지 (`state`)에 `camera: { status, error }`를 추가했습니다. status는 na, err, wait, ok, lost (`CameraLink`의 상태), error는 마지막 연결 실패 사유입니다.
+- 네이티브 상태 JSON에 `camera_error` 키를 추가했습니다. 스텁은 연결 상태가 바뀔 때마다 상태를 보냅니다 (경고가 없어도).
+- 테스트: `sim_status.js` (camera 상태와 오류 전달), `sim_native.js` (상태에 camera 값이 들어옴). 통과.
+
+## 0.1.9: 카메라 연결 재시도 정책 (네이티브)
+- 상태 화면의 DR (mgu-driverec-rx) 상태는 넣지 않습니다. 카메라 연결 성공/실패만 봅니다.
+- `native/camera_link.h/.cc`: `CameraLink`. 카메라 수신(`CameraReceiver`: `start`, `stop`)을 감싸서 시간(ms)을 밖에서 받습니다. 입출력 없음.
+  - 연결 실패 → `err`, `retryMs` 뒤에 다시 연결.
+  - 연결 성공 후 패킷 없음 → `wait`. 마지막 패킷 (또는 연결 시각)부터 `lostMs` 동안 패킷이 없으면 `lost`: 수신을 끊고 `retryMs` 뒤에 다시 연결.
+  - 패킷이 오면 `ok`.
+- 설정 `config.json`의 `camera.retryMs` (5000), `camera.lostMs` (3000): 제안값이며 차에서 확인 전입니다.
+- `index.js`가 `native.init`에 `camera`를 넘깁니다. 애드온은 `camera.retryMs`, `camera.lostMs`가 없으면 초기화를 거부합니다 (기본값 없음).
+- `CoreConfig`에 `camera_retry_ms`, `camera_lost_ms` 추가. 스텁 코어는 `CameraLink`를 쓰고, 수신이 항상 성공하는 가짜 수신기를 씁니다 (상태 JSON의 camera 값이 `CameraLink` 상태).
+- 테스트: `native/test/camera_link_test.cc` 16개 검사 (연결 실패 후 재시도 시각, 계속 실패할 때 5 s마다 재시도, 패킷 유지 시 ok, 패킷 없음 → wait → lost → 재연결, 패킷 중단 → lost, 실패 중 패킷 무시). 통과.
+- `sim_native.js`: camera 없으면 throw 검사 추가, 나머지 통과.
+- 아직 없음: 실제 코어의 AVB 연결 (`AvbSource` 감싸기)과 재시도 (실제 수신기 구현). 다음 작업.
+
+## 0.1.8: 데몬의 설정 파일
+- `settings_store.js`: 데몬이 자기 설정 파일을 보관합니다 (`settingsPath`, 호출자가 넘김, 코드에 경로 없음). 내용은 `{ "settings": {...} }`로 정규화된 값입니다. 쓰기는 임시 파일 후 이름 바꾸기입니다.
+- 시작: 설정 파일이 있으면 그 값으로 바로 구동합니다 (UI를 기다리지 않음). 파일이 없거나 깨졌으면 UI의 스냅샷을 기다립니다.
+- UI가 전체 설정 (`snapshot`)을 보내면: 파일에 저장 → 이전 값과 비교 → 바뀐 설정만 적용합니다. 같은 스냅샷은 아무것도 적용하지 않습니다.
+- `set` (한 항목)도 같은 순서로 저장하고 적용합니다.
+- 한 번만 하는 설정 (clearModel, resetStatus)은 true일 때 적용하고, 파일에는 false로 저장합니다.
+- `test/sim_settings_store.js`: 파일 없음 대기, 저장 후 구동, 재시작 시 파일로 구동, 바뀐 것만 적용, 같은 스냅샷은 적용 없음, 한 번만 하는 설정, 깨진 파일 처리. 통과.
+- `sim_daemon.js` 수정: `settingsPath` 필요.
+
+## 차에서 확인할 것 (배포 전)
+- `config.json`의 location, identifier 값
+- 앱과 같은 `requestGong`/`stopGong` 응답이 나오는지 (`gong status` 줄)
+
+## 실행 금지
+이 버전은 차에 배포하지 않습니다. 시뮬레이션만 통과한 상태입니다.

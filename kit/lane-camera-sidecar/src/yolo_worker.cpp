@@ -373,6 +373,13 @@ void YoloPairWorker::wake() {
     cv_.notify_one();
 }
 
+// 0.1.108: run() returns at its next loop (after the sample it is working on, if any).
+void YoloPairWorker::request_stop() {
+    std::lock_guard<std::mutex> g(m_);
+    stop_ = true;
+    cv_.notify_all();
+}
+
 // Called every loop: the request from the UI app. A new request (receive on with a side, or a change of side)
 // starts with the samples that arrive from now on; nothing from before the request is worked (0.1.97).
 void YoloPairWorker::apply_request(bool active, Blinker side) {
@@ -465,6 +472,7 @@ void YoloPairWorker::run() {
         {   // 0.1.105: cleared before the request is read, so a wake() that comes while it is read is not lost
             std::lock_guard<std::mutex> g(m_);
             wake_ = false;
+            if (stop_) return;   // 0.1.108
         }
         bool receive = false;
         Blinker analyse = Blinker::None;
@@ -480,7 +488,7 @@ void YoloPairWorker::run() {
         {
             std::unique_lock<std::mutex> l(m_);
             // 0.1.105: no timer. Waits for a sample or a wake() (request, model or app connection change); was a 20 ms poll
-            if (incoming_.empty() && pending_.empty()) cv_.wait(l, [this]() { return !incoming_.empty() || wake_; });
+            if (incoming_.empty() && pending_.empty()) cv_.wait(l, [this]() { return !incoming_.empty() || wake_ || stop_; });
             while (!incoming_.empty()) {
                 if (active_) pending_.push_back(incoming_.front());
                 incoming_.pop_front();

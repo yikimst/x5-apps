@@ -1,8 +1,8 @@
 {
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
-  "description": "Diagnostic: shows the car's lane and lane-change signals on the Live Lane page, the turn signal on the Lane Warning page, writes the drive log (drive_log.txt with the speed) and the app log",
-  "version": "0.1.136",
+  "description": "Shows the lane-control daemon state (lane change check, warning, camera link, gong) on the Status, Log and Lane Warning pages; the settings go to the daemon. Reads no car signal.",
+  "version": "0.1.145",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -14,79 +14,13 @@
     "idrive7-renderd": "2.1.18",
     "mgu-inputgate": "1.1.0"
   },
-  "signals": {
-    "de.bmw.infotainment.vehicle.Vehicle2": {
-      "_optional": "the vehicle speed, written with each drive log line (drive_log.txt)",
-      "_instances": "1",
-      "statusCarSpeed2": "rs"
-    },
-    "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
-      "_optional": "the car's local clock (time zone and daylight saving): the log times and the sidecar time zone; without it the US Pacific rule is used",
-      "_instances": "Inst1",
-      "current": "rs"
-    },
-    "de.bmw.body.Light": {
-      "_optional": "the turn signal lever (raw byte, shown on the Live Data page)",
-      "_instances": "1",
-      "IndicatorSteeringColumn": "s"
-    },
-    "de.bmw.infotainment.lifecycle.lifecycle.Lifecycle": {
-      "_optional": "the power state, logged when it changes",
-      "_instances": "Front",
-      "powerStateDetailed": "rs"
-    },
-    "de.bmw.infotainment.gp.gongplayer.IGPCommand": {
-      "_optional": "the car's warning gong; used when the Warning sound setting is on (type: Gong sound setting)",
-      "_instances": "1",
-      "_methods": [
-        "requestGong",
-        "stopGong"
-      ],
-      "_broadcasts": [
-        "gongStatusChangeAndConfirmation"
-      ]
-    },
-    "de.bmw.environmentalmodel.LaneChangeInformation": {
-      "_optional": "diagnostic: the lane-change information event",
-      "_instances": "1",
-      "_broadcasts": [
-        "laneChange"
-      ]
-    },
-    "de.bmw.environmentalmodel.Road": {
-      "_optional": "diagnostic: the fused lane-change event",
-      "_instances": "1",
-      "_broadcasts": [
-        "LaneChangeFused"
-      ]
-    },
-    "de.bmw.environmentalmodel.Lanes": {
-      "_optional": "diagnostic: the lanes lane-change event and the lanes detection (ego, left and right lane)",
-      "_instances": "1",
-      "_broadcasts": [
-        "LaneChange",
-        "LanesDetection"
-      ]
-    },
-    "de.bmw.environmentalmodel.LaneBoundaries": {
-      "_optional": "diagnostic: the lane boundaries and the lane-boundaries lane-change event",
-      "_instances": "1",
-      "_broadcasts": [
-        "LaneChange",
-        "LaneBoundaries"
-      ]
-    }
-  },
+  "signals": {},
   "screens": [
     {
       "name": "MAIN",
       "kind": "canvas",
       "title": "Lane Change Alert",
       "buttons": [
-        [
-          "BTN_ACTION",
-          "Test gong"
-        ],
         [
           "BTN_CLEAR_LOG",
           "Clear log"
@@ -135,20 +69,23 @@
       ]
     },
     {
-      "key": "hwDecoder",
-      "label": "H/W GPU decoder (Off: software FFmpeg)",
-      "type": "bool",
-      "default": true
-    },
-    {
       "key": "detectRuntime",
       "label": "Detection runtime and model (ncnn INT8, or OpenVINO FP32 / INT8 when the sidecar has it)",
       "type": "choice",
       "default": "ov-int8",
       "options": [
-        ["ncnn-int8", "ncnn INT8 (ROI 160-480)"],
-        ["ov-fp32", "OpenVINO FP32"],
-        ["ov-int8", "OpenVINO INT8"]
+        [
+          "ncnn-int8",
+          "ncnn INT8 (ROI 160-480)"
+        ],
+        [
+          "ov-fp32",
+          "OpenVINO FP32"
+        ],
+        [
+          "ov-int8",
+          "OpenVINO INT8"
+        ]
       ]
     },
     {
@@ -160,6 +97,12 @@
     {
       "key": "resetStatus",
       "label": "Reset status counters (then back to off)",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "sendLogs",
+      "label": "Send logs to the developer (On sends, then Off; the code shows on the Log page)",
       "type": "bool",
       "default": false
     },
@@ -371,5 +314,6 @@
     }
   ],
   "config": {},
-  "autostart": true
+  "autostart": true,
+  "internet": true
 }

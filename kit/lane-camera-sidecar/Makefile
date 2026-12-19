@@ -55,11 +55,8 @@ endif
 	# the ABI check runs on the host: the renderer image has no python3
 	$(PYTHON) tools/check_unit_abi.py $(TARGET_BIN)
 
-target-in-docker: $(BUILD)/target/lane-camera-sidecar $(BUILD)/target/ff_test
+target-in-docker: $(BUILD)/target/lane-camera-sidecar
 
-$(BUILD)/target/ff_test: tools/ff_test.cpp src/ff_h264.cpp src/ff_h264.h
-	@mkdir -p $(dir $@)
-	g++ $(CXXFLAGS) $(FF_CXX) -Isrc -Ithird_party -Wl,--dynamic-linker=$(INTERP) -o $@ tools/ff_test.cpp src/ff_h264.cpp $(FF_LD) -pthread -ldl
 
 # The unit build: FFmpeg (software H.264) only. 0.1.25: ncnn and the YOLO detector are no longer in the run path
 # (motion check, 0.1.22); their sources stay in src/ and the ncnn bench target below, but the unit build does not
@@ -132,26 +129,11 @@ $(BUILD)/host/logic_test: tools/logic_test.cpp src/lane_logic.cpp src/lane_logic
 	$(CXX) $(CXXFLAGS) -o $@ tools/logic_test.cpp src/lane_logic.cpp
 	$@
 
-# Host decoder test: decodes the pictures written by clip_inspect --dump (needs ffmpeg).
-decode-test: $(BUILD)/host/decode_test
 
-$(BUILD)/host/decode_test: tools/decode_test.cpp src/frame_decoder.h
-	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/decode_test.cpp
 
-# Recovery point SEI for intra pictures, checked by decoding the dumped pictures (needs ffmpeg).
-au-prep-test: $(BUILD)/host/au_prep_test
 
-$(BUILD)/host/au_prep_test: tools/au_prep_test.cpp src/au_prep.cpp src/au_prep.h
-	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/au_prep_test.cpp src/au_prep.cpp
 
-# Pipeline check on dumped pictures: LaneLogic -> picks -> prepare_picture -> ffmpeg (host only).
-pipeline-test: $(BUILD)/host/pipeline_test
 
-$(BUILD)/host/pipeline_test: tools/pipeline_test.cpp src/pipeline.cpp src/pipeline.h src/ts_demux.cpp src/ts_demux.h src/sei.cpp src/sei.h src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/motion_flow.cpp src/motion_flow.h src/au_prep.h src/lane_logic.h src/frame_decoder.h src/inferencer.h src/motion_inferencer.h
-	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -o $@ tools/pipeline_test.cpp src/pipeline.cpp src/ts_demux.cpp src/sei.cpp src/au_prep.cpp src/lane_logic.cpp src/motion_inferencer.cpp src/motion_flow.cpp
 
 # Status line format check (host only).
 status-test: $(BUILD)/host/status_test
@@ -183,7 +165,7 @@ $(BUILD)/host/stream_test: tools/stream_test.cpp src/au_stream.cpp src/au_stream
 	$(CXX) $(CXXFLAGS) -o $@ tools/stream_test.cpp src/au_stream.cpp src/sei.cpp src/rtp_h264.cpp src/sps.cpp
 	$@
 
-.PHONY: host target target-in-docker ncnn-bench ncnn-bench-target check clean tool logic-test decode-test au-prep-test pipeline-test status-test detect-test stream-test ffmpeg
+.PHONY: host target target-in-docker ncnn-bench ncnn-bench-target check clean tool logic-test  status-test detect-test stream-test ffmpeg
 
 # FFmpeg (libavcodec H.264, software) for the unit, built in ffmpeg/Dockerfile's Ubuntu 18.04 image.
 ffmpeg:

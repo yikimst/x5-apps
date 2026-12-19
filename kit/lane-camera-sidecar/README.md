@@ -1501,6 +1501,25 @@ component.json은 아직 0.1.54입니다. 아래 변경은 작업 트리에만 �
 - 주의: 패키지 루트 `lane-camera-sidecar` 바이너리는 0.1.105 소스로 빌드된 것입니다. 바이너리에 버전 문자열이 들어 있다면 다시 빌드해야 맞습니다.
 - `component.json` version 0.1.106.
 
+## 0.1.109: FFmpeg 테스트 도구 삭제
+
+- `tools/`에서 FFmpeg을 쓰는 테스트를 지웠습니다: `ff_test`, `decode_test`, `pipeline_test`, `au_prep_test`, `motion_clip_test`, `relative_motion_test`, `yolo_clip_test`, `yolo_worker_test`, `run_clip_ncnn.sh`, `run_clip_ov.sh`. Makefile의 해당 타깃도 뺐습니다.
+- 디코더 기본값은 GPU(`g_want_hw = true`)로 그대로입니다. UI의 디코더 선택은 lane-control 0.1.23과 앱 0.1.141에서 없앴습니다.
+- 남김: GPU 실패 시 FFmpeg으로 넘어가는 대체 경로(`src/ff_*`, `pick_decoder`)는 이번 변경 범위가 아니라서 그대로 둡니다.
+
+## 0.1.108: 워커 정지 요청 (lane-control 코어용)
+
+- `YoloPairWorker::request_stop()`을 추가했습니다. `run()`은 이 요청 뒤 다음 루프에서 반환합니다.
+- 사이드카의 `main`은 이 함수를 호출하지 않으므로 사이드카 동작은 그대로입니다.
+- lane-control의 실제 코어(`native/core_real.cc`)가 세션을 끝낼 때 워커 스레드를 정리하는 데 씁니다.
+
+## 0.1.107: 종료 시 AVB 수신기 해제 (SIGTERM, 제한 시간 1 s)
+- SIGTERM과 SIGINT를 받으면 메인 루프가 멈춥니다 (핸들러는 플래그만 세움, 메인 루프는 최대 200 ms 안에 확인).
+- AVB 수신기는 `shutdown_stop::stop_bounded()`로 최대 1 s 기다리며 해제합니다 (`src/shutdown_stop.h`). 해제가 1 s 안에 끝나지 않아도 기다리지 않고 `_Exit(0)`로 끝냅니다. 서비스의 TimeoutStopSec=3 안에 끝나도록 하기 위함입니다.
+- 로그: `stop: AVB receiver released, exiting` 또는 `NOT released within 1 s`.
+- 테스트: `tests/shutdown_test.cpp` (빠른 해제 true, 멈춘 해제 false이고 약 500 ms에 돌아옴, 200 ms 해제 true). 통과.
+- `main.cpp`는 문법 검사만 했습니다 (`g++ -fsyntax-only`). 전체 빌드와 실제 SIGTERM 동작은 빌드 환경에서 확인해야 합니다.
+
 ## 0.1.105: 워커가 타이머 없이 깨어난다 (요청, 모델, 앱 연결 변화 때 wake)
 
 - 워커는 요청을 주기적으로 확인하려고 20 ms마다 깨어났습니다(`cv_.wait_for(l, 20ms)`). 두 워커가 초당 약 100회 깨어나는 원인이었습니다.

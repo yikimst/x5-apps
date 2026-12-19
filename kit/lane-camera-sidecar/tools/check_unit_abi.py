@@ -5,7 +5,7 @@
 The unit has glibc 2.27 and libstdc++ 6.0.24 (GLIBCXX_3.4.24, CXXABI_1.3.11)
 and no /lib64: the loader is /lib/ld-linux-x86-64.so.2.
 
-    check_unit_abi.py BINARY
+    check_unit_abi.py [--shared] BINARY   (--shared: a shared object, no interpreter check)
 """
 import re
 import subprocess
@@ -22,15 +22,19 @@ def readelf(*args):
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    shared = '--shared' in args   # a shared object (a Node addon): no program interpreter to check
+    args = [x for x in args if x != '--shared']
+    if len(args) != 1:
         sys.exit(__doc__)
-    path = sys.argv[1]
+    path = args[0]
     bad = []
 
-    interp = re.search(r'Requesting program interpreter: (\S+?)\]',
-                       readelf('-l', '-W', path))
-    if not interp or interp.group(1) != INTERP:
-        bad.append(f'interpreter is {interp.group(1) if interp else "none"}, want {INTERP}')
+    if not shared:
+        interp = re.search(r'Requesting program interpreter: (\S+?)\]',
+                           readelf('-l', '-W', path))
+        if not interp or interp.group(1) != INTERP:
+            bad.append(f'interpreter is {interp.group(1) if interp else "none"}, want {INTERP}')
 
     newest = {}
     for line in readelf('--dyn-syms', '-W', path).splitlines():

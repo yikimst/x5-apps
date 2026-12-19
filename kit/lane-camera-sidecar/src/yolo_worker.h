@@ -98,8 +98,10 @@ public:
     void push(SampleJob &&job);
     // 0.1.105: wakes the worker thread when the request, the model or the app connection changed (no timer)
     void wake();
-    // worker thread body (never returns)
+    // worker thread body (returns after request_stop(); the sidecar's main never asks it to stop)
     void run();
+    // 0.1.108: makes run() return (the lane-control core stops its workers this way; the sidecar does not call it)
+    void request_stop();
     unsigned long dropped() const { return dropped_; }
 
 private:
@@ -124,6 +126,7 @@ private:
     std::condition_variable cv_;
     std::deque<std::shared_ptr<const SampleJob>> incoming_;
     bool wake_ = false;   // 0.1.105: set by wake(), guarded by m_
+    bool stop_ = false;   // 0.1.108: set by request_stop(), guarded by m_
 
     // worker thread only
     std::deque<std::shared_ptr<const SampleJob>> pending_;  // to work, oldest first

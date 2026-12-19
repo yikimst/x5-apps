@@ -1,0 +1,26 @@
+{
+  "gong": {
+    "location": 0,
+    "identifier": 0,
+    "handle": 1
+  },
+  "camera": {
+    "retryMs": 5000,
+    "lostMs": 3000
+  },
+  "_note": "gong location and identifier are set on the car. runtimes: the model directories of the components (component.json files).",
+  "runtimes": {
+    "ncnn-int8": {
+      "engine": "ncnn",
+      "dir": "models/yolo11n_320x160_int8roi160_ncnn"
+    },
+    "ov-fp32": {
+      "engine": "openvino",
+      "dir": "models/yolo11n_320x160_fp32_ov"
+    },
+    "ov-int8": {
+      "engine": "openvino",
+      "dir": "models/yolo11n_320x160_int8roi160_ov"
+    }
+  }
+}
