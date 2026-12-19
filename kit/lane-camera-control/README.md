@@ -80,6 +80,14 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.34: UI 소켓을 사이드카처럼 systemd 소켓 활성화로 받음
+
+- 원인: 데몬(root)이 소켓을 직접 만들면 소켓 그룹이 root입니다. UI 앱(tm_oap_app)이 연결하지 못했습니다. 사이드카는 `lane-camera-sidecar.socket`의 `SocketGroup=tm_oap_app`으로 systemd가 소켓을 만들어 넘겼습니다.
+- 고침: `systemd/lane-camera-control.socket`을 추가했습니다(`ListenStream=/run/lane-camera-control/ui.sock`, `SocketMode=0660`, `SocketGroup=tm_oap_app`, `DirectoryMode=0755`). 서비스는 `LISTEN_PID`/`LISTEN_FDS`로 받은 fd 3을 씁니다. 서비스의 `RuntimeDirectory`는 뺐습니다(소켓 폴더를 systemd 소켓 유닛이 만들어야 서비스가 멈춰도 소켓 폴더가 남습니다).
+- 소켓을 직접 만드는 경로(PC, 시뮬레이션)는 그대로 둡니다.
+- `component.json`: 유닛 두 개(socket, service), 활성화 두 개(socket → sockets.target, service → multi-user.target).
+- 확인: 개발 VM에서 `systemd-socket-activate`로 소켓을 넘겨 클라이언트가 연결되고 데몬의 첫 줄을 받는 것까지 확인했습니다. 차에서 `ls -ln /run/lane-camera-control/ui.sock`의 그룹과 앱 연결은 아직 확인 못 했습니다.
+
 ## 0.1.33: 데몬 로그를 파일로 남기고, 개발자 로그에 넣음
 
 - 데몬이 떠 있지 않으면 로그가 메모리에만 있어서 개발자 로그에 빠졌습니다. 이제 데몬은 로그를 `/run/lane-camera-control/daemon.log`(최대 200KB)에도 남깁니다.

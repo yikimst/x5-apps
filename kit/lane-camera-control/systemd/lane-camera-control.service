@@ -12,9 +12,7 @@ User=root
 ExecStartPre=-/bin/sh -c 'mkdir -p /var/opt/lane-camera-control/state && chmod 0755 /var/opt/lane-camera-control && chmod 0700 /var/opt/lane-camera-control/state'
 # jap-node22 (Node 22): the native addon uses N-API threadsafe functions (Node 10.6+); the car's /usr/bin/node is 8.
 ExecStart=/var/opt/jap-node22/current/bin/node /var/opt/lane-camera-control/current/lane-camera-control/daemon_main.js
-# The UI socket is /run/lane-camera-control/ui.sock (the daemon makes it 0660).
-RuntimeDirectory=lane-camera-control
-RuntimeDirectoryMode=0755
+# The UI socket is lane-camera-control.socket (systemd makes it, group tm_oap_app, and hands it over).
 # The daemon starts idle and retries its car signals and camera by itself, so the deploy health check sees it active.
 Restart=on-failure
 RestartSec=3

@@ -87,16 +87,18 @@ function serve(opts) {
     sock.on('error', drop);
   });
 
-  if (fs.existsSync(opts.socketPath)) fs.unlinkSync(opts.socketPath);
-  server.listen(opts.socketPath, () => {
-    // 0.1.16: the UI app (an OAP app process) connects to it: 0660, as the sidecar's sockets
-    try { fs.chmodSync(opts.socketPath, 0o660); } catch (e) { /* the socket stays as the system made it */ }
-    // 0.1.32: the daemon runs as root, so the socket is root's group; the UI app (an OAP app process) is only in tm_oap_app
-    // (the sidecar's socket had SocketGroup=tm_oap_app). Without this the app cannot connect and shows "not connected".
-    const gid = groupGid(opts.socketGroup || 'tm_oap_app');
-    if (gid === null) console.log('ui_link: group tm_oap_app not found; the socket stays in its own group');
-    else { try { fs.chownSync(opts.socketPath, -1, gid); } catch (e) { console.log('ui_link: chown failed: ' + e.message); } }
-  });
+  // 0.1.35: socket activation, as the sidecar: systemd makes lane-camera-control.socket (SocketGroup=tm_oap_app, SocketMode=0660)
+  // and hands it over (LISTEN_PID/LISTEN_FDS, fd 3). Without it (a PC, the tests) the daemon makes the socket itself.
+  const handed = process.env.LISTEN_PID === String(process.pid) && process.env.LISTEN_FDS === '1';
+  if (handed) {
+    server.listen({ fd: 3 });
+  } else {
+    if (fs.existsSync(opts.socketPath)) fs.unlinkSync(opts.socketPath);
+    server.listen(opts.socketPath, () => {
+      // 0.1.16: the UI app (an OAP app process) connects to it: 0660, as the sidecar's sockets
+      try { fs.chmodSync(opts.socketPath, 0o660); } catch (e) { /* the socket stays as the system made it */ }
+    });
+  }
 
   function send(msg) {
     if (msg.t === 'state') lastState = msg;
@@ -139,15 +141,5 @@ function serve(opts) {
 }
 
 
-// 0.1.32: the numeric id of a group name, from a group file (default /etc/group). null when it is not there.
-function groupGid(name, file) {
-  let text;
-  try { text = fs.readFileSync(file || '/etc/group', 'utf8'); } catch (e) { return null; }
-  for (const line of text.split('\n')) {
-    const f = line.split(':');
-    if (f[0] === name && f.length >= 3 && /^\d+$/.test(f[2])) return Number(f[2]);
-  }
-  return null;
-}
 
-module.exports = { serve, groupGid, MAX_PENDING_LOGS, HIGH_WATER, HEARTBEAT_MS };
+module.exports = { serve, MAX_PENDING_LOGS, HIGH_WATER, HEARTBEAT_MS };

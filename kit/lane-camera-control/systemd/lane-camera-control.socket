@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# As lane-camera-sidecar.socket: systemd creates the socket and its folder, and hands the socket to the daemon
+# (LISTEN_FDS). Group tm_oap_app: every OAP app process has it as a supplementary group.
+[Unit]
+Description=lane-camera-control UI socket
+
+[Socket]
+ListenStream=/run/lane-camera-control/ui.sock
+DirectoryMode=0755
+SocketMode=0660
+SocketGroup=tm_oap_app
+
+[Install]
+WantedBy=sockets.target
