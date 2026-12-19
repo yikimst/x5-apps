@@ -12,7 +12,23 @@ const STATE = process.env.LANE_CAMERA_CONTROL_STATE || '/var/opt/lane-camera-con
 const MODEL_ROOT = process.env.LANE_CAMERA_CONTROL_MODEL_ROOT || '/var/opt/lane-camera-control/current/lane-camera-control';
 const SIGNALS_LIB = process.env.LANE_CAMERA_CONTROL_SIGNALS || '/var/opt/mgu-runtime/current/signals.js';
 
-const log = (text) => console.log(new Date().toISOString() + ' ' + text);
+// 0.1.33: the same lines also go to a file the UI app reads for "Send logs to the developer" (kept even when the daemon
+// is down). /run/lane-camera-control is the unit's RuntimeDirectory (0755), so the file is readable by the UI app.
+const LOG_FILE = process.env.LANE_CAMERA_CONTROL_LOG || '/run/lane-camera-control/daemon.log';
+const LOG_MAX = 200 * 1024;
+function fileLog(line) {
+  try {
+    fs.appendFileSync(LOG_FILE, line + '\n', { mode: 0o644 });
+    if (fs.statSync(LOG_FILE).size > LOG_MAX) {
+      const t = fs.readFileSync(LOG_FILE, 'utf8');
+      fs.writeFileSync(LOG_FILE, t.slice(-Math.floor(LOG_MAX / 2)));
+    }
+  } catch (e) { /* the log file is best effort */ }
+}
+const log = (text) => { const line = new Date().toISOString() + ' ' + text; console.log(line); fileLog(line); };
+process.on('uncaughtException', (e) => { log('uncaught exception: ' + (e && e.stack ? e.stack : e)); process.exit(1); });
+process.on('unhandledRejection', (e) => { log('unhandled rejection: ' + (e && e.stack ? e.stack : e)); });
+log('lane-camera-control daemon process ' + process.pid + ' starting, log file ' + LOG_FILE);
 
 fs.mkdirSync(STATE, { recursive: true });
 const d = createDaemon({

@@ -110,4 +110,10 @@ function answer(r) {
   return { t: 'logs', ev: 'error', msg: r.status === 410 ? 'closed' : r.status === 429 ? 'busy' : 'failed', status: r.status };
 }
 
-module.exports = { VERSION, redact, lastBytes, osRelease, readLease, leaseLookup, buildReport, postReport, answer, REPORT_MAX };
+// 0.1.150: the last lines of a text file (the daemon's log file when the daemon is down)
+function tailLines(file, n) {
+  try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-n); }
+  catch (e) { return ['no log file ' + file + ': ' + e.code]; }
+}
+
+module.exports = { tailLines, VERSION, redact, lastBytes, osRelease, readLease, leaseLookup, buildReport, postReport, answer, REPORT_MAX };
