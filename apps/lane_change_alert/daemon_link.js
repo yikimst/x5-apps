@@ -1,5 +1,5 @@
 'use strict';
-// 0.1.138: the UI app's link to the lane-control daemon: a unix socket, one JSON object per line (lane-control ui_link.js).
+// 0.1.138: the UI app's link to the lane-camera-control daemon: a unix socket, one JSON object per line (lane-camera-control ui_link.js).
 // The daemon sends state, log and heartbeat; the UI sends the settings (snapshot on connect, set on each change).
 // The UI reads no car signal. When the socket is down it retries; nothing is sent while it is down.
 const net = require('net');

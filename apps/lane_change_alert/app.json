@@ -1,8 +1,8 @@
 {
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
-  "description": "Shows the lane-control daemon state (lane change check, warning, camera link, gong) on the Status, Log and Lane Warning pages; the settings go to the daemon. Reads no car signal.",
-  "version": "0.1.145",
+  "description": "Shows the lane-camera-control daemon state (lane change check, warning, camera link, gong) on the Status, Log and Lane Warning pages; the settings go to the daemon. Reads no car signal.",
+  "version": "0.1.146",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -35,7 +35,7 @@
   "settings": [
     {
       "key": "speedThreshold",
-      "label": "Speed threshold for the lane sidecar (km/h)",
+      "label": "Speed threshold for the lane camera (km/h)",
       "type": "number",
       "unit": "km/h",
       "default": 15,
@@ -70,7 +70,7 @@
     },
     {
       "key": "detectRuntime",
-      "label": "Detection runtime and model (ncnn INT8, or OpenVINO FP32 / INT8 when the sidecar has it)",
+      "label": "Detection runtime and model (ncnn INT8, or OpenVINO FP32 / INT8 when the build has it)",
       "type": "choice",
       "default": "ov-int8",
       "options": [
@@ -108,7 +108,7 @@
     },
     {
       "key": "warnSound",
-      "label": "Warning sound (gong while the sidecar warns)",
+      "label": "Warning sound (gong while the lane camera warns)",
       "type": "bool",
       "default": false
     },

@@ -71,7 +71,7 @@ function buildReport(o) {
     parts.push('--- ' + s.title + ', last ' + kept.length + ' lines');
     for (const l of kept) parts.push(l);
   }
-  return { app, service: String(o.service || 'lane-control'), os: os.join('\n'), log: parts.join('\n') };
+  return { app, service: String(o.service || 'lane-camera-control'), os: os.join('\n'), log: parts.join('\n') };
 }
 
 // the POST. https only, except to this machine (a test's fake relay); the token goes only in the header.
@@ -82,7 +82,7 @@ function postReport(o) {
     const loop = u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
     if (u.protocol !== 'https:' && !loop) return reject(new Error('report server must be https'));
     const data = Buffer.from(JSON.stringify(o.body));
-    const headers = { 'Content-Type': 'application/json', 'Content-Length': data.length, 'User-Agent': 'lane-control/' + VERSION };
+    const headers = { 'Content-Type': 'application/json', 'Content-Length': data.length, 'User-Agent': 'lane-camera-control/' + VERSION };
     if (o.token) headers['X-Api-Token'] = String(o.token);
     const mod = loop ? http : https;
     const req = mod.request({ hostname: u.hostname, port: u.port || (loop ? 80 : 443), path: u.pathname + u.search, method: 'POST', headers, lookup: o.lookup }, (res) => {

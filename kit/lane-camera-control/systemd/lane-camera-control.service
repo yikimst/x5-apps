@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Like rideani-d.service: the package's own unit, installed through component.json (units, enable, restart).
+# Its Node is jap-node22 (installed first, see component.json requires).
+[Unit]
+Description=lane-camera-control: lane change check and warning daemon (car signals, camera link, UI socket)
+RequiresMountsFor=/var/opt
+After=local-fs.target
+
+[Service]
+# root: the signal library and the camera link (AVB) need it, as rideani-d's SOME/IP does.
+User=root
+ExecStartPre=-/bin/sh -c 'mkdir -p /var/opt/lane-camera-control/state && chmod 0755 /var/opt/lane-camera-control && chmod 0700 /var/opt/lane-camera-control/state'
+# jap-node22 (Node 22): the native addon uses N-API threadsafe functions (Node 10.6+); the car's /usr/bin/node is 8.
+ExecStart=/var/opt/jap-node22/current/bin/node /var/opt/lane-camera-control/current/lane-camera-control/daemon_main.js
+# The UI socket is /run/lane-camera-control/ui.sock (the daemon makes it 0660).
+RuntimeDirectory=lane-camera-control
+RuntimeDirectoryMode=0755
+# The daemon starts idle and retries its car signals and camera by itself, so the deploy health check sees it active.
+Restart=on-failure
+RestartSec=3
+# SIGTERM closes the native part and the socket (see daemon_main.js). Power management needs a stop within 3 s.
+TimeoutStopSec=3
+LimitCORE=1
+
+[Install]
+WantedBy=multi-user.target

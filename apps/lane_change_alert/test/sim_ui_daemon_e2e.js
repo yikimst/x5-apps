@@ -1,11 +1,11 @@
 'use strict';
-// The UI app and the lane-control daemon over a real unix socket, with both real modules: the app's daemon_link.js and
+// The UI app and the lane-camera-control daemon over a real unix socket, with both real modules: the app's daemon_link.js and
 // the daemon's daemon.js. Stub addon, fake car signals, a fake sleep watch. Checks: connect and snapshot, heartbeat,
 // a setting in and applied, state out, a daemon restart (the app reconnects and sends the snapshot again, the saved
 // settings come back), and no traffic at all while the car sleeps.
 const path = require('path');
 const fs = require('fs');
-const LC = path.join(__dirname, '..', '..', '..', 'kit', 'lane-control');
+const LC = path.join(__dirname, '..', '..', '..', 'kit', 'lane-camera-control');
 const addon = path.join(LC, 'native', 'build', 'lane_native.node');
 if (!fs.existsSync(addon)) { console.log('SKIP no build'); process.exit(0); }
 const { createDaemon } = require(path.join(LC, 'daemon.js'));

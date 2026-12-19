@@ -56,3 +56,6 @@ egs-snapshot*.json
 kit/rideani-aniscaler/ffmpeg/build/
 kit/rideani-aniscaler/ffmpeg/src/
 kit/rideani-aniscaler/ffmpeg/*.tar.xz
+
+# lane-camera-control: SDK and runtime libraries stay on the build PC (not in Git); the car build reads them from here
+kit/lane-camera-control/native/third_party/

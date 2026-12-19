@@ -1,0 +1,17 @@
+'use strict';
+// Adapter: lane-camera-control's signal interface on top of the car's signal library (kit/runtime/signals.js).
+// The library path is given by the caller (on the car it is the runtime's signals.js), and the interfaces
+// must be listed in the app manifest "signals" so the installer generates their SOME/IP configs.
+// The adapter only renames the calls; the library keeps the SOME/IP details.
+
+function createSignalsAdapter(lib, log) {
+  const L = log || (() => {});
+  return {
+    watch: (iface, inst, fields) => lib.watch(iface, inst, fields, { warn: (m) => L('signals warn ' + m), info: (m) => L(m) }),
+    proxy: (iface, inst) => lib.proxy(iface, inst),
+    on: (p, ev, fn) => lib.on(p, ev, fn, { warn: (m) => L('signals warn ' + m), info: (m) => L(m) }),
+    call: (p, method, args, timeoutMs) => lib.call(p, method, args, timeoutMs),
+  };
+}
+
+module.exports = { createSignalsAdapter };

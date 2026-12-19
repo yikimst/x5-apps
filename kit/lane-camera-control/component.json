@@ -1,0 +1,184 @@
+{
+  "id": "lane-camera-control",
+  "kind": "tool",
+  "version": "0.1.31",
+  "license": "GPL-3.0-or-later",
+  "title": "Lane control",
+  "description": "Car-side control for the lane change alert: receives the turn signal, the car speed and the lane data, sends the sidecar its check request, and asks the car for the warning gong. The camera work (AVB input, decode, inference) is in the native addon; the sidecar process is not used.",
+  "requires": {
+    "mgu-deploy": "0.8.35",
+    "jap-node22": "22.23.4"
+  },
+  "uninstallable": true,
+  "mguHmi": [
+    "ID7"
+  ],
+  "files": [
+    {
+      "path": "lane-camera-control/daemon.js",
+      "mode": "0644",
+      "from": "daemon.js"
+    },
+    {
+      "path": "lane-camera-control/settings_store.js",
+      "mode": "0644",
+      "from": "settings_store.js"
+    },
+    {
+      "path": "lane-camera-control/ui_link.js",
+      "mode": "0644",
+      "from": "ui_link.js"
+    },
+    {
+      "path": "lane-camera-control/index.js",
+      "mode": "0644",
+      "from": "index.js"
+    },
+    {
+      "path": "lane-camera-control/settings.js",
+      "mode": "0644",
+      "from": "settings.js"
+    },
+    {
+      "path": "lane-camera-control/gong_rule.js",
+      "mode": "0644",
+      "from": "gong_rule.js"
+    },
+    {
+      "path": "lane-camera-control/lane_camera_control.js",
+      "mode": "0644",
+      "from": "lane_camera_control.js"
+    },
+    {
+      "path": "lane-camera-control/signals_adapter.js",
+      "mode": "0644",
+      "from": "signals_adapter.js"
+    },
+    {
+      "path": "lane-camera-control/sleep_watch.js",
+      "mode": "0644",
+      "from": "sleep_watch.js"
+    },
+    {
+      "path": "lane-camera-control/config.json",
+      "mode": "0644",
+      "from": "config.json"
+    },
+    {
+      "path": "lane-camera-control/app.json",
+      "mode": "0644",
+      "from": "app.json"
+    },
+    {
+      "path": "lane-camera-control/native/build/lane_native.node",
+      "from": "build/lane_native.node",
+      "mode": "0644"
+    },
+    {
+      "path": "lane-camera-control/daemon_main.js",
+      "mode": "0755",
+      "from": "daemon_main.js"
+    },
+    {
+      "path": "lane-camera-control/check.sh",
+      "from": "check.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.param",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.param"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.bin",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_int8roi160_ncnn/model.ncnn.bin"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_fp16_ncnn/model.ncnn.param",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_fp16_ncnn/model.ncnn.param"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_fp16_ncnn/model.ncnn.bin",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_fp16_ncnn/model.ncnn.bin"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_ncnn/model.ncnn.param",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_ncnn/model.ncnn.param"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_ncnn/model.ncnn.bin",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_ncnn/model.ncnn.bin"
+    },
+    {
+      "path": "lane-camera-control/native/lib/libopenvino.so.2230",
+      "mode": "0644",
+      "from": "native/lib/libopenvino.so.2230"
+    },
+    {
+      "path": "lane-camera-control/native/lib/libopenvino_intel_cpu_plugin.so",
+      "mode": "0644",
+      "from": "native/lib/libopenvino_intel_cpu_plugin.so"
+    },
+    {
+      "path": "lane-camera-control/native/lib/libopenvino_ir_frontend.so.2230",
+      "mode": "0644",
+      "from": "native/lib/libopenvino_ir_frontend.so.2230"
+    },
+    {
+      "path": "lane-camera-control/native/lib/libtbb.so.2",
+      "mode": "0644",
+      "from": "native/lib/libtbb.so.2"
+    },
+    {
+      "path": "lane-camera-control/native/lib/plugins.xml",
+      "mode": "0644",
+      "from": "native/lib/plugins.xml"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_fp32_ov/yolo11n_320x160.xml",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_fp32_ov/yolo11n_320x160.xml"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_fp32_ov/yolo11n_320x160.bin",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_fp32_ov/yolo11n_320x160.bin"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.xml",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.xml"
+    },
+    {
+      "path": "lane-camera-control/models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.bin",
+      "mode": "0644",
+      "from": "native/models/yolo11n_320x160_int8roi160_ov/yolo11n_320x160.bin"
+    }
+  ],
+  "check": [
+    "lane-camera-control/check.sh"
+  ],
+  "units": [
+    {
+      "name": "lane-camera-control.service",
+      "from": "systemd/lane-camera-control.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "lane-camera-control.service",
+      "target": "multi-user.target"
+    }
+  ],
+  "recmgr": [
+    "lane-camera-control"
+  ],
+  "restart": [
+    "lane-camera-control.service"
+  ]
+}

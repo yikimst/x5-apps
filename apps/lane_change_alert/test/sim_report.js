@@ -47,14 +47,14 @@ const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(sr
       'Cookie: SID=secretvalue; other=1',
       'access_token="ya29.secret-value-here"',
     ];
-    const b = devlog.buildReport({ app: '0.1.144', service: 'lane-control 0.1.29', osRelease: ['NAME="Linux"'],
-      secrets: [TOKEN], sections: [{ title: 'ui app log', lines }, { title: 'lane-control daemon log', lines: ['daemon line one'] }] });
-    check('A: the app version and the service are in the report', b.app === '0.1.144' && b.service === 'lane-control 0.1.29', J(b));
+    const b = devlog.buildReport({ app: '0.1.144', service: 'lane-camera-control 0.1.30', osRelease: ['NAME="Linux"'],
+      secrets: [TOKEN], sections: [{ title: 'ui app log', lines }, { title: 'lane-camera-control daemon log', lines: ['daemon line one'] }] });
+    check('A: the app version and the service are in the report', b.app === '0.1.144' && b.service === 'lane-camera-control 0.1.30', J(b));
     check('A: the token value is not in the report', !b.log.includes(TOKEN), b.log);
     check('A: e-mail, URL path and query, bearer, cookie and token values are gone',
       !/driver@example\.com/.test(b.log) && !/sig=abc/.test(b.log) && !/1\.2\.3\.4/.test(b.log) && !/abcDEF123/.test(b.log) && !/secretvalue/.test(b.log) && !/ya29\.secret/.test(b.log), b.log);
     check('A: the URL keeps its host', b.log.includes('https://relay.example.org'), b.log);
-    check('A: both sections are there', b.log.includes('--- ui app log') && b.log.includes('--- lane-control daemon log') && b.log.includes('daemon line one'), b.log);
+    check('A: both sections are there', b.log.includes('--- ui app log') && b.log.includes('--- lane-camera-control daemon log') && b.log.includes('daemon line one'), b.log);
     const big = [];
     for (let i = 0; i < 20000; i++) big.push('line ' + i + ' ' + 'x'.repeat(40));
     const bb = devlog.buildReport({ app: 'unknown', sections: [{ title: 'ui app log', lines: big }, { title: 'daemon', lines: ['last daemon line'] }] });

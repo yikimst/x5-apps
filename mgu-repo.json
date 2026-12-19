@@ -29,10 +29,10 @@
   },
   "tools": [
     {
-      "id": "lane-camera-sidecar",
-      "path": "kit/lane-camera-sidecar",
-      "title": "Lane camera sidecar",
-      "description": "Reads the drive recorder's camera frames and reports side-vehicle presence for the lane change alert app (iDrive 7)",
+      "id": "lane-camera-control",
+      "path": "kit/lane-camera-control",
+      "title": "Lane camera control",
+      "description": "Car-side lane change check: turn signal, speed and lanes in; the camera, decode and inference run in its native addon; the warning gong out. Replaces the lane camera sidecar process.",
       "optional": true,
       "uninstallable": true,
       "mguHmi": [

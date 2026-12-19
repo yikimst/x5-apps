@@ -1,8 +1,8 @@
 'use strict';
 /**
  * Lane Change Alert (lane_change_alert) 0.1.139
- * 0.1.139: the daemon socket is /run/lane-control/ui.sock (the lane-control unit RuntimeDirectory, as rideani-d).
- * 0.1.138: the UI reads no car signal and drives no sidecar. The lane-control daemon (kit/lane-control) owns the car side:
+ * 0.1.139: the daemon socket is /run/lane-camera-control/ui.sock (the lane-camera-control unit RuntimeDirectory, as rideani-d).
+ * 0.1.138: the UI reads no car signal and drives no sidecar. The lane-camera-control daemon (kit/lane-camera-control) owns the car side:
  *       its state, log and heartbeat come over the unix socket (daemon_link.js), and the settings go to it as a snapshot
  *       on connect and as each change. The Status page, the Log page and the Lane Warning page draw that state.
  *       Removed: the car signal subscriptions, the sidecar sockets, the gong rule, the Test gong button, the drive log,
@@ -15,12 +15,12 @@ const G = require('./kit/gauges');
 const { createLink } = require('./daemon_link.js');
 const devlog = require('./dev_log.js');
 
-// the daemon's UI socket (lane-control daemon_main.js: SOCK, in the unit's RuntimeDirectory)
-const DAEMON_SOCK = '/run/lane-control/ui.sock';
+// the daemon's UI socket (lane-camera-control daemon_main.js: SOCK, in the unit's RuntimeDirectory)
+const DAEMON_SOCK = '/run/lane-camera-control/ui.sock';
 // the settings the daemon keeps (settings.js KEYS); the UI sends these only
 const SETTING_KEYS = ['speedThreshold', 'gateLane', 'warnSound', 'gongSound', 'sampleFps', 'detectRuntime', 'clearModel', 'resetStatus', 'sendLogs'];
 const ONE_SHOT = ['clearModel', 'resetStatus', 'sendLogs'];
-const APP_VERSION = '0.1.145';   // the version the developer log's report carries
+const APP_VERSION = '0.1.146';   // the version the developer log's report carries
 // 0.1.144: the developer log's relay: the same server and token as rideani-d's (its library.js BUILT_IN); this app sends it
 const LOG_SERVER = 'https://plx.idevglobal.biz';
 const LOG_TOKEN = 'qwer1234';
@@ -116,7 +116,7 @@ function paintWarn(cv, t, inp) {
         : state === 'clear' ? 'Clear to change ' + lever
         : 'No turn signal: lane change not requested';
     cv.text(head, 76, 150, 32, state === 'warn' ? WARN_RED : (state === 'clear' ? WARN_GREEN : (state === 'oncoming' ? WARN_YELLOW : t.text)), { font: 'bold' });
-    cv.text('Red arrow = warning from lane-control; green = clear (the daemon sends each change)', 76, 478, 22, t.dim);
+    cv.text('Red arrow = warning from lane-camera-control; green = clear (the daemon sends each change)', 76, 478, 22, t.dim);
     const n2 = (x) => (typeof x === 'number' ? x.toFixed(2) : '--');
     cv.text('Lane left p ' + n2(inp.pl) + ', right p ' + n2(inp.pr), 76, 506, 22, t.dim);
     return state;
@@ -179,7 +179,7 @@ mgu.run({
                     app: APP_VERSION, service, osRelease: devlog.osRelease(), secrets: [LOG_TOKEN],
                     sections: [
                         { title: 'ui app log', lines: logs.map((l) => new Date(l.t).toISOString() + ' ' + l.text) },
-                        { title: 'lane-control daemon log', lines: daemonLines },
+                        { title: 'lane-camera-control daemon log', lines: daemonLines },
                     ],
                 });
             } catch (e) { reporting = false; logLogsLine('developer log not sent: ' + e.message); return; }
@@ -223,7 +223,7 @@ mgu.run({
                     }
                     render();
                 } else if (m.t === 'logs' && m.ev === 'lines') {
-                    sendReport(Array.isArray(m.lines) ? m.lines.map(String) : [], String(m.service || 'lane-control'));
+                    sendReport(Array.isArray(m.lines) ? m.lines.map(String) : [], String(m.service || 'lane-camera-control'));
                 } else if (m.t === 'logs') {
                     logLogsLine(m.ev === 'sent' ? 'developer log sent, code ' + m.id : 'developer log not sent: ' + m.msg);
                 } else if (m.t === 'ack' && m.ok === false) {
@@ -300,7 +300,7 @@ mgu.run({
             panel(cv, 48, 116, 1504);
             const rows = 10;
             const newest = logs.slice(-rows).reverse();
-            if (!logs.length) cv.text(up ? 'no daemon log yet' : 'not connected to lane-control', 76, 160, 24, t.dim);
+            if (!logs.length) cv.text(up ? 'no daemon log yet' : 'not connected to lane-camera-control', 76, 160, 24, t.dim);
             newest.forEach((l, i) => {
                 const y = 160 + i * 34;
                 cv.text(hms(l.t), 76, y, 20, t.dim);
