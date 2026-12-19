@@ -4,6 +4,7 @@
 // the X-Api-Token header; the body {app, service, os, log}). The reply's id is the code the developer looks up. The
 // answers are rideani-d's: 200 with an id, 410 closed, 429 busy, anything else failed. The DNS is the uplink's (lease).
 const https = require('https');
+const { URL } = require('url');   // 0.1.149: the car's JS runtime has no global URL (the report said bad report server)
 const http = require('http');
 const fs = require('fs');
 const dns = require('dns');

@@ -1,3 +1,9 @@
+## 0.1.149: 개발자 로그가 "bad report server"로 실패하던 문제
+
+- 원인: `dev_log.js`가 전역 `URL`을 썼습니다. 차 안의 앱 실행 환경에는 전역 `URL`이 없어서, 주소를 만드는 단계에서 예외가 나고 "bad report server"로 기록됐습니다. 서버는 응답하지 않았습니다.
+- 고침: `require('url').URL`을 씁니다.
+- 확인: 전역 `URL`을 지운 상태에서 `sim_report.js`를 돌려 통과를 확인합니다.
+
 ## 0.1.148: 데몬이 없어도 개발자 로그를 보냄
 
 - "Send logs to the developer"를 켰을 때 데몬과 연결이 안 되어 있으면, 앱은 자기 로그(UI app log)만 보냅니다. 데몬 섹션에는 "daemon not connected"라고 적습니다. 예전에는 연결이 없으면 보내지 않고 "daemon not connected"만 남겼습니다.
