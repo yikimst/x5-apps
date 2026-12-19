@@ -59,3 +59,16 @@ kit/rideani-aniscaler/ffmpeg/*.tar.xz
 
 # lane-camera-control: SDK and runtime libraries stay on the build PC (not in Git); the car build reads them from here
 kit/lane-camera-control/native/third_party/
+
+# leftover backups, temp copies and old code kept on disk (not in Git)
+apps/lane_change_alert/*.restored
+apps/lane_change_alert/*.bak-*
+apps/lane_change_alert/*.tmp_restore
+apps/rideani/icon_bak.png
+kit/lane-camera-control/_to_delete/
+kit/lane-camera-sidecar/*.__tmp
+kit/lane-camera-sidecar/src/*.__tmp
+kit/rideani-aniscaler/third_party/libva-1.8.3/
+kit/rideani-d/_to_delete/
+kit/rideani-d/test/test_skip_loading.js
+kit/rideani-d/undefined.stdin
