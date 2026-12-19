@@ -18,7 +18,9 @@ const fs = require('fs');
 const path = require('path');
 
 let someip = null;
-try { someip = require('someip'); } catch (e) { /* host preview / not installed */ }
+try { someip = require('someip'); } catch (e) { /* not on the module path */ }
+// 0.1.36: the car's SOME/IP binding is /usr/lib/someip.node (the same one RideAni's daemon loads)
+if (!someip) { try { someip = require(process.env.LANE_CAMERA_CONTROL_SOMEIP || '/usr/lib/someip.node'); } catch (e) { /* host preview */ } }
 
 const APP_ROOT = path.resolve(__dirname, '..', '..', '..');
 const DIRS = [path.join(APP_ROOT, 'someipInterfaces'), path.join(__dirname, '..', '..', 'someipdefs')];

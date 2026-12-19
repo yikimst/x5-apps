@@ -3,13 +3,15 @@
 // Start: the saved settings file is read and the car logic starts from it. With no file (or an unreadable one) the
 // daemon waits for the UI app's settings snapshot. Each snapshot or change from the UI is saved first, then the
 // changed settings are applied one by one (unchanged ones are not applied again).
+const path = require('path');
+const cp = require('child_process');
 const { serve } = require('./ui_link.js');
 const { start } = require('./index.js');
 const store = require('./settings_store.js');
 const { readSettings, readChange, KEYS } = require('./settings.js');
 const { watchSleep } = require('./sleep_watch.js');
 const RING_MAX = 400;   // 0.1.28: the recent log lines kept for the developer log (the UI app sends them)
-const VERSION = '0.1.35';
+const VERSION = '0.1.37';
 
 // the one-shot settings: applied on each time they come as true, then stored as false
 const ONE_SHOT = ['clearModel', 'resetStatus'];
@@ -42,10 +44,26 @@ function createDaemon(opts) {
     return true;
   }
 
+  // 0.1.37: the signal library's configs (someipInterfaces/) are made at each start from the unit's catalog, the way
+  // RideAni's daemon does it. The folder is the one the library reads: APP_ROOT = three levels above its file.
+  function makeSomeip(signalsPath) {
+    return new Promise((resolve) => {
+      const catalog = process.env.LANE_CAMERA_CONTROL_CATALOG || '/etc/oap/someip/someip-interfaces.json';
+      const out = path.join(path.resolve(path.dirname(signalsPath), '..', '..', '..'), 'someipInterfaces');
+      cp.execFile(process.execPath, [path.join(__dirname, 'someip_gen.js'), catalog, path.join(__dirname, 'app.json'), out, path.join(__dirname, 'oapgen.js')],
+        { timeout: 120000 }, (err, stdout, stderr) => {
+          if (err) logLine('someip configs not made: ' + String(stderr || err.message).trim().slice(0, 300));
+          else logLine(String(stdout).trim());
+          resolve();
+        });
+    });
+  }
+
   function startWith(settings) {
     current = settings;
-    starting = start({ native: opts.native, signals: opts.signals, signalsPath: opts.signalsPath, addonPath: opts.addonPath,
-      modelRoot: opts.modelRoot, settings, emit, log: logLine })
+    const gen = opts.signals ? Promise.resolve() : makeSomeip(opts.signalsPath);
+    starting = gen.then(() => start({ native: opts.native, signals: opts.signals, signalsPath: opts.signalsPath, addonPath: opts.addonPath,
+      modelRoot: opts.modelRoot, settings, emit, log: logLine }))
       .then((c) => { ctl = c; return true; })
       .catch((e) => { logLine('start failed: ' + e.message); starting = null; current = null; return false; });
     return starting;

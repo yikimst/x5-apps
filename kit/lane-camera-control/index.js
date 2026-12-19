@@ -17,6 +17,9 @@ function loadRuntime(native, root, runtime, log) {
   return ok;
 }
 
+// 0.1.36: the native core is one per process; a start that failed after init leaves it up
+let coreUp = false;
+
 function start(opts) {
   if (!opts.settings) return Promise.reject(new Error('settings not given: the UI app sends its settings snapshot first'));
   if (!opts.modelRoot) return Promise.reject(new Error('modelRoot not given: the car\'s model directory root'));
@@ -44,10 +47,14 @@ function start(opts) {
     native.onStatus((text) => { try { lc.onNativeStatus(JSON.parse(text)); } catch (e) { log('native status not JSON: ' + e.message); } });
   }
   function initCore(settings) {
+    // 0.1.36: a start that failed after the core came up leaves it running; stop it first so the next start can init
     native.init({ modelDir: path.join(root, config.runtimes[settings.detectRuntime].dir), engine: config.runtimes[settings.detectRuntime].engine, camera: config.camera });
+    coreUp = true;
     native.setOptions({ sampleFps: settings.sampleFps });
   }
 
+  // stop before attach: the addon's stop() clears the callbacks that attach() sets
+  if (coreUp) { try { native.stop(); } catch (e) { /* already down */ } }
   attach();
   initCore(s);
 
@@ -71,6 +78,7 @@ function start(opts) {
       asleep = true;
       lc.deactivate();
       native.stop();
+      coreUp = false;
     },
     // PrepareForSleep false: the core starts again with the settings given, and the car side is used again
     wake(settings) {

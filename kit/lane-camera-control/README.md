@@ -80,6 +80,19 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.37: 신호 설정(someipInterfaces)을 카탈로그에서 생성
+
+- 라이드에니 데몬과 같은 방식: 시작할 때 `/etc/oap/someip/someip-interfaces.json`(`LANE_CAMERA_CONTROL_CATALOG`로 덮어쓸 수 있음)에서 `someip_gen.js`가 앱 `app.json`의 `signals`를 읽어 인터페이스별 설정을 만듭니다. 규칙은 `kit/tools/build.py`의 `manifest_for()`와 같습니다. 생성기는 `oapgen.js`(라이드에니와 같은 파일)가 펌웨어에서 `IFConfigGenerator`를 불러옵니다.
+- 생성 위치: 신호 라이브러리가 보는 `APP_ROOT/someipInterfaces`(라이브러리 파일에서 세 단계 위). 생성이 실패해도 데몬은 시작을 계속하고 로그에 이유를 남깁니다.
+- `component.json`: `someip_gen.js`, `oapgen.js` 추가. 버전 0.1.37.
+- 확인: 시뮬레이션(`sim_someip_gen.js`)은 생성 규칙과 파일 이름을 확인합니다. 차의 카탈로그와 펌웨어 생성기로 실제 생성되는지는 차에서 확인 전입니다.
+
+## 0.1.36: 차에서 확인된 두 문제
+
+- `someip` 모듈 없음: 차에서 "someip native module not available"로 시작이 실패했습니다. 라이드에니 데몬과 같이 `/usr/lib/someip.node`를 fallback으로 불러옵니다(`LANE_CAMERA_CONTROL_SOMEIP`로 덮어쓸 수 있음).
+- `init: already started` 반복 재시작: 시작이 실패하면 native 코어가 살아 남아 다음 스냅샷의 시작이 터졌습니다. 초기화 전에 `native.stop()`을 호출합니다.
+- 아직 남은 것: SOME/IP 설정(someipInterfaces)을 kit이 만들지 않아서 신호 구독이 실패할 수 있습니다. 라이드에니 데몬처럼 설정을 생성하는 단계가 필요합니다. 차에서 확인 전입니다.
+
 ## 0.1.35: 신호 라이브러리를 kit 안으로 (라이드에니와 같은 배치)
 
 - 원인: 데몬이 `/var/opt/mgu-runtime/current/signals.js`를 고정 경로로 불러와서, 차에 그 파일이 없으면 시작하자마자 죽었습니다(재시작 반복).
