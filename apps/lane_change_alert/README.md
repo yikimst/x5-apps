@@ -1,3 +1,15 @@
+## 0.1.148: 데몬이 없어도 개발자 로그를 보냄
+
+- "Send logs to the developer"를 켰을 때 데몬과 연결이 안 되어 있으면, 앱은 자기 로그(UI app log)만 보냅니다. 데몬 섹션에는 "daemon not connected"라고 적습니다. 예전에는 연결이 없으면 보내지 않고 "daemon not connected"만 남겼습니다.
+- 서비스 이름은 "lane-camera-control (daemon not connected)"입니다.
+- 버전 표기(app.json, main.js APP_VERSION)를 0.1.148로 올렸습니다.
+
+## 0.1.147: 설정 항목 이름에서 괄호 설명을 뺌
+
+- 설정 화면의 항목 이름에서 괄호 안 설명을 모두 뺐습니다. 예: "Send logs to the developer" (옛 이름은 "(On sends, then Off; the code shows on the Log page)"가 붙어 있었음).
+- "Sidecar sampling rate"는 "Camera sampling rate"로 바꿨습니다(사이드카를 쓰지 않으므로).
+- 동작은 바뀌지 않았습니다. 바꾼 것은 `app.json`의 label 문자열뿐이고 버전 표기(app.json, main.js APP_VERSION)를 0.1.147로 올렸습니다.
+
 # Lane Change Alert (`lane_change_alert`) 0.1.71 - 진단용
 
 ## 버전 규칙 (매 커밋)

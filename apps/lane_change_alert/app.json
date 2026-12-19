@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Shows the lane-camera-control daemon state (lane change check, warning, camera link, gong) on the Status, Log and Lane Warning pages; the settings go to the daemon. Reads no car signal.",
-  "version": "0.1.146",
+  "version": "0.1.148",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",
@@ -35,7 +35,7 @@
   "settings": [
     {
       "key": "speedThreshold",
-      "label": "Speed threshold for the lane camera (km/h)",
+      "label": "Speed threshold for the lane camera",
       "type": "number",
       "unit": "km/h",
       "default": 15,
@@ -51,13 +51,13 @@
     },
     {
       "key": "gateLane",
-      "label": "Lane and speed check (Off: always check, for stopped tests)",
+      "label": "Lane and speed check",
       "type": "bool",
       "default": true
     },
     {
       "key": "sampleFps",
-      "label": "Sidecar sampling rate (fps per camera pair)",
+      "label": "Camera sampling rate",
       "type": "number",
       "unit": "fps",
       "default": 3,
@@ -70,7 +70,7 @@
     },
     {
       "key": "detectRuntime",
-      "label": "Detection runtime and model (ncnn INT8, or OpenVINO FP32 / INT8 when the build has it)",
+      "label": "Detection runtime and model",
       "type": "choice",
       "default": "ov-int8",
       "options": [
@@ -90,31 +90,31 @@
     },
     {
       "key": "clearModel",
-      "label": "Clear the saved detection model (back to ncnn INT8; Off after use)",
+      "label": "Clear the saved detection model",
       "type": "bool",
       "default": false
     },
     {
       "key": "resetStatus",
-      "label": "Reset status counters (then back to off)",
+      "label": "Reset status counters",
       "type": "bool",
       "default": false
     },
     {
       "key": "sendLogs",
-      "label": "Send logs to the developer (On sends, then Off; the code shows on the Log page)",
+      "label": "Send logs to the developer",
       "type": "bool",
       "default": false
     },
     {
       "key": "warnSound",
-      "label": "Warning sound (gong while the lane camera warns)",
+      "label": "Warning sound",
       "type": "bool",
       "default": false
     },
     {
       "key": "gongSound",
-      "label": "Gong sound (warning and Test gong; 48 types)",
+      "label": "Gong sound",
       "type": "choice",
       "default": "CWA",
       "options": [

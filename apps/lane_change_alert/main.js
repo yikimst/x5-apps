@@ -20,7 +20,7 @@ const DAEMON_SOCK = '/run/lane-camera-control/ui.sock';
 // the settings the daemon keeps (settings.js KEYS); the UI sends these only
 const SETTING_KEYS = ['speedThreshold', 'gateLane', 'warnSound', 'gongSound', 'sampleFps', 'detectRuntime', 'clearModel', 'resetStatus', 'sendLogs'];
 const ONE_SHOT = ['clearModel', 'resetStatus', 'sendLogs'];
-const APP_VERSION = '0.1.146';   // the version the developer log's report carries
+const APP_VERSION = '0.1.148';   // the version the developer log's report carries
 // 0.1.144: the developer log's relay: the same server and token as rideani-d's (its library.js BUILT_IN); this app sends it
 const LOG_SERVER = 'https://plx.idevglobal.biz';
 const LOG_TOKEN = 'qwer1234';
@@ -245,7 +245,12 @@ mgu.run({
                 if (v === true) {
                     // sendLogs: the daemon answers with its lines ('logs' ev 'lines'); the report is sent from here
                     const sent = link.send({ t: 'set', key, value: true });   // the daemon applies it once and stores false
-                    if (!sent) { fileLog(key + ' not sent: the daemon is not connected'); logs.push({ t: Date.now(), text: key + ': daemon not connected' }); }
+                    if (!sent) {
+                        // no daemon: the UI's own log is still sent (the daemon's section says why it is missing)
+                        fileLog(key + ': daemon not connected, sending the UI log only');
+                        logs.push({ t: Date.now(), text: key + ': daemon not connected, sending the UI log only' });
+                        sendReport(['daemon not connected: no daemon log'], 'lane-camera-control (daemon not connected)');
+                    }
                     settings.set(key, false);
                 }
             } else {
