@@ -80,6 +80,12 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.32: UI 소켓 그룹을 tm_oap_app으로 바꿈
+
+- 원인: 데몬은 root로 돌고 소켓을 root 그룹으로 만듭니다. UI 앱(OAP 앱 프로세스)은 tm_oap_app 그룹만 있어서 연결하지 못했고, 데몬은 떠 있어도 앱 화면에는 "not connected"가 나왔습니다. 예전 사이드카는 SocketGroup=tm_oap_app이었습니다.
+- 고침: `ui_link.js`가 소켓을 만든 뒤 `/etc/group`에서 tm_oap_app의 gid를 찾아 소켓 그룹을 바꿉니다. 그룹이 없으면 로그만 남기고 계속 돕니다.
+- 확인: 시뮬레이션은 gid 찾기만 확인합니다. 차에서 `ls -l /run/lane-camera-control/ui.sock`의 그룹이 tm_oap_app인지 확인해야 합니다.
+
 ## 0.1.31: 차량용 애드온 빌드 확인, 버전 맞춤
 
 - 차량용 애드온을 WSL에서 `sh build.sh`로 빌드했습니다(Docker, Ubuntu 18.04, glibc 2.27). `build/lane_native.node` 11,751,912 bytes를 만들었고 `native/build/lane_native_car.node`와 해시가 같습니다. ABI 검사와 시뮬레이션은 같은 실행에서 통과했습니다.
