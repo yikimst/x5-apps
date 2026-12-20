@@ -138,6 +138,12 @@ class LaneControl {
   // the native part's status (sidecar fields: state, recv, analyse, phase, map, score, warn, camera, analysis, input, decoder, model)
   onNativeStatus(obj) {
     this.sidecar = obj;
+    // 0.1.47: the camera's changes are logged (only the change, not every status)
+    const camKey = (obj.camera || 'na') + '|' + (obj.camera_error || '');
+    if (camKey !== this.lastCamKey) {
+      this.lastCamKey = camKey;
+      this.log('camera: ' + (obj.camera || 'na') + (obj.camera_error ? ' (' + obj.camera_error + ')' : ''));
+    }
     this.camera = { status: obj.camera || 'na', error: obj.camera_error || '' };
     this.publish();
   }
@@ -227,6 +233,8 @@ class LaneControl {
     const side = this.rule.side();
     const key = (recv ? 1 : 0) + ' ' + side;
     if (key !== this.lastSet) {
+      // 0.1.47: every change of receive or side is logged, with the speed it was decided on
+      this.log('check: receive ' + (recv ? 'on' : 'off') + ', side ' + side + ', speed ' + (this.rule.speed === null ? 'unknown' : this.rule.speed.toFixed(1) + ' km/h'));
       this.lastSet = key;
       this.native.setCheck(recv, side);
     }
@@ -299,7 +307,6 @@ class LaneControl {
     st.lastAt = at;
     st.lastResult = 'waiting for the car';
     st.lastMs = -1;
-    this.log('gong ' + a.method + ' ' + JSON.stringify(args));
     let p;
     try { p = Promise.resolve(this.signals.call(this.gongP, a.method, args, 5000)); } catch (e) { p = Promise.reject(e); }   // sent at once
     return p.then(() => { st.ok++; st.lastResult = 'accepted'; st.lastMs = this.clock.now() - at; st.reason = ''; this.publish(); },

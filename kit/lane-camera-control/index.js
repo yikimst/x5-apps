@@ -13,7 +13,8 @@ function loadRuntime(native, root, runtime, log) {
   const r = config.runtimes[runtime];
   if (!r) return false;
   const ok = native.setModel(path.join(root, r.dir), r.engine);
-  if (!ok) log('runtime ' + runtime + ' NOT loaded (the previous model is kept)');
+  // 0.1.46: the success is logged too (before, only a failure was)
+  log(ok ? 'runtime ' + runtime + ' loaded: ' + r.dir + ' (' + r.engine + ')' : 'runtime ' + runtime + ' NOT loaded (the previous model is kept)');
   return ok;
 }
 
@@ -45,11 +46,13 @@ function start(opts) {
   // the native callbacks and the core. The addon clears both on stop(), so a wake sets them again.
   function attach() {
     native.onWarn((w) => lc.onWarn(w));
+    if (native.onLog) native.onLog((text) => log(text));   // 0.1.48: the core's own log lines
     native.onStatus((text) => { try { lc.onNativeStatus(JSON.parse(text)); } catch (e) { log('native status not JSON: ' + e.message); } });
   }
   function initCore(settings) {
     // 0.1.36: a start that failed after the core came up leaves it running; stop it first so the next start can init
     native.init({ modelDir: path.join(root, config.runtimes[settings.detectRuntime].dir), engine: config.runtimes[settings.detectRuntime].engine, camera: config.camera });
+    log('core started: runtime ' + settings.detectRuntime + ' (' + config.runtimes[settings.detectRuntime].dir + ', ' + config.runtimes[settings.detectRuntime].engine + ')');
     coreUp = true;
     native.setOptions({ sampleFps: settings.sampleFps });
   }

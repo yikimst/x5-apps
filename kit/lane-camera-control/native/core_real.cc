@@ -151,12 +151,26 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
 class AvbReceiver : public CameraReceiver {
 public:
     explicit AvbReceiver(Feed &feed) : feed_(feed) {}
-    bool start(std::string *err) override { return avb.start(kStream, on_camera_bytes, &feed_, err); }
+    bool start(std::string *err) override {
+        std::string e;
+        const bool ok = avb.start(kStream, on_camera_bytes, &feed_, &e);
+        // 0.1.48: the join is logged when it changes (the link retries, so not on every try)
+        if (!logged_ || ok != last_ok_) {
+            logged_ = true;
+            last_ok_ = ok;
+            if (ok) std::fprintf(stderr, "avb: joined %s, waiting for packets\n", kStream);
+            else std::fprintf(stderr, "avb: not receiving %s: %s\n", kStream, e.c_str());
+        }
+        if (err && !ok) *err = e;
+        return ok;
+    }
     void stop() override { avb.stop(); }
     AvbSource avb;
 
 private:
     Feed &feed_;
+    bool logged_ = false;
+    bool last_ok_ = false;
 };
 
 }  // namespace
@@ -331,6 +345,7 @@ private:
         Judge judge;
         bool last_warn = false;
         unsigned long analysed = 0;
+        double last_log_s = -1e9;
         while (!p.quit.load()) {
             SampleResult r;
             if (!p.results.pop(r, 200)) continue;
@@ -344,6 +359,16 @@ private:
                           warn ? "WARN" : "clear", r.pair == 0 ? "rear" : "side", r.hit ? "hit" : "-", r.score,
                           r.decode_ms, r.infer_ms);
             p.input.set_analysis(text);
+            // 0.1.48: the sidecar's analysis line: a hit, a change of the warning, and once a second
+            if (r.hit || warn != last_warn || r.t_s - last_log_s >= 1.0) {
+                last_log_s = r.t_s;
+                const std::string dec_txt = r.decoded ? (r.gpu_why.empty() ? std::string("ok") : "ok, GPU: " + r.gpu_why)
+                                                      : "no picture, " + r.why;
+                std::fprintf(stderr, "%s analysis %lu: %s, %s hit %d, score %.2f, decode %.0f ms (%s), infer %.1f ms, side %s\n",
+                             r.decoder, analysed, warn ? "WARN" : "clear", r.pair == 0 ? "rear" : "side", r.hit ? 1 : 0, r.score,
+                             r.decode_ms, dec_txt.c_str(), r.infer_ms,
+                             r.side == Blinker::Left ? "left" : (r.side == Blinker::Right ? "right" : "none"));
+            }
             if (warn != last_warn) {
                 last_warn = warn;
                 if (on_warn) on_warn(warn);

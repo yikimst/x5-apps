@@ -4,12 +4,14 @@
 #include <mutex>
 #include <string>
 #include "core.h"
+#include "log_tap.h"
 
 namespace {
 
 Core *g_core = nullptr;
 napi_threadsafe_function g_warn_fn = nullptr;
 napi_threadsafe_function g_status_fn = nullptr;
+napi_threadsafe_function g_log_fn = nullptr;   // 0.1.48: the core's log lines (stderr) to JS
 std::mutex g_m;
 
 void throw_error(napi_env env, const char *msg) {
@@ -31,6 +33,29 @@ bool get_prop(napi_env env, napi_value obj, const char *name, napi_value *out) {
     bool has = false;
     if (napi_has_named_property(env, obj, name, &has) != napi_ok || !has) return false;
     return napi_get_named_property(env, obj, name, out) == napi_ok;
+}
+
+// 0.1.48: a line the core writes to stderr (the same lines the old sidecar wrote), on the tap's reader thread
+void on_core_log(const std::string &line) {
+    napi_threadsafe_function f = nullptr;
+    {
+        std::lock_guard<std::mutex> g(g_m);
+        f = g_log_fn;
+    }
+    if (!f) return;
+    std::string *box = new std::string(line);
+    if (napi_call_threadsafe_function(f, box, napi_tsfn_nonblocking) != napi_ok) delete box;   // queue full: the line is dropped
+}
+
+void log_call(napi_env env, napi_value js_cb, void *, void *data) {
+    std::string *box = static_cast<std::string *>(data);
+    if (env && js_cb) {
+        napi_value v, undef;
+        napi_create_string_utf8(env, box->c_str(), box->size(), &v);
+        napi_get_undefined(env, &undef);
+        napi_call_function(env, undef, js_cb, 1, &v, nullptr);
+    }
+    delete box;
 }
 
 // called on the core's thread with a JSON text: parsed on Node's thread by the JS callback
@@ -233,6 +258,37 @@ napi_value OnStatus(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+// onLog(fn(text)): the core's log lines, from the first call on (the stderr is kept, copied to the journal too)
+napi_value OnLog(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    napi_valuetype t;
+    if (argc < 1 || napi_typeof(env, argv[0], &t) != napi_ok || t != napi_function) { throw_error(env, "onLog needs a function"); return nullptr; }
+    napi_value name;
+    napi_create_string_utf8(env, "lane_native_log", NAPI_AUTO_LENGTH, &name);
+    napi_threadsafe_function f = nullptr;
+    // queue of 256: a burst of lines is dropped rather than growing without limit
+    if (napi_create_threadsafe_function(env, argv[0], nullptr, name, 256, 1, nullptr, nullptr, nullptr, log_call, &f) != napi_ok) {
+        throw_error(env, "onLog: cannot make the thread-safe function");
+        return nullptr;
+    }
+    napi_threadsafe_function old = nullptr;
+    {
+        std::lock_guard<std::mutex> g(g_m);
+        old = g_log_fn;
+        g_log_fn = f;
+    }
+    if (old) napi_release_threadsafe_function(old, napi_tsfn_release);
+    static bool tapping = false;   // the stderr copy starts once, with the first listener
+    if (!tapping) {
+        tapping = true;
+        log_tap().set_listener([](const std::string &l) { on_core_log(l); });
+        log_tap().start();
+    }
+    return nullptr;
+}
+
 // stop(): stops the core and releases the callback
 napi_value Stop(napi_env env, napi_callback_info) {
     Core *c = nullptr;
@@ -268,6 +324,7 @@ napi_value Init_Module(napi_env env, napi_value exports) {
         {"setModel", nullptr, SetModel, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onWarn", nullptr, OnWarn, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onStatus", nullptr, OnStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"onLog", nullptr, OnLog, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setOptions", nullptr, SetOptions, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"stop", nullptr, Stop, nullptr, nullptr, nullptr, napi_default, nullptr},
     };

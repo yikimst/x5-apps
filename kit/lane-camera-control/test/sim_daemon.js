@@ -72,7 +72,7 @@ const logs = (c) => c.got.filter((m) => m.t === 'log');
   const s2 = states(ui).slice(-1)[0];
   check('state shows receive on and side left', s2 && s2.receive === true && s2.side === 'left', J(s2));
   check('the gong comes (requestGong) at once', gong.indexOf('requestGong') >= 0, J(gong));
-  check('the log reaches the UI app', logs(ui).some((l) => l.text.indexOf('gong requestGong') >= 0), J(logs(ui).slice(0, 2)));
+  check('the log reaches the UI app (receive change line)', logs(ui).some((l) => l.text.indexOf('check: receive on') >= 0), J(logs(ui).slice(0, 2)));
 
   ui.send({ t: 'set', key: 'nope', value: 1 });
   await sleep(50);
