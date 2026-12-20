@@ -81,7 +81,7 @@ function start(opts) {
       if (asleep) return;
       asleep = true;
       lc.deactivate();
-      native.stop();
+      try { native.stop(); } catch (e) { log('sleep: native stop failed: ' + e.message); }   // 0.1.51: never ends the daemon
       coreUp = false;
     },
     // PrepareForSleep false: the core starts again with the settings given, and the car side is used again

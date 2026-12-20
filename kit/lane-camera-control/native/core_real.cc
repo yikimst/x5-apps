@@ -147,6 +147,20 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
     }
 }
 
+// 0.1.49: the runtime name (ncnn-int8, ov-fp32, ...) for an engine and a model folder; set_model and start use it.
+bool runtime_key_of(const std::string &dir, const std::string &engine, std::string *key, std::string *err) {
+    std::string k;
+    if (engine == "ncnn") k = "ncnn-";
+    else if (engine == "openvino") k = "ov-";
+    else { if (err) *err = "unknown engine " + engine; return false; }
+    if (dir.find("int8") != std::string::npos) k += "int8";
+    else if (dir.find("fp16") != std::string::npos) k += "fp16";
+    else if (dir.find("fp32") != std::string::npos) k += "fp32";
+    else { if (err) *err = "model folder name has no int8, fp16 or fp32"; return false; }
+    *key = k;
+    return true;
+}
+
 // The AVB join: the receiver the camera link drives (the bridge is dlopen'ed by AvbSource).
 class AvbReceiver : public CameraReceiver {
 public:
@@ -186,6 +200,17 @@ public:
         const size_t slash = cfg.model_dir.find_last_of('/');
         set_model_root(slash == std::string::npos ? std::string() : cfg.model_dir.substr(0, slash + 1));
         set_runtime_file(std::string());   // the daemon keeps the choice; the sidecar's own file is not used
+        // 0.1.49: the workers load the configured model (the engine and folder from the daemon); before this, the
+        // start only waited for a UI change, so no model was loaded after a daemon start
+        {
+            std::string key, kerr;
+            if (runtime_key_of(cfg.model_dir, cfg.engine, &key, &kerr)) {
+                std::string serr;
+                if (!set_runtime_choice(key, &serr)) std::fprintf(stderr, "start: runtime %s not set: %s\n", key.c_str(), serr.c_str());
+            } else {
+                std::fprintf(stderr, "start: %s\n", kerr.c_str());
+            }
+        }
         retry_ms_ = cfg.camera_retry_ms;
         lost_ms_ = cfg.camera_lost_ms;
         build(cfg.model_dir);
@@ -212,13 +237,7 @@ public:
     bool set_model(const std::string &dir, const std::string &engine, std::string *err) override {
         std::lock_guard<std::mutex> g(m_);
         std::string key;
-        if (engine == "ncnn") key = "ncnn-";
-        else if (engine == "openvino") key = "ov-";
-        else { if (err) *err = "unknown engine " + engine; return false; }
-        if (dir.find("int8") != std::string::npos) key += "int8";
-        else if (dir.find("fp16") != std::string::npos) key += "fp16";
-        else if (dir.find("fp32") != std::string::npos) key += "fp32";
-        else { if (err) *err = "model folder name has no int8, fp16 or fp32"; return false; }
+        if (!runtime_key_of(dir, engine, &key, err)) return false;
         const size_t slash = dir.find_last_of('/');
         set_model_root(slash == std::string::npos ? std::string() : dir.substr(0, slash + 1));
         const bool ok = set_runtime_choice(key, err);

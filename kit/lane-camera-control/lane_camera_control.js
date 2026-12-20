@@ -164,6 +164,14 @@ class LaneControl {
   onLanes(v) {
     const l = decodeLane(v, 'laneLeft');
     const r = decodeLane(v, 'laneRight');
+    // 0.1.49: the lane data while the turn signal is on (the side check is in play), logged when it changes
+    // (probabilities to one decimal, so the line does not repeat for every small change)
+    const p = (x) => (x === null ? 'no data' : x.toFixed(1));
+    const key = [p(l.prob), p(r.prob), l.oncoming, r.oncoming].join(' ');
+    if (this.rule.turnShown && key !== this.lastLanesKey && this.log) {
+      this.lastLanesKey = key;
+      this.log('lanes: left ' + p(l.prob) + (l.oncoming ? ' oncoming' : '') + ', right ' + p(r.prob) + (r.oncoming ? ' oncoming' : ''));
+    }
     this.rule.setLanes(l.prob, r.prob, l.oncoming, r.oncoming);
     this.update();
   }

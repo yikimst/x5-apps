@@ -5,9 +5,9 @@ NODE_INC ?= $(dir $(NODE_BIN))../include/node
 CXXFLAGS ?= -std=c++17 -O2 -fPIC -Wall -Wextra
 CORE ?= core_stub.cc
 
-build/lane_native.node: lane_native.cc core.h camera_link.h camera_link.cc $(CORE)
+build/lane_native.node: lane_native.cc core.h camera_link.h camera_link.cc $(CORE) src/log_tap.cpp src/log_tap.h src/shutdown_stop.h
 	mkdir -p build
-	$(CXX) $(CXXFLAGS) -shared -I$(NODE_INC) -o $@ lane_native.cc $(CORE) camera_link.cc -lpthread
+	$(CXX) $(CXXFLAGS) -shared -I$(NODE_INC) -Isrc -o $@ lane_native.cc $(CORE) camera_link.cc src/log_tap.cpp -lpthread   # 0.1.51: log_tap for onLog
 
 # The REAL core (core_real.cc) with the camera, decode and detector sources it uses (all of src/ except main.cpp, the old sidecar process).
 # Host build on the dev VM: the decoders and detectors that are not built (LCS_MSDK, LCS_FFMPEG, LCS_NCNN unset) are

@@ -98,7 +98,9 @@ bool DetectInferencer::in_band(const Detection &d, int half) const {
 bool DetectInferencer::qualifies(const Detection &d, Blinker side) const {
     if (!is_vehicle(d.cls) || d.score < conf_) return false;
     if (height_rows(d) < rule_.min_h * kHalfH) return false;
-    const std::vector<Point> &zone = side == Blinker::Left ? rule_.zone_left : rule_.zone_right;
+    // 0.1.53: the rear picture is mirrored against the view from the driver's seat: the left signal checks the zone on the
+    // picture's right (zone_right), the right signal the zone on its left (zone_left)
+    const std::vector<Point> &zone = side == Blinker::Left ? rule_.zone_right : rule_.zone_left;
     return box_hits(d, w_, h_, rule_.roi_r0, rule_.roi_r1, zone);
 }
 

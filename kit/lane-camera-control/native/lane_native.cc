@@ -5,6 +5,7 @@
 #include <string>
 #include "core.h"
 #include "log_tap.h"
+#include "src/shutdown_stop.h"   // 0.1.51: the bounded stop
 
 namespace {
 
@@ -290,19 +291,34 @@ napi_value OnLog(napi_env env, napi_callback_info info) {
 }
 
 // stop(): stops the core and releases the callback
+// 0.1.51: the core's stop runs with a bound (the core waits for its threads and the camera receiver's packet callback,
+// which can take long). The Node thread (the sleep, the service stop) waits at most kStopWaitMs. When the stop does not
+// finish in time, the core is kept (not deleted) and the callbacks are not released: the core's threads may still use
+// them. The callbacks are detached first, so no new call reaches JS.
 napi_value Stop(napi_env env, napi_callback_info) {
+    const int kStopWaitMs = 800;
     Core *c = nullptr;
-    napi_threadsafe_function f = nullptr;
     {
         std::lock_guard<std::mutex> g(g_m);
         c = g_core;
         g_core = nullptr;
-        f = g_warn_fn;
-        g_warn_fn = nullptr;
     }
     if (c) {
-        c->stop();
+        const bool done = shutdown_stop::stop_bounded([c]() { c->stop(); }, kStopWaitMs);
+        if (!done) {
+            std::lock_guard<std::mutex> g(g_m);
+            g_warn_fn = nullptr;     // not released: a thread may still call it
+            g_status_fn = nullptr;
+            (void)env;
+            return nullptr;          // the core is not deleted: its stop is still running
+        }
         delete c;
+    }
+    napi_threadsafe_function f = nullptr;
+    {
+        std::lock_guard<std::mutex> g(g_m);
+        f = g_warn_fn;
+        g_warn_fn = nullptr;
     }
     if (f) napi_release_threadsafe_function(f, napi_tsfn_release);
     napi_threadsafe_function sf = nullptr;

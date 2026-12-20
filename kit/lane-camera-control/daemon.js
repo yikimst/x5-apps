@@ -11,7 +11,7 @@ const store = require('./settings_store.js');
 const { readSettings, readChange, KEYS } = require('./settings.js');
 const { watchSleep } = require('./sleep_watch.js');
 const RING_MAX = 400;   // 0.1.28: the recent log lines kept for the developer log (the UI app sends them)
-const VERSION = '0.1.48';
+const VERSION = '0.1.53';
 
 // the one-shot settings: applied on each time they come as true, then stored as false
 const ONE_SHOT = ['clearModel', 'resetStatus'];
@@ -139,7 +139,12 @@ function createDaemon(opts) {
     link,
     ctl: () => ctl,
     settings: () => current,
-    close() { if (sleepWatch) sleepWatch.stop(); if (ctl) ctl.stop(); link.close(); },
+    // 0.1.52: each step runs even when an earlier one throws (the UI socket is closed in any case)
+    close() {
+      try { if (sleepWatch) sleepWatch.stop(); } catch (e) { logLine('close: sleep watch: ' + e.message); }
+      try { if (ctl) ctl.stop(); } catch (e) { logLine('close: native stop: ' + e.message); }
+      try { link.close(); } catch (e) { logLine('close: socket: ' + e.message); }
+    },
   };
 }
 

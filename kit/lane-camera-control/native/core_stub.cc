@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>   // 0.1.51: LCS_STUB_STOP_MS (test only)
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -83,6 +84,7 @@ public:
             if (!running_) return;
             running_ = false;
         }
+        if (const char *ms = std::getenv("LCS_STUB_STOP_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(ms)));   // 0.1.51: a slow stop, for the test
         cv_.notify_all();
         if (th_.joinable()) th_.join();
     }
