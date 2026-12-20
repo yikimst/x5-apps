@@ -10,6 +10,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
     const seen = [];
     const b = createBridge({ node: process.execPath, libPath: path.join(__dirname, 'fake_signals_lib.js'), restartMs: 200, log: (t) => seen.push(String(t)) });
+    // subscriptions made before the child is up wait for it (the daemon starts like this)
+    const early = await Promise.all([b.watch('de.x.Early', '1', { f: () => {} }), b.proxy('de.x.Early', '1')]);
+    check('subscriptions made before the child is up are answered', early[0].error === null && typeof early[1].pid === 'number', early);
     await wait(300);
     const w = await b.watch('de.x.Vehicle', '1', { speed: (v) => seen.push('speed ' + JSON.stringify(v)) });
     check('watch answers with no error', w.error === null, w);
