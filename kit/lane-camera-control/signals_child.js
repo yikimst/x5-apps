@@ -28,7 +28,7 @@ const ops = {
     watch(m) {
         const fields = {};
         m.fields.forEach((name) => { fields[name] = (v) => out({ ev: 'cb', cid: m.cids[name], value: v }); });
-        return lib.watch(m.iface, m.inst, fields, logger).then((res) => ({ error: (res && res.error) || null }));
+        return lib.watch(m.iface, m.inst, fields, logger, m.opts || undefined).then((res) => ({ error: (res && res.error) || null }));
     },
     proxy(m) {
         return lib.proxy(m.iface, m.inst).then((p) => { handles.set(m.pid, p); return null; });

@@ -88,6 +88,10 @@ function createBridge(opts) {
         readline.createInterface({ input: child.stdout }).on('line', onLine);
         child.stderr.on('data', (d) => log('signal child: ' + String(d).trim().slice(0, 300)));
         child.on('error', (e) => { log('signal child cannot start (' + nodePath + '): ' + e.message); stopped = true; });
+        // 0.1.42: a write to a child that just died is EPIPE on its stdin; with no listener it ends the daemon
+        child.stdin.on('error', (e) => log('signal child input: ' + e.code));
+        child.stdout.on('error', (e) => log('signal child output: ' + e.code));
+        child.stderr.on('error', () => {});
         child.on('close', (code, sig) => {
             log('signal child ended (' + code + (sig ? ' ' + sig : '') + ')');
             ready = false;
@@ -102,11 +106,11 @@ function createBridge(opts) {
 
     return {
         // fields: {name: fn(value)}; resolves {error}, never rejects
-        watch(iface, inst, fields) {
+        watch(iface, inst, fields, opts) {
             const names = Object.keys(fields || {});
             const cids = {};
             names.forEach((n) => { const cid = ++seq; cids[n] = cid; cbs.set(cid, fields[n]); });
-            const m = { op: 'watch', iface: iface, inst: String(inst), fields: names, cids: cids };
+            const m = { op: 'watch', iface: iface, inst: String(inst), fields: names, cids: cids, opts: opts || null };
             return subscribe(m, (v) => ({ error: (v && v.error) || null }));
         },
         // resolves {pid}; the proxy is made at the start or the restart

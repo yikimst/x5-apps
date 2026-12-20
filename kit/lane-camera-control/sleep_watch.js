@@ -48,6 +48,7 @@ function watchSleep(opts) {
       return;
     }
     child = c;
+    c.stderr.on('data', () => {});   // 0.1.42: read, so a full pipe never blocks dbus-monitor
     c.stdout.on('data', (d) => {
       buf += d;
       let i;

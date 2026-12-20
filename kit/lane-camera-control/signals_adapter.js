@@ -8,7 +8,7 @@ function createSignalsAdapter(lib, log) {
   const L = log || (() => {});
   if (lib.someipLoadError && lib.someipLoadError()) L('someip load failed: ' + lib.someipLoadError());
   return {
-    watch: (iface, inst, fields) => lib.watch(iface, inst, fields, { warn: (m) => L('signals warn ' + m), info: (m) => L(m) }),
+    watch: (iface, inst, fields, opts) => lib.watch(iface, inst, fields, { warn: (m) => L('signals warn ' + m), info: (m) => L(m) }, opts),
     proxy: (iface, inst) => lib.proxy(iface, inst),
     on: (p, ev, fn) => lib.on(p, ev, fn, { warn: (m) => L('signals warn ' + m), info: (m) => L(m) }),
     call: (p, method, args, timeoutMs) => lib.call(p, method, args, timeoutMs),

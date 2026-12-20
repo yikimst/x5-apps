@@ -9,6 +9,7 @@ function check(name, ok, detail) { if (!ok) failed++; console.log((ok ? 'PASS ' 
 function fakeChild() {
   const c = new EventEmitter();
   c.stdout = new EventEmitter();
+  c.stderr = new EventEmitter();   // the daemon reads dbus-monitor's stderr too (0.1.42)
   c.kill = () => { c.killed = true; };
   return c;
 }

@@ -92,7 +92,8 @@ class LaneControl {
   async start() {
     // 0.1.11: a car signal is used only while active (off during a sleep)
     const g = (fn) => (v) => { if (this.active) fn(v); };
-    await this.signals.watch(SIG_VEH, INST, { statusCarSpeed2: g((v) => this.onSpeed(v)) });
+    // 0.1.42: pollMs 2000: a car that holds its speed sends no change, so the speed is read again every 2 s (as kit/runtime/parked.js does)
+    await this.signals.watch(SIG_VEH, INST, { statusCarSpeed2: g((v) => this.onSpeed(v)) }, { pollMs: 2000 });
     await this.signals.watch(SIG_LIGHT, INST, { IndicatorSteeringColumn: g((v) => this.onStalk(v)) });
     await this.signals.watch(SIG_LIFECYCLE, 'Front', { powerStateDetailed: g((v) => { this.car.power = JSON.stringify(v); this.publish(); }) });
     const lci = await this.signals.proxy(SIG_LCI, INST);
@@ -142,7 +143,9 @@ class LaneControl {
   }
 
   onSpeed(v) {
-    this.rule.setSpeed(decodeSpeed(v));
+    const kmh = decodeSpeed(v);
+    if (!this.speedSeen && kmh !== null && this.log) { this.speedSeen = true; this.log('car speed: first value ' + kmh.toFixed(1) + ' km/h'); }
+    this.rule.setSpeed(kmh);
     this.sendSpeed();
     this.update();
   }

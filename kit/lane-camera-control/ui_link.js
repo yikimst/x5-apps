@@ -107,7 +107,10 @@ function serve(opts) {
       else if (msg.t === 'log') {
         if (c.logs.length >= MAX_PENDING_LOGS) { c.logs.shift(); c.dropped++; }   // the oldest goes; the count is kept
         c.logs.push(msg);
-      } else c.logs.push(msg);
+      } else {
+        if (c.logs.length >= MAX_PENDING_LOGS) { c.logs.shift(); c.dropped++; }   // 0.1.42: capped too (heartbeats, acks)
+        c.logs.push(msg);
+      }
       flush(c);
     }
   }
