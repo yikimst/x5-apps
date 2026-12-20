@@ -80,6 +80,22 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.40: 브리지 테스트 추가 (슬립, 소켓)
+
+- 코드 동작은 0.1.39와 같습니다. 테스트만 추가했습니다.
+- `test/sim_signals_bridge.js`: 호출 왕복, 이벤트, 자식 종료 뒤 구독 재전송.
+- `test/sim_sleep_bridge.js`: 슬립 중 자식 유지, 슬립 중 자식 종료와 재시작, 깨어난 뒤 호출.
+- `test/sim_socket_bridge.js`: UI 소켓과 자식 파이프를 함께. 스냅샷, 설정 변경, 자식 종료 뒤 UI 연결과 상태 유지, 새 UI 클라이언트.
+- 차에서는 여전히 미확인: `/usr/bin/node`로 자식 실행, `someip.node` 로드, 실제 슬립 신호.
+
+## 0.1.39: 신호 라이브러리를 차의 /usr/bin/node 자식 프로세스로
+
+- 원인: 0.1.38 차 로그 `someip load failed: /usr/lib/someip.node: undefined symbol: _ZN2v82V813DisposeGlobalEPPNS_8internal6ObjectE`. `someip.node`는 옛 V8(Node 8~10 계열)용이라 jap-node22에서는 로드되지 않습니다. 라이드에니도 이 모듈을 시스템 `/usr/bin/node`에서 불러옵니다.
+- 고침: 신호 라이브러리는 `signals_child.js`가 `/usr/bin/node`에서 돌고(`LANE_CAMERA_CONTROL_SIGNAL_NODE`로 바꿀 수 있음), 데몬은 `signals_bridge.js`로 JSON 줄 프로토콜을 주고받습니다. 데몬 쪽 인터페이스(watch, proxy, on, call)는 그대로입니다.
+- 자식이 죽으면 2초 뒤 다시 띄우고, 구독(watch, proxy, on)을 만든 순서대로 하나씩 다시 보냅니다. 재시작 중 호출은 실패하고 로그에 남습니다.
+- 자식 코드는 Node 8 문법으로 씁니다(차의 /usr/bin/node가 v8이므로).
+- 확인: `sim_signals_bridge.js`가 호출 왕복, 이벤트, 자식 종료 뒤 재구독을 확인합니다(가짜 라이브러리로). 차에서 `/usr/bin/node`로 `someip.node`가 로드되는지, 실제 신호가 오는지는 아직 확인 전입니다.
+
 ## 0.1.38: someip 로드 실패 이유를 로그에
 
 - 0.1.37 차 로그: `someip configs: 8 written`은 성공. 그 뒤 `start failed: someip native module not available`. 로드 에러를 버리고 있어서 원인을 알 수 없었습니다.

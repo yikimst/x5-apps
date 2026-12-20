@@ -25,7 +25,8 @@ function start(opts) {
   if (!opts.modelRoot) return Promise.reject(new Error('modelRoot not given: the car\'s model directory root'));
   const log = opts.log || (() => {});
   const native = opts.native || require(opts.addonPath || path.join(__dirname, 'native', 'build', 'lane_native.node'));
-  const signals = opts.signals || createSignalsAdapter(require(opts.signalsPath), log);
+  // 0.1.39: the library runs in a child on the car's /usr/bin/node (signals_bridge.js), not in this process
+  const signals = opts.signals || require('./signals_bridge.js').sharedBridge({ libPath: opts.signalsPath, log: log });
   const s = readSettings(opts.settings);
   const root = opts.modelRoot;
   const lc = new LaneControl({
