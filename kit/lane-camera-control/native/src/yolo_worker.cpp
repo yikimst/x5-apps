@@ -112,8 +112,7 @@ const char *short_model(const std::string &dir) {
 std::string decoder_status_text() {
     auto dec = [](int v) -> const char * { return v == 1 ? "GPU" : v == 2 ? "software" : "none yet"; };
     return std::string("asked ") + (g_want_hw.load() ? "GPU" : "software") + ", in use " + dec(g_dec_used[0].load()) +
-           "/" + dec(g_dec_used[1].load()) + ", GPU " + (g_hw_ok.load() ? "ok" : "NOT open") + ", FFmpeg " +
-           (g_sw_ok.load() ? "ok" : "NOT open");
+           "/" + dec(g_dec_used[1].load()) + ", GPU " + (g_hw_ok.load() ? "ok" : "NOT open");   // 0.1.45: no FFmpeg part (the car build has none)
 }
 
 std::string model_status_text() {
