@@ -2,7 +2,7 @@
   "id": "lane_change_alert",
   "title": "Lane Change Alert",
   "description": "Shows the lane-camera-control daemon state (lane change check, warning, camera link, gong) on the Status, Log and Lane Warning pages; the settings go to the daemon. Reads no car signal.",
-  "version": "0.1.150",
+  "version": "0.1.152",
   "vendor": "custom",
   "loggingId": "LCA1",
   "iconGlyph": "LCA",

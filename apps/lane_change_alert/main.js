@@ -20,7 +20,7 @@ const DAEMON_SOCK = '/run/lane-camera-control/ui.sock';
 // the settings the daemon keeps (settings.js KEYS); the UI sends these only
 const SETTING_KEYS = ['speedThreshold', 'gateLane', 'warnSound', 'gongSound', 'sampleFps', 'detectRuntime', 'clearModel', 'resetStatus', 'sendLogs'];
 const ONE_SHOT = ['clearModel', 'resetStatus', 'sendLogs'];
-const APP_VERSION = '0.1.150';   // the version the developer log's report carries
+const APP_VERSION = '0.1.152';   // the version the developer log's report carries
 // 0.1.144: the developer log's relay: the same server and token as rideani-d's (its library.js BUILT_IN); this app sends it
 const LOG_SERVER = 'https://plx.idevglobal.biz';
 const LOG_TOKEN = 'qwer1234';
@@ -148,6 +148,7 @@ mgu.run({
         const logs = [];                // { t, text } from the daemon's log lines
         let lastDrawAt = 0;
         let page = 0;
+        let logY = 0, logDrag = null;   // 0.1.152: lines scrolled back from the newest; the drag in progress
         const PAGES = ['Status', 'Log', 'Lane Warning'];
 
         function tabs(cv, t) {
@@ -234,7 +235,7 @@ mgu.run({
         });
 
         // ----- buttons and settings -----
-        ui.onClick('BTN_CLEAR_LOG', () => { logs.length = 0; fileLog('screen log cleared (the file log is kept)'); render(); });
+        ui.onClick('BTN_CLEAR_LOG', () => { logs.length = 0; logY = 0; fileLog('screen log cleared (the file log is kept)'); render(); });
         ui.onClick('BTN_SETTINGS', () => { render(); });
         settings.onChange((key) => {
             if (SETTING_KEYS.indexOf(key) < 0) return;
@@ -259,6 +260,20 @@ mgu.run({
             render();
         });
         ctx.onTab((i) => { page = i; render(); });
+        // 0.1.152: the Log page scrolls by a drag (down = older lines), as before 0.1.29; the other pages take no touch
+        const LOG_ROWS_TOUCH = 10, LOG_LINE_PX = 34;
+        if (ctx.onTouch) ctx.onTouch((phase, x, y) => {
+            if (page !== 1) return false;
+            if (phase === 1) { logDrag = { y: y, start: logY }; return true; }
+            if (phase === 2 && logDrag) {
+                const max = Math.max(0, logs.length - LOG_ROWS_TOUCH);
+                logY = Math.max(0, Math.min(max, logDrag.start + Math.round((y - logDrag.y) / LOG_LINE_PX)));
+                render();
+                return true;
+            }
+            if (phase === 3) logDrag = null;
+            return true;
+        });
 
         // ----- the screens -----
         function renderStatus(cv, t, now) {
@@ -301,17 +316,28 @@ mgu.run({
             cv.text(last ? hms(last.t) + '  ' + trim(last.text, 110) : 'no daemon log yet', 76, 520, 20, t.dim);
         }
 
+        // 0.1.151: the colour of an analysis line (restored from 0.1.130): rear WARN yellow, side WARN red,
+        // other WARN red; all other lines the theme's text colour
+        const LOG_RED = '#ff3b30', LOG_YELLOW = '#ffd60a';
+        function logColor(l) {
+            if (/ WARN, rear /.test(l)) return LOG_YELLOW;
+            if (/ WARN, /.test(l)) return LOG_RED;
+            return null;
+        }
         function renderLog(cv, t) {
             panel(cv, 48, 116, 1504);
             const rows = 10;
-            const newest = logs.slice(-rows).reverse();
+            const n = logs.length;
+            logY = Math.max(0, Math.min(Math.max(0, n - rows), logY));
+            const end = n - logY, start = Math.max(0, end - rows);
+            const newest = logs.slice(start, end).reverse();
             if (!logs.length) cv.text(up ? 'no daemon log yet' : 'not connected to lane-camera-control', 76, 160, 24, t.dim);
             newest.forEach((l, i) => {
                 const y = 160 + i * 34;
                 cv.text(hms(l.t), 76, y, 20, t.dim);
-                cv.text(trim(l.text, 130), 230, y, 22, t.text);
+                cv.text(trim(l.text, 130), 230, y, 22, logColor(l.text) || t.text);
             });
-            cv.text(logs.length + ' lines kept (newest first); Clear log empties this screen', 76, 506, 20, t.dim);
+            cv.text(logs.length + ' lines kept' + (logY ? ', rows ' + (start + 1) + '-' + end + ' (drag to scroll)' : ', newest first (drag down for older)') + '; Clear log empties this screen', 76, 506, 20, t.dim);
         }
 
         function renderWarn(cv, t) {
