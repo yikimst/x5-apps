@@ -25,6 +25,9 @@ export PATH
 napi=${NAPI_INC:-$nodedir/include/node}
 napi=$(cd "$napi" && pwd)
 test -f "$napi/node_api.h" || { echo "build.sh: no node_api.h in $napi" >&2; exit 1; }
+echo "[0/4] remove the previous build outputs (native/build, build/lane_native.node)"
+make -C "$here/native" clean
+rm -f "$here/build/lane_native.node"
 echo "[1/4] car addon (Docker: make car-target)"
 rm -f "$here/native/build/lane_native_car.node"
 make -C "$here/native" car-target NAPI_INC="$napi"
@@ -35,8 +38,17 @@ python3 "$here/native/tools/check_unit_abi.py" --shared "$addon"
 echo "[3/4] tests"
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$here" log -1 --format=%ct 2>/dev/null || echo 0)}
 export SOURCE_DATE_EPOCH   # the tool kit: one timestamp
+# 0.1.56: the tests print their FAIL lines to stdout; a failing test's output is shown and the build stops with its name
 for t in sim_gong_rule sim_warn_cases sim_detection_off sim_dev_log sim_settings sim_settings_store sim_lane_camera_control sim_daemon sim_sleep sim_sleep_watch sim_status sim_backpressure sim_integration sim_signals_adapter sim_manifest; do
-  node "$here/test/$t.js" >/dev/null
+  log=$(mktemp)
+  if ! node "$here/test/$t.js" >"$log" 2>&1; then
+    cat "$log"
+    rm -f "$log"
+    echo "build.sh: test $t FAILED, build stopped (no lane_native.node was copied)" >&2
+    exit 1
+  fi
+  rm -f "$log"
+  echo "  ok $t"
 done
 echo "[4/4] copy to build/ (tracked by Git)"
 mkdir -p "$here/build"
