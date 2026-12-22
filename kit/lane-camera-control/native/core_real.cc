@@ -135,10 +135,14 @@ void on_camera_bytes(void *user, const uint8_t *data, uint32_t size) {
         }
     }
     for (const StreamPicture &p : f->stream.feed(in, inn)) {
+        // 0.1.57: rear pictures (tag 9) are not received: the rear inference is off
+        // ++f->pictures;
+        // const bool pair = p.tag == 9 || p.tag == 10;
+        // if (!pair) continue;
+        // const int k = p.tag == 9 ? 0 : 1;
+        if (p.tag != 10) continue;   // the side pair only
         ++f->pictures;
-        const bool pair = p.tag == 9 || p.tag == 10;
-        if (!pair) continue;
-        const int k = p.tag == 9 ? 0 : 1;
+        const int k = 1;
         f->input->note_picture(now_s());
         f->credit[k] += f->fps.load();
         if (f->credit[k] < kPicturesPerS) continue;
@@ -288,23 +292,25 @@ private:
         Pipeline &p = *p_;
 
 #ifdef LCS_MSDK
-        for (int i = 0; i < 2; ++i) {
+        // 0.1.57: the rear decoders are off (i = 0 is the rear pair)
+        for (int i = 1; i < 2; ++i) {
             std::unique_ptr<MsdkFrameDecoder> md(new MsdkFrameDecoder());
             std::string e;
             if (md->open(&e)) p.hw[i] = std::move(md);
         }
 #endif
 #ifdef LCS_FFMPEG
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 1; i < 2; ++i) {
             std::unique_ptr<FfFrameDecoder> ff(new FfFrameDecoder());
             std::string e;
             if (ff->open(&e, true, false)) p.sw[i] = std::move(ff);
         }
 #endif
-        set_decoder_available(p.hw[0] && p.hw[1], p.sw[0] && p.sw[1]);
+        set_decoder_available(p.hw[1] != nullptr, p.sw[1] != nullptr);   // 0.1.57: the side pair's decoders only
 #ifdef LCS_NCNN
         NcnnDetector *owner = nullptr;
-        for (int i = 0; i < 2; ++i) {
+        // 0.1.57: the rear detector is off (i = 0); the side detector loads the model itself
+        for (int i = 1; i < 2; ++i) {
             std::unique_ptr<NcnnDetector> nd(new NcnnDetector());
             std::string e;
             const bool ok = owner ? nd->open_shared(*owner, 320, 160, 0.25f, 0.45f, &e)
@@ -317,26 +323,31 @@ private:
             }
         }
 #endif
-        for (int i = 0; i < 2; ++i) {
+        // 0.1.57: the rear detector is off
+        for (int i = 1; i < 2; ++i) {
             p.detector[i].reset(new RuntimeDetector(p.ncnn[i].get(), 320, 160, 0.25f, 0.45f));
         }
         p.rule.input_h = 160;
         p.rule.roi_r0 = 160;
         p.rule.roi_r1 = 480;
-        for (int i = 0; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.25f, 0.45f, p.rule));
+        // 0.1.57: the rear engine and worker are off (no rear frames are received)
+        // for (int i = 0; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.25f, 0.45f, p.rule));
+        for (int i = 1; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.25f, 0.45f, p.rule));
 
-        for (int i = 0; i < 2; ++i) {
-            p.worker[i].reset(new YoloPairWorker(i, p.hw[i].get(), p.sw[i].get(), *p.engine[i], p.input, p.results));
-        }
+        // for (int i = 0; i < 2; ++i) {
+        //     p.worker[i].reset(new YoloPairWorker(i, p.hw[i].get(), p.sw[i].get(), *p.engine[i], p.input, p.results));
+        // }
+        p.worker[1].reset(new YoloPairWorker(1, p.hw[1].get(), p.sw[1].get(), *p.engine[1], p.input, p.results));
         p.feed.input = &p.input;
         p.feed.link_m = &p.link_m;
-        p.feed.workers[0] = p.worker[0].get();
+        // p.feed.workers[0] = p.worker[0].get();   // 0.1.57: rear off
         p.feed.workers[1] = p.worker[1].get();
         p.rx.reset(new AvbReceiver(p.feed));
         p.link.reset(new CameraLink(*p.rx, retry_ms_, lost_ms_));
         p.feed.link = p.link.get();
 
-        for (int i = 0; i < 2; ++i) p.wk[i] = std::thread([&p, i]() { p.worker[i]->run(); });
+        // for (int i = 0; i < 2; ++i) p.wk[i] = std::thread([&p, i]() { p.worker[i]->run(); });   // 0.1.57: rear off
+        p.wk[1] = std::thread([&p]() { p.worker[1]->run(); });
         p.judge_th = std::thread([this]() { judge_loop(); });
         p.loop_th = std::thread([this]() { loop(); });
     }
@@ -347,7 +358,7 @@ private:
         p.quit = true;
         if (p.loop_th.joinable()) p.loop_th.join();   // the link is not touched after this
         p.rx->stop();   // leaves the stream; waits for an in-flight packet callback
-        for (int i = 0; i < 2; ++i) p.worker[i]->request_stop();
+        p.worker[1]->request_stop();   // 0.1.57: the rear worker is off
         for (int i = 0; i < 2; ++i) if (p.wk[i].joinable()) p.wk[i].join();
         if (p.judge_th.joinable()) p.judge_th.join();
         p_.reset();
@@ -355,7 +366,7 @@ private:
 
     void wake_workers() {
         if (!p_) return;
-        for (int i = 0; i < 2; ++i) p_->worker[i]->wake();
+        p_->worker[1]->wake();   // 0.1.57: the rear worker is off
     }
 
     // judge: one result at a time; the warning callback runs when the warning changes
