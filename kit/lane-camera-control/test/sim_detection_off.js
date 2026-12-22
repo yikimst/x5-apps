@@ -149,9 +149,9 @@ const stopTimes = (e) => e.out.gong.filter((g) => g.method === 'stopGong').map((
     const e = await setup(); e.speed(30); e.lever(8);
     play(e, 5000, { warn: [[1000, 4000]], at: { 1500: (x) => x.lever(0), 3000: (x) => x.lever(8) } });
     const st = stopTimes(e);
-    check('10: off at 1500: the gong stops; the second stop is when the warning ends (4 s + 1 s = 5 s)', st.length === 2 && near(st[0], 1500) && near(st[1], 5000), JSON.stringify(st));
-    check('10: nothing asked while off (1500 to 3000)', reqTimes(e).every((t) => t <= 1500 || t >= 3000), JSON.stringify(reqTimes(e)));
-    check('10: back on at 3000 with the warning on: asked at 3000', reqTimes(e).some((t) => near(t, 3000)), JSON.stringify(reqTimes(e)));
+    // 0.1.58: a stop of the detection clears the warning: the warning that is still on is not used until it goes off (4 s)
+    check('10: off at 1500: the gong stops, once', st.length === 1 && near(st[0], 1500), JSON.stringify(st));
+    check('10: nothing asked after 1500 while that warning is on', reqTimes(e).every((t) => t <= 1500), JSON.stringify(reqTimes(e)));
   }
 
   // 11. a detection that goes off and on within the same second: one stop and one new request, no duplicate stop
@@ -159,7 +159,7 @@ const stopTimes = (e) => e.out.gong.filter((g) => g.method === 'stopGong').map((
     const e = await setup(); e.speed(30); e.lever(8);
     play(e, 3000, { warn: [[1000, 3000]], at: { 1500: (x) => x.lever(0), 1550: (x) => x.lever(8) } });
     check('11: off and on again: exactly one stop, at 1500', stopTimes(e).length === 1 && near(stopTimes(e)[0], 1500), JSON.stringify(stopTimes(e)));
-    check('11: the gong is asked again at 1550', reqTimes(e).some((t) => near(t, 1550)), JSON.stringify(reqTimes(e)));
+    check('11: not asked again at 1550 (the warning is still on, not used)', reqTimes(e).every((t) => t <= 1500), JSON.stringify(reqTimes(e)));
   }
 
   // 12. the warning ends while the detection is already off: no gong at all

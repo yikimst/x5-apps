@@ -33,6 +33,8 @@ class GongRule {
     this.lanes = { laneLeft: null, laneRight: null };      // existence probability, null when no data
     this.oncoming = { laneLeft: false, laneRight: false };
     this.warn = false;          // sidecar status field 8
+    this.nativeWarn = false;    // 0.1.58: the native warn as it reported it
+    this.stale = false;         // 0.1.58: the native warn is from before a change of the turn side: not used until it goes off
     this.latchUntil = 0;
     this.latchSide = 'none';
     this.gongOn = false;
@@ -73,11 +75,20 @@ class GongRule {
   // last warn 1 sample. The status lines carry the score, so the app saw warn 1 for the whole warning; here each report
   // (rise or fall) refreshes the latch, so the last warn 1 is the fall and the gong ends WARN_LATCH_MS after it.
   setWarn(v, now) {
-    this.warn = v === true;
+    const on = v === true;
+    this.nativeWarn = on;
+    // 0.1.58: a warning that was on when the turn side changed (off, or the other side) is not used for the gong
+    if (this.stale) {
+      if (!on) this.stale = false;
+      this.warn = false;
+      return;
+    }
+    this.warn = on;
     this.latchUntil = now + WARN_LATCH_MS;
   }
+
   // 0.1.26: the native part was released (sleep): its warn state is unknown until it reports again
-  resetWarn() { this.warn = false; this.latchUntil = 0; }
+  resetWarn() { this.warn = false; this.latchUntil = 0; this.nativeWarn = false; this.stale = false; }   // 0.1.58: the native state too
 
   wantReceive() {
     return !this.gateOn || (this.speed !== null && this.speed >= this.speedThreshold);
@@ -99,8 +110,14 @@ class GongRule {
     const actions = [];
     const sideNow = this.side();
     const on = sideNow !== 'none';
-    if (sideNow !== this.latchSide) { this.latchUntil = 0; this.latchSide = sideNow; }
-    if (!on) this.latchUntil = 0;
+    if (sideNow !== this.latchSide) {
+      this.latchUntil = 0;
+      this.latchSide = sideNow;
+      // 0.1.58: any change of the turn side (off, or the other side) ends the warning for the gong: the native warn that is
+      // still on is not used until it goes off (its hit hold is per pair, not per side)
+      this.warn = false;
+      this.stale = this.nativeWarn;
+    }
     const warnNow = this.warn || now < this.latchUntil;
     if (on && warnNow) {
       // 0.1.25: asked at the start, then once a second while it lasts (not on every frame or status line).

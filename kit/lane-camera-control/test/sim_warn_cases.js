@@ -136,7 +136,8 @@ const stopTimes = (env) => env.out.gong.filter((g) => g.method === 'stopGong').m
   {
     const e = await setup(); e.speed(30);
     play(e, 3500, { warn: [[1000, 3000]], at: { 1500: (x) => x.lever(8) } });
-    check('5: lever after the warning: first request at the lever (1500)', reqTimes(e).length > 0 && near(reqTimes(e)[0], 1500), JSON.stringify(reqTimes(e)));
+    // 0.1.58: a warning that was on before the turn side is set is not used for the gong
+    check('5: lever after the warning: no request (the warning is not used)', reqTimes(e).length === 0, JSON.stringify(reqTimes(e)));
   }
 
   // 6. no turn lever: no gong, even with a warning
@@ -212,7 +213,10 @@ const stopTimes = (env) => env.out.gong.filter((g) => g.method === 'stopGong').m
     const e = await setup(); e.speed(30); e.lever(8);
     play(e, 4500, { warn: [[1000, 3000]], at: { 1500: (x) => x.lever(2) } });
     check('15: new side: check on the right from 1500', e.out.check.some((c) => c.side === 'right' && c.recv && near(c.t, 1500)), JSON.stringify(e.out.check));
-    check('15: gong goes on across the change (no stop before 4000)', stopTimes(e).length === 1 && near(stopTimes(e)[0], 4000), JSON.stringify(stopTimes(e)));
+    // 0.1.58: the warning belongs to the side it came from: the gong stops at the change (1500), and the right side's check
+    // does not ring for the left side's warning
+    check('15: gong stops at the change (1500)', stopTimes(e).length === 1 && near(stopTimes(e)[0], 1500), JSON.stringify(stopTimes(e)));
+    check('15: no gong after the change (the old warning is ignored)', reqTimes(e).every((t) => t < 1500), JSON.stringify(reqTimes(e)));
   }
 
   // 16. the lever goes off while ringing: stops at once
@@ -244,7 +248,33 @@ const stopTimes = (env) => env.out.gong.filter((g) => g.method === 'stopGong').m
   {
     const e = await setup({ speedThreshold: 30 }); e.speed(20); e.lever(8);
     play(e, 2500, { warn: [[1000, 2500]], at: { 1500: (x) => x.lc.applySetting('speedThreshold', 15) } });
-    check('19: threshold lowered at 1500: first request at 1500', reqTimes(e).length > 0 && near(reqTimes(e)[0], 1500), JSON.stringify(reqTimes(e)));
+    // 0.1.58: the warning from before the threshold was met is not used
+    check('19: threshold lowered at 1500: no request (the warning is not used)', reqTimes(e).length === 0, JSON.stringify(reqTimes(e)));
+  }
+
+  // 20. (0.1.58) the user's case: a right-side warning, the lever moves to the left while it rings, no car on the left:
+  //       no gong on the left (the old warning is ignored until it goes off at 2000)
+  {
+    const e = await setup(); e.speed(30); e.lever(2);
+    play(e, 4000, { warn: [[1000, 2000]], at: { 1500: (x) => x.lever(8) } });
+    check('20: right warning, lever to the left at 1500: gong stops at 1500', stopTimes(e).length === 1 && near(stopTimes(e)[0], 1500), JSON.stringify(stopTimes(e)));
+    check('20: no gong for the left side from the right warning', reqTimes(e).every((t) => t < 1500), JSON.stringify(reqTimes(e)));
+  }
+
+  // 21. (0.1.58) after the old warning went off, a new warning on the new side rings again
+  {
+    const e = await setup(); e.speed(30); e.lever(2);
+    play(e, 4000, { warn: [[1000, 2000], [2500, 2800]], at: { 1500: (x) => x.lever(8) } });
+    check('21: new left warning at 2500 rings', reqTimes(e).some((t) => near(t, 2500)), JSON.stringify(reqTimes(e)));
+    check('21: nothing from the old warning after 1500', reqTimes(e).every((t) => t < 1500 || t >= 2500), JSON.stringify(reqTimes(e)));
+  }
+
+  // 22. (0.1.58) the user's case with a gap: right warning, the right signal goes off at 1200 (still ringing), the left signal
+  //       is on at 1500 while the old warning is still on: no gong for the left side
+  {
+    const e = await setup(); e.speed(30); e.lever(2);
+    play(e, 3000, { warn: [[1000, 2000]], at: { 1200: (x) => x.lever(0), 1500: (x) => x.lever(8) } });
+    check('22: no request for the left side after 1200 (the old warning)', reqTimes(e).every((t) => t < 1200), JSON.stringify(reqTimes(e)));
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
