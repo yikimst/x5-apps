@@ -313,8 +313,8 @@ private:
         for (int i = 1; i < 2; ++i) {
             std::unique_ptr<NcnnDetector> nd(new NcnnDetector());
             std::string e;
-            const bool ok = owner ? nd->open_shared(*owner, 320, 160, 0.25f, 0.45f, &e)
-                                  : nd->open(model_dir, 320, 160, 0.25f, 0.45f, 1, &e);
+            const bool ok = owner ? nd->open_shared(*owner, 320, 160, 0.5f, 0.45f, &e)
+                                  : nd->open(model_dir, 320, 160, 0.5f, 0.45f, 1, &e);
             if (ok) {
                 if (!owner) owner = nd.get();
                 p.ncnn[i] = std::move(nd);
@@ -325,14 +325,14 @@ private:
 #endif
         // 0.1.57: the rear detector is off
         for (int i = 1; i < 2; ++i) {
-            p.detector[i].reset(new RuntimeDetector(p.ncnn[i].get(), 320, 160, 0.25f, 0.45f));
+            p.detector[i].reset(new RuntimeDetector(p.ncnn[i].get(), 320, 160, 0.5f, 0.45f));
         }
         p.rule.input_h = 160;
         p.rule.roi_r0 = 160;
         p.rule.roi_r1 = 480;
         // 0.1.57: the rear engine and worker are off (no rear frames are received)
-        // for (int i = 0; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.25f, 0.45f, p.rule));
-        for (int i = 1; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.25f, 0.45f, p.rule));
+        // for (int i = 0; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.5f, 0.45f, p.rule));
+        for (int i = 1; i < 2; ++i) p.engine[i].reset(new DetectInferencer(*p.detector[i], 320, 0.5f, 0.45f, p.rule));
 
         // for (int i = 0; i < 2; ++i) {
         //     p.worker[i].reset(new YoloPairWorker(i, p.hw[i].get(), p.sw[i].get(), *p.engine[i], p.input, p.results));
