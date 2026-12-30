@@ -32,6 +32,7 @@ class GongRule {
     this.speed = null;          // km/h, null when unknown
     this.lanes = { laneLeft: null, laneRight: null };      // existence probability, null when no data
     this.oncoming = { laneLeft: false, laneRight: false };
+    this.usable = { laneLeft: true, laneRight: true };   // 0.1.60: the lane type is 1 or 4 (false: this side is not checked)
     this.warn = false;          // sidecar status field 8
     this.nativeWarn = false;    // 0.1.58: the native warn as it reported it
     this.stale = false;         // 0.1.58: the native warn is from before a change of the turn side: not used until it goes off
@@ -64,9 +65,10 @@ class GongRule {
   }
 
   setSpeed(kmh) { this.speed = typeof kmh === 'number' ? kmh : null; }
-  setLanes(laneLeft, laneRight, oncomingLeft, oncomingRight) {
+  setLanes(laneLeft, laneRight, oncomingLeft, oncomingRight, usableLeft, usableRight) {
     this.lanes = { laneLeft, laneRight };
     this.oncoming = { laneLeft: !!oncomingLeft, laneRight: !!oncomingRight };
+    this.usable = { laneLeft: usableLeft !== false, laneRight: usableRight !== false };
   }
   setGate(on) { this.gateOn = on !== false; }
   setWarnSound(on) { this.warnSound = on === true; }
@@ -102,6 +104,7 @@ class GongRule {
     const p = this.lanes[key];
     if (typeof p === 'number' && p < ADJ_LANE_MIN) return 'none';
     if (this.oncoming[key]) return 'none';
+    if (!this.usable[key]) return 'none';
     return this.turnShown;
   }
 

@@ -21,10 +21,10 @@ function run(name, opts, script, endMs) {
   return { name, calls };
 }
 
-const base = (extra) => Object.assign({ speed: 30, lanes: [0.9, 0.9], oncoming: [false, false] }, extra || {});
+const base = (extra) => Object.assign({ speed: 30, lanes: [0.9, 0.9], oncoming: [false, false], usable: [true, true] }, extra || {});
 function setup(rule, o) {
   rule.setSpeed(o.speed);
-  rule.setLanes(o.lanes[0], o.lanes[1], o.oncoming[0], o.oncoming[1]);
+  rule.setLanes(o.lanes[0], o.lanes[1], o.oncoming[0], o.oncoming[1], o.usable[0], o.usable[1]);
 }
 
 const cases = [

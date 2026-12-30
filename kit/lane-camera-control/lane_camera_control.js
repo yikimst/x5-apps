@@ -51,13 +51,15 @@ function decodeStalk(v) {
 // lane existence and oncoming flag of one side (laneLeft / laneRight), as the app's laneProb and laneOncoming
 function decodeLane(v, name) {
   const l = one(pk(one(v), name));
-  if (!l) return { prob: null, oncoming: false };
+  if (!l) return { prob: null, oncoming: false, usable: false };
   const prob = pk(l, 'lane_existence_probability');
   const lt = pk(l, 'laneType');
   const tp = pk(l, 'lane_type_existence_probability');
   let oncoming = lt === 3 || (typeof lt === 'string' && lt.indexOf('ONCOMING') >= 0);
   if (typeof tp === 'number' && tp < LANE_TYPE_MIN) oncoming = false;
-  return { prob: typeof prob === 'number' ? prob : null, oncoming };
+  // 0.1.60: the side is checked only for a hard shoulder (1) or an ego-direction lane (4); other types (0, 2, 3, 255, none) are not
+  const usable = lt === 1 || lt === 4 || (typeof lt === 'string' && (lt.indexOf('HARDSHOULDER') >= 0 || lt.indexOf('EGODIRECTION') >= 0));
+  return { prob: typeof prob === 'number' ? prob : null, oncoming, usable: !!usable };
 }
 
 class LaneControl {
@@ -168,7 +170,7 @@ class LaneControl {
     // (probabilities to one decimal, so the line does not repeat for every small change)
     // 0.1.54: the probability values are no longer logged (too many lines); the decision is unchanged
     const p = (x) => (x === null ? 'no data' : x.toFixed(1));
-    this.rule.setLanes(l.prob, r.prob, l.oncoming, r.oncoming);
+    this.rule.setLanes(l.prob, r.prob, l.oncoming, r.oncoming, l.usable, r.usable);
     this.update();
   }
 

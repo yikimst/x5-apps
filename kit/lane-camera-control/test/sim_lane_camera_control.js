@@ -14,8 +14,13 @@ check('speed raw 1920 -> 30 km/h', decodeSpeed([{ speedVehicleCentreOfGravity: 1
 check('speed 65535 -> null', decodeSpeed([{ speedVehicleCentreOfGravity: 65535 }]) === null, '');
 check('stalk byte 0x08 read', decodeStalk([{ operationColumnStalks: 8 }]) === 8, '');
 const lanes = [{ laneLeft: [{ lane_existence_probability: 0.9, laneType: 1 }], laneRight: [{ lane_existence_probability: 0.9, laneType: 3, lane_type_existence_probability: 0.8 }] }];
-check('lane left: prob 0.9, not oncoming', JSON.stringify(decodeLane(lanes, 'laneLeft')) === '{"prob":0.9,"oncoming":false}', '');
+check('lane left: prob 0.9, not oncoming', JSON.stringify(decodeLane(lanes, 'laneLeft')) === '{"prob":0.9,"oncoming":false,"usable":true}', '');
 check('lane right: oncoming type 3 with type prob 0.8', decodeLane(lanes, 'laneRight').oncoming === true, '');
+{
+  const usableOf = (t) => decodeLane([{ laneLeft: [{ lane_existence_probability: 0.9, laneType: t }], laneRight: [] }], 'laneLeft').usable;
+  check('laneType 1 and 4 are usable', usableOf(1) === true && usableOf(4) === true, '');
+  check('laneType 0, 2, 3, 255 are not usable', [0, 2, 3, 255].every((t) => usableOf(t) === false), '');
+}
 
 // ---- fake clock: timers run in time order when advance() passes them ----
 function fakeClock() {

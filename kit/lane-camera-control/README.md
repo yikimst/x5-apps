@@ -80,6 +80,11 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.60: 차선 종류가 1(갓길)이거나 4(내 방향 차선)일 때만 검사
+- `lane_camera_control.js`: `decodeLane`이 `laneType`이 1 또는 4인지 `usable`로 돌려줍니다. 0, 2, 3, 255(무효)는 검사하지 않습니다.
+- `gong_rule.js`: `setLanes`가 양쪽 `usable`을 받고, 쓸 수 없는 쪽은 검사하지 않습니다(`side()`가 `none`).
+- 시뮬레이션: `laneType` 1, 4는 쓸 수 있고 0, 2, 3, 255는 쓸 수 없는지 확인하는 항목을 추가했습니다.
+
 ## 0.1.59: 검출 확률 기준을 0.25에서 0.5로 올림
 - `native/core_real.cc`: 검출기 `conf`를 0.25에서 0.5로 바꿨습니다 (`open`, `open_shared`, `RuntimeDetector`, `DetectInferencer` 생성부 4곳). 검출 개수가 줄어 오판은 줄고 놓치는 차량은 늘 수 있습니다.
 - 네이티브 변경이므로 WSL에서 `build.sh`로 다시 빌드해야 `lane_native.node`에 반영됩니다.
