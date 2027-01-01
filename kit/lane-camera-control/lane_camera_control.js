@@ -239,8 +239,7 @@ class LaneControl {
     const side = this.rule.side();
     const key = (recv ? 1 : 0) + ' ' + side;
     if (key !== this.lastSet) {
-      // 0.1.47: every change of receive or side is logged, with the speed it was decided on
-      this.log('check: receive ' + (recv ? 'on' : 'off') + ', side ' + side + ', speed ' + (this.rule.speed === null ? 'unknown' : this.rule.speed.toFixed(1) + ' km/h'));
+      // 0.1.61: no log line for a change of receive or side (it flipped around 10 km/h and filled the log)
       this.lastSet = key;
       this.native.setCheck(recv, side);
     }

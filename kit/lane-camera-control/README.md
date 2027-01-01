@@ -80,6 +80,10 @@ BUILT: 2026-12-18
   - 실제 코어의 카메라, 디코더, 모델, 분석 값: 코어 구현 때 채움.
   - UI 앱: 차량 신호 구독과 판단 로직을 빼고, 이 소켓 상태로 화면만 그리기. 앱 버전 올림. 다음 작업.
 
+## 0.1.61: check 로그 줄을 없앰
+- `lane_camera_control.js`: receive나 side가 바뀔 때 남기던 `check: receive on/off, side ..., speed ...` 줄을 지웠습니다. 실제 `setCheck` 호출은 그대로입니다.
+- `test/sim_daemon.js`: 그 로그 줄을 기대하던 확인 항목을 지웠습니다.
+
 ## 0.1.60: 차선 종류가 1(갓길)이거나 4(내 방향 차선)일 때만 검사
 - `lane_camera_control.js`: `decodeLane`이 `laneType`이 1 또는 4인지 `usable`로 돌려줍니다. 0, 2, 3, 255(무효)는 검사하지 않습니다.
 - `gong_rule.js`: `setLanes`가 양쪽 `usable`을 받고, 쓸 수 없는 쪽은 검사하지 않습니다(`side()`가 `none`).
