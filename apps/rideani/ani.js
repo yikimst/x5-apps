@@ -117,7 +117,7 @@ class Model {
         this.elapsed = 0; this.total = 0;
         this.error = null;
         this.videoOn = true;         // what the daemon was last told
-        this.wantVideo = false;      // player shown and parked
+        this.wantVideo = false;      // player shown
         // the AniDownloader server's library (rideani-d library_* cmds): null until asked; each {items, error, msg, loading, t}
         this.series = null;          // TV: the series list
         this.movies = null;          // movies: the movie list
@@ -327,7 +327,7 @@ class Model {
         this._changed();
         return true;
     }
-    /** video wanted (player on screen and the car parked): tells the daemon when that changes */
+    /** video wanted (player on screen): tells the daemon when that changes */
     setWantVideo(on) { this.wantVideo = !!on; this._video(); }
     _video() {
         if (!this.connected || this.videoOn === this.wantVideo) return;
@@ -480,18 +480,4 @@ function clock(ms) {
     return h ? h + ':' + p(m) + ':' + p(ss) : m + ':' + p(ss);
 }
 
-// The drive lock of "Video while driving": the setting counts only once it is on while parked, so a press while moving
-// cannot bring the picture up; off works at once. That parked yes is kept with the settings (video_driving_ok), so a
-// restart while driving (an update, the head unit) keeps the passenger's picture. Settings from before 0.6.3 have no
-// video_driving_ok: on there counts as said yes (as riskAgreed does), and every check saves the answer, false too.
-// Returns (on, moving) => no video.
-function driveLock(settings) {
-    let ok = settings.get('video_driving') === true && settings.get('video_driving_ok') !== false;
-    return (on, moving) => {
-        ok = moving ? ok && on : on;
-        if (settings.get('video_driving_ok') !== ok) settings.set('video_driving_ok', ok);
-        return moving && !ok;
-    };
-}
-
-module.exports = { Ctl, Model, clock, SOCKET, SHELF_MAX, driveLock };
+module.exports = { Ctl, Model, clock, SOCKET, SHELF_MAX };

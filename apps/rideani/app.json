@@ -1,19 +1,13 @@
 {
   "id": "rideani",
   "title": "RideAni",
-  "description": "Anime in the car: your TV series and movies from your AniDownloader server, with posters and episode stills. The sound through the car's media player, the picture only while parked. Needs the rideani-d tool and the server address and token set in the app's settings.",
-  "version": "0.1.57",
+  "description": "Anime in the car: your TV series and movies from your AniDownloader server, with posters and episode stills. The sound through the car's media player, the picture while the player is shown. Needs the rideani-d tool and the server address and token set in the app's settings.",
+  "version": "0.1.61",
   "license": "GPL-3.0-or-later",
   "vendor": "custom",
   "loggingId": "OAA6",
   "iconGlyph": "RT",
   "signals": {
-    "de.bmw.infotainment.vehicle.Vehicle2": {
-      "statusCarSpeed2": "rs"
-    },
-    "de.bmw.infotainment.vehicle.CDS": {
-      "statusBattery2": "rs"
-    },
     "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {
       "statusSearchSwitch1": "rs",
       "_optional": "the steering wheel's next / previous"
@@ -148,36 +142,6 @@
         [
           "360",
           "360p (least data)"
-        ]
-      ]
-    },
-    {
-      "key": "video_driving",
-      "label": "Video while driving - at your own risk, only for a car coded for video in motion (passengers); takes effect once parked",
-      "type": "bool",
-      "default": false
-    },
-    {
-      "key": "battery",
-      "label": "Parked: pause when the 12 V battery is under",
-      "type": "choice",
-      "default": "65",
-      "options": [
-        [
-          "60",
-          "60 %"
-        ],
-        [
-          "65",
-          "65 %"
-        ],
-        [
-          "70",
-          "70 %"
-        ],
-        [
-          "0",
-          "Never"
         ]
       ]
     },

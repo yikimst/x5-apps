@@ -13,7 +13,7 @@
  *                    Home shelves (daemon `feed` shelves; an older daemon: its flat list as a grid), Watch later
  *           subs     the account's Subscriptions shelves (or the flat list as a grid)
  *           wl       a grid, four a row: Watch later
- *           results  the Search page (search.js): Type a search (parked only), Menu (the HMI menu), the recent
+ *           results  the Search page (search.js): Type a search, Menu (the HMI menu), the recent
  *                    searches, Clear; then the last search's results, a grid
  *           pl       the account's playlists, a grid (the first video's picture, the video count); one opens as
  *           list     its videos, a grid (the controller pushed left at the rail: back to Playlists)
@@ -42,9 +42,8 @@
  *         wrong (hello's clock). Shown once an app session, the first time a page is drawn, until OK (or any page).
  *         The menu's info line keeps a short "Wrong clock" while it lasts.
  *
- * Video only while parked (kit parked.js), unless the "Video while driving" setting is on (for a car coded
- * for video in motion): driving off turns the picture off (daemon `video off`,
- * renderer DROP_VIDEO), the sound plays on; parked again, it comes back. The app stays ACTIVE
+ * The picture plays while the player is on screen. 0.1.58: no car speed or battery is read, so no driving limit applies,
+ * and the "Video while driving" setting is gone. The app stays ACTIVE
  * while hidden as long as sound plays (ctx.background), because closing the socket stops playback.
  * Never exits: every handler logs its errors.
  */
@@ -78,9 +77,8 @@ function count(n, one, other, tr) {
 }
 const { setImage } = require('./kit/record');
 const { HMI } = require('./kit/display');
-const Parked = require('./kit/parked');
 const { Touchpad, TouchMode, MODE: PAD_MODE } = require('./kit/touchpad');
-const { Ctl, Model, clock, SOCKET, SHELF_MAX, driveLock } = require('./ani');
+const { Ctl, Model, clock, SOCKET, SHELF_MAX } = require('./ani');
 
 const W = 1600, H = 520;
 const BOX = { x: 12, y: 38, w: 1576, h: 432 };          // the video, in the page's visible part (y 38..520)
@@ -110,7 +108,6 @@ const helloLang = (lang, hmi, auto) => {
     return car ? { lang: auto ? car.lang : l, region: car.region } : { lang: l };
 };
 const CLOCK_MSG = 'The head unit\'s clock is wrong (it says {date}). RideAni is skipping the certificate date check so videos still play. While the clock is wrong, the security of the app and of your car can be compromised. Set the car\'s date and time to fix it.';
-const RISK_MSG = 'Video while driving is only for passengers, in a car coded for video in motion. The driver must never watch it. Follow the law where you drive. You use this setting at your own risk: the authors of RideAni are not responsible for any misuse, accident, fine or damage.';
 const LOGS_MS = 45000;                                   // a log report with no answer by then failed (the service gives up at 31 s)
 const LOGS_ERR = { closed: 'Log reporting is closed for now', busy: 'Too many reports right now - try again later',
     offline: 'No connection - try again later', failed: 'Sending failed - try again later', old: 'Sending logs needs a newer rideani-d tool on the car' };
@@ -123,11 +120,6 @@ mgu.run({
         // the language is the build's (Korean): the texts are baked in, no Language setting; the country follows the car
         const hello = () => Object.assign({ app: APP_VERSION, pcm: settings.get('pcm_sound') === true }, helloLang(getLanguage(), ctx.hmiLanguage && ctx.hmiLanguage(), false));
         let helloSent = JSON.stringify(hello());
-        const parked = Parked.watch(ctx, log, { strict: true });
-        const lock = driveLock(settings);   // Video while driving counts only once switched on while parked (ani.js)
-        // the disclaimer (risk page): switched on, the setting counts only once I agree is pressed; already on at start = agreed before
-        let riskAgreed = settings.get('video_driving') === true, riskAsk = false, riskFrom = 'home';
-        const noVideo = () => lock(settings.get('video_driving') === true && riskAgreed, parked.moving());
 
         /* ---------- the daemon ---------- */
         const ctl = new Ctl(process.env.MGU_ANI_SOCKET || SOCKET, log);
@@ -145,15 +137,13 @@ mgu.run({
         let clockSeen = false, clockFrom = 'home';   // the wrong-clock warning: shown once this app session, left from there
         function show(m) {
             if (mode === 'clock' && m !== 'clock') clockSeen = true;
-            if (mode === 'risk' && m !== 'risk' && riskAsk) { riskAsk = false; settings.set('video_driving', false); }   // left without I agree
-            if (m === 'risk') riskAsk = true;
             if (m !== mode) { dirty = true; if (laid.mode === mode && laid.where[focusKey]) backKey[mode] = focusKey; }   // (a tile of this page)
             mode = m;
             // the library's lists come from the server each time their screen is entered (not the pictures)
             if (m === 'tv') model.reqSeries();
             else if (m === 'movies') model.reqMovies();
             else if (m === 'series' && openSeries) model.reqEpisodes(openSeries.id);
-            if (m !== 'player' && m !== 'logs' && m !== 'clock' && m !== 'risk' ) browse = m; else if (m === 'player') wake();
+            if (m !== 'player' && m !== 'logs' && m !== 'clock') browse = m; else if (m === 'player') wake();
             sync(); labels();
         }
         function goBack(m) {
@@ -292,8 +282,7 @@ mgu.run({
         }
         // the one playing, as a list item (what Previous and Next step over)
         const current = () => model.item(model.id) || { id: model.id, title: model.title, channel: model.channel };
-        // Next / Previous in the list the video came from: the steering wheel (steer, below), the podcast view's Next,
-        // autoplay. Previous: back to the start when more than 3 s in or
+        // Next / Previous in the list the video came from: autoplay. Previous: back to the start when more than 3 s in or
         // nothing is before it (as music players do), else the video before it
         function skipNext(stay) {
             if (!queue.length) return false;
@@ -434,7 +423,7 @@ mgu.run({
         // a failed play: Try again (the same video, the queue kept)
         const again = () => { if (model.id) play(model.id, model.item(model.id)); };
         // two buttons for 10 s after a play the service resumed: "Resumed at 12:34" (keep it, the notice goes) and
-        // "Start over" (back to the start). Drawn by the player and podcast mode where the kit runs the screen; true when drawn
+        // "Start over" (back to the start). Drawn by the player where the kit runs the screen; true when drawn
         function resumePill(cv, x, y, h, size, tg, run) {
             const r = model.resumedNow(Date.now());
             if (!r) return false;
@@ -627,26 +616,6 @@ mgu.run({
             cv.xf();
         }
 
-        /* ---------- the 12 V battery while parked: a warning 5 points above the setting's level, paused below it ---------- */
-        let soc = null, socWarned = false;
-        Promise.resolve(ctx.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
-            statusBattery2: (v) => { const k = v && v.conditionBatteryChargingCondition; if (typeof k === 'number' && k > 0 && k <= 100) soc = k; },
-        }, log, { pollMs: 10000 })).catch((e) => log.warn('battery: ' + e));
-        function batteryGuard() {
-            const lim = Number(settings.get('battery'));
-            if (!lim || soc === null) return;
-            if (soc >= lim + 5) socWarned = false;
-            if (parked.moving() || model.state !== 'playing') return;          // driving charges it
-            if (soc < lim) {
-                model.toggle();
-                model.toast = { text: message('12 V battery at {soc} % - paused. Start the car to keep watching', { soc }), until: Date.now() + 15000, warn: true };
-            } else if (soc < lim + 5 && !socWarned) {
-                socWarned = true;
-                model.toast = { text: message('12 V battery at {soc} % - it pauses at {limit} %', { soc, limit: lim }), until: Date.now() + 8000, warn: true };
-            } else return;
-            wake(); changed();
-        }
-        setInterval(() => { try { batteryGuard(); } catch (e) { log.error('battery', e); } }, 1000);
         let ovUntil = 0;
         function wake() { ovUntil = Date.now() + OVERLAY_MS; dirty = true; kick(); }
         // the overlay's -10 s / +10 s (#18): a tap (finger or controller press) seeks 10 s; held SKIP_HOLD_MS the
@@ -673,7 +642,7 @@ mgu.run({
             wake();
         };
         // it stays while there is no moving picture to look at
-        const pinned = () => model.state !== 'playing' || !videoShown || noVideo() || !!scrub || !!model.resumedNow(Date.now());   // (paneBody: the pane drawn in the last frame)
+        const pinned = () => model.state !== 'playing' || !videoShown || !!scrub || !!model.resumedNow(Date.now());   // (paneBody: the pane drawn in the last frame)
         const overlay = () => pinned() || Date.now() < ovUntil;
         // a tap beside the controls (no target): hides them
         if (ctx.onTap) ctx.onTap(() => { if (mode === 'player' && !pinned() && overlay()) { ovUntil = 0; dirty = true; } });
@@ -681,19 +650,18 @@ mgu.run({
         // edge (the rail): back to Subscriptions (a playlist's: to Playlists). Both put the controller back on the tile it left from
         if (ctx.onBack) ctx.onBack((edge) => {
             if (mode === 'player') { goBack(browse); return true; }
-            // the question pages: as their Cancel (logs, Video while driving: the setting off) or OK (the clock warning)
+            // the question pages: as their Cancel (logs) or OK (the clock warning)
             if (mode === 'logs') { if (!model.logs || model.logs.state !== 'sending') { model.dropLogs(); goBack(logsFrom); } return true; }   // (sending: stays for the code)
-            if (mode === 'risk') { goBack(riskFrom); return true; }
             if (mode === 'clock') { goBack(clockFrom); return true; }
                         return false;
         });
 
-        /* ---------- video gate: on screen and parked; else off (sound plays on) ---------- */
+        /* ---------- video gate: on screen; else off (sound plays on) ---------- */
         let ino = null, videoShown = false;
         const gpu = () => (ctx.display && ctx.display.gpu && ctx.display.gpu.native ? ctx.display.gpu : null);
         function sync() {
             const shown = ui.isVisible('VIEW') && (!ui.hasFocus || ui.hasFocus('VIEW'));
-            const want = mode === 'player' && shown && !noVideo();
+            const want = mode === 'player' && shown;
             model.setWantVideo(want);
             // the file anidec writes; a new one (anidec restarted) is named to the renderer again
             let cur = null;
@@ -702,14 +670,16 @@ mgu.run({
             }
             const g = gpu();
             if (g) {
-                if (!cur || cur !== ino) g.dropVideo(VID);
+                if (cur !== ino) g.dropVideo(VID);   // 0.1.59: only when the file changes or goes (not every tick)
                 if (cur) g.video(VID, VPATH);
             }
             ino = cur;
             const on = !!(cur && g);
             if (on !== videoShown) { videoShown = on; dirty = true; }
         }
-        setInterval(() => { try { sync(); } catch (e) { log.error('sync', e); } }, 250);
+        // 0.1.60: the 250 ms check runs only while the player is on screen (not while the app is hidden) or a picture is still up.
+        // Back from another app, ui.onVisible('VIEW') calls sync() and the picture comes back; leaving, it goes (show / onVisible)
+        setInterval(() => { if (videoShown || ino || (mode === 'player' && ui.isVisible('VIEW'))) { try { sync(); } catch (e) { log.error('sync', e); } } }, 250);
         ui.onVisible((name, v) => { if (name === 'VIEW') { sync(); dirty = true; } });
         if (ui.onFocus) ui.onFocus(() => sync());
         if (ctx.onLayout) ctx.onLayout(() => { dirty = true; });
@@ -1121,21 +1091,6 @@ mgu.run({
             return undefined;
         }
         // the Video while driving disclaimer: I agree turns the setting on for real, Cancel (or any other page) turns it off
-        function drawRisk(cv) {
-            const lines = paragraph(cv, whole(RISK_MSG), 28, 1240);
-            cv.text(whole('Video while driving'), MID, 104, 34, C.amber, { literal: true, font: 'bold', align: 'center' });
-            lines.slice(0, 6).forEach((l, i) => cv.text(l, MID, 160 + i * 40, 28, '#ffffff', { literal: true, align: 'center' }));
-            if (!cv.own) return cv.text(whole('Agreeing needs the touchscreen. Pick any page to leave it off'), MID, 440, 24, C.dim, { literal: true, align: 'center' });
-            const btn = (x, label, key, fn, accent) => {
-                const w = 300, h = 76, y = 410;
-                cv.roundRect(x - w / 2, y, w, h, 38, key === focusKey ? '#ffffff' : accent ? C.red : C.card);
-                cv.text(whole(label), x, y + 49, 30, key === focusKey ? '#0f0f0f' : '#ffffff', { literal: true, font: 'bold', align: 'center' });
-                cv.target(x - w / 2, y, w, h, () => { fn(); dirty = true; }, key, 38);
-            };
-            btn(MID - 180, 'I agree', 'risk:ok', () => { riskAgreed = true; riskAsk = false; log.info('video while driving: agreed'); goBack(riskFrom); }, true);
-            btn(MID + 180, 'Cancel', 'risk:cancel', () => goBack(riskFrom));
-            return undefined;
-        }
         function drawPlayer(cv) {
             cv.fillRect(0, TOP, W, H - TOP, videoShown ? '#000000' : C.bg);
             if (videoShown) cv.fillRect(BOX.x, BOX.y, BOX.w, BOX.h, '#000000');
@@ -1169,7 +1124,6 @@ mgu.run({
                 cv.text(prepText(), cx, cy + 82, 26, '#dddddd', { literal: true, align: 'center' });
             } else if (model.state === 'error') mid = translate('Error: ') + (model.error ? whole(model.error) : translate('playback stopped'));
             else if (!model.active()) mid = model.state === 'ended' ? translate('Finished') : translate('Pick a video on Home or Search');
-            else if (noVideo()) mid = translate('Video stops while driving - the sound plays on');
             else if (model.state === 'playing' && model.videoFailed) mid = translate('Error: ') + translate('the picture failed - sound only');
             else if (model.state === 'playing' && model.buffering) mid = translate('Loading...');   // 0.1.24
             else if (!cv.place || !gpu()) mid = translate('The picture needs the GPU renderer (mgu-render) - the sound plays');
@@ -1206,91 +1160,6 @@ mgu.run({
         };
         // a play failed with no internet while downloads are on the car: where they are
         const offlineHint = () => (model.state === 'error' && model.errorOffline && model.downloaded().length ? translate('Downloaded videos still play - Library') : null);
-        // podcast mode (driving): artwork, title, chapter, the bar with chapter ticks and skipped segments, controls
-        // a glove can hit (-10 s, play/pause, +10 s (held: previous / next), Close), the next video, a skipped-sponsor notice
-        function drawPodcast(cv, SW, SH, LX, tg, run, live) {
-            cv.fillRect(0, 0, SW, SH, C.bg);
-            const x0 = LX + 46, top = 40, ch = model.channel || (model.item(model.id) || {}).channel;
-            cv.text('RideAni', x0, top + 30, 34, '#ffffff', LITB);
-            const chip = translate('Podcast mode · driving'), cw = cv.textWidth(chip, 22, LIT) + 40;
-            cv.roundRect(x0 + 170, top, cw, 40, 20, C.ph);
-            cv.text(chip, x0 + 170 + cw / 2, top + 28, 22, C.dim, { literal: true, align: 'center' });
-            cv.text(translate('Video returns when parked'), SW - 60, top + 28, 22, '#717171', { literal: true, align: 'right' });
-            // laid out from the bottom: the notice / up-next row, the controls, the bar; the artwork takes what is left
-            const cy = SH - 178, by = cy - 128, ay = top + 72, ah = Math.max(120, by - 56 - ay), aw = Math.round(ah * 16 / 9), ax = x0;
-            const th = model.thumbs[model.id];
-            if (!th) model.wantThumb(model.id);
-            const pid = th && cv.place ? slot(model.id, th) : null;
-            if (pid) cv.picture(pid, ax, ay, aw, ah, 24); else { cv.roundRect(ax, ay, aw, ah, 24, C.ph); tri(cv, ax + aw / 2 + 4, ay + ah / 2, 50, '#ffffff38'); }
-            // title block
-            const tx = ax + aw + 70, tw = SW - tx - 60;
-            if (ch) cv.text(fit(cv, ch, 28, tw, LIT), tx, ay + 30, 28, C.dim, LIT);
-            const words = String(model.title || model.id || '').split(/\s+/).filter(Boolean);
-            let l1 = '', i = 0;
-            for (; i < words.length; i++) { const t = l1 ? l1 + ' ' + words[i] : words[i]; if (l1 && cv.textWidth(t, 44, LITB) > tw) break; l1 = t; }
-            [fit(cv, l1, 44, tw, LITB), fit(cv, words.slice(i).join(' '), 44, tw, LITB)].filter(Boolean).forEach((l, k) => cv.text(l, tx, ay + 84 + k * 52, 44, '#ffffff', LITB));
-            const chap = model.chapter();
-            if (chap) cv.text(fit(cv, chap, 28, tw, LIT), tx, ay + ah - 6, 28, '#3ea6ff', LIT);
-            // the bar
-            const bw = SW - x0 - 60, tot = model.total, ex = model.extras && model.extras.id === model.id ? model.extras : null;
-            const at = (ms) => x0 + Math.round(bw * Math.min(1, tot ? ms / tot : 0));
-            let barT = null;                // the bar's target, recorded last: the knob seeks there, so turning ends on it
-            cv.roundRect(x0, by, bw, 10, 5, '#3f3f3f');
-            if (tot > 0) {
-                const el = shownAt(), bf = focusKey === 'ov:bar';
-                cv.roundRect(x0, by, Math.max(10, at(el) - x0), 10, 5, C.red);
-                if (ex) ex.chapters.forEach((k) => { if (k[0] > 0) cv.fillRect(at(k[0]) - 2, by, 4, 10, C.bg); });
-                if (bf) cv.circle(at(el), by + 5, 24, '#3ea6ff');
-                cv.circle(at(el), by + 5, bf || scrub ? 18 : 14, C.red);
-                barT = () => tg(x0 - 10, by - 36, bw + 20, 80, run(() => model.toggle()), 'ov:bar', 0, turnSeek);
-                seekBar = { x0, w: bw, y0: by - 40, y1: by + 50, s: cv.place.scale };
-                scrubBubble(cv, at(el), by - 6);
-                cv.text(clock(el), x0, by + 50, 26, C.dim, LIT);
-                cv.text('-' + clock(tot - el), x0 + bw, by + 50, 26, C.dim, { literal: true, align: 'right' });
-            } else if (model.state === 'preparing') cv.text(prepText(), x0, by + 50, 26, C.dim, LIT);
-            // controls
-            const mid = x0 + bw / 2 + 100;                        // four buttons: previous, play, next, Close
-            const big = (key, x, r, light, fn, glyph, hold) => {
-                const f = focusKey === key;
-                cv.circle(x, cy, r, f ? '#3ea6ff' : light ? '#ffffff' : C.ph);
-                glyph(light && !f ? C.bg : '#ffffff');
-                tg(x - r - 10, cy - r - 10, 2 * r + 20, 2 * r + 20, run(fn), key, r + 10, undefined, hold);
-            };
-            // -10 s / +10 s; held, previous / next video, as the overlay's
-            const skip = (key, x, dir) => big(key, x, 58, false, () => model.skip(dir * 10000), (c) => {
-                if (!skipHeld(dir)) { cv.text(dir < 0 ? '-10' : '+10', x, cy + 14, 38, c, { literal: true, font: 'bold', align: 'center' }); return; }
-                cv.quad([[x - 18 * dir, cy - 26], [x - 18 * dir, cy + 26], [x + 16 * dir, cy], [x - 18 * dir, cy - 26]], c);
-                cv.fillRect(dir > 0 ? x + 17 : x - 26, cy - 26, 9, 52, c);
-            }, skipBtn(dir));
-            if (live) {
-                skip('ov:rw', mid - 300, -1);
-                big('ov:play', mid - 100, 72, true, () => model.toggle(), (c) => {
-                    if (model.state === 'paused') tri(cv, mid - 92, cy, 60, c);
-                    else { cv.roundRect(mid - 124, cy - 32, 16, 64, 4, c); cv.roundRect(mid - 92, cy - 32, 16, 64, 4, c); }
-                });
-                skip('ov:ff', mid + 100, 1);
-            }
-            else if (model.state === 'error' && model.id) big('ov:play', mid - 100, 72, true, again, (c) => retryGlyph(cv, mid - 100, cy, 30, c));
-            if (model.active()) {
-                // Close, after the other controls
-                const kx = mid + 300;
-                big('ov:close', kx, 58, false, closeVideo, (c) => xGlyph(cv, kx, cy, 20, c));
-            }
-            if (queue.length) {
-                const up = translate('Up next') + '  ·  ' + String(queue[0].title || queue[0].id), uw = Math.min(700, cv.textWidth(up, 26, LIT) + 50);
-                cv.roundRect(SW - 60 - uw, SH - 96, uw, 64, 16, '#1c1c1c');
-                cv.text(fit(cv, up, 26, uw - 50, LIT), SW - 60 - uw + 25, SH - 54, 26, '#dddddd', LIT);
-            }
-            if (resumePill(cv, x0, SH - 100, 72, 30, tg, run)) {
-                // (the resume notice)
-            } else if (model.toast && Date.now() < model.toast.until) {
-                const tt = model.toast.warn ? model.toast.text : translate(model.toast.text), w2 = cv.textWidth(tt, 26, LIT) + 60, wn = model.toast.warn;
-                cv.roundRect(x0, SH - 96, w2, 64, 32, wn ? '#4a3a10' : '#1f3d1f');
-                cv.text(tt, x0 + 30, SH - 54, 26, wn ? '#ffd27a' : '#7ee07e', LIT);
-            }
-            if (model.state === 'error') cv.text(fit(cv, translate('Error: ') + (model.error ? whole(model.error) : translate('playback stopped')), 28, bw, LIT), x0, SH - 54, 28, '#ff6b6b', LIT);
-            if (barT) barT();
-        }
         let removeArmed = null;   // {id, t}: the player's Downloaded pressed once (ov:dl)
         function drawFull(cv) {
             const pl = cv.place, s = pl.scale, FW = pl.w / s, SH = pl.h / s, dx = pl.ox / s, dy = pl.oy / s;
@@ -1302,11 +1171,10 @@ mgu.run({
             const tg = (x, y, w, h, run, key, r, turn, hold) => { ctls.push({ x, y, w, h }); return cv.target(x - dx, y - dy, w, h, run, key, r, turn, hold); };
             cv.xf(1, 0, 0).fillRect(0, 0, pl.w, pl.h, '#000000');
             seekBar = null;                                // (set again where this frame draws the bar)
-            const pod = model.active() && noVideo();   // driving: podcast mode (no picture, big controls, always shown)
-            picArea = pod ? null : { SW, s, ctls };        // double taps: the video player only (podcast mode has its big buttons)
-            if (videoShown && !pod) cv.video(VID, ...vbox(0, 0, pl.w, pl.h), 0);
+            picArea = { SW, s, ctls };   // double taps: the video player
+            if (videoShown) cv.video(VID, ...vbox(0, 0, pl.w, pl.h), 0);
             // 0.1.46: the full-screen player (the car's own screen) draws the subtitle here, in device px right after the picture
-            if (videoShown && !pod) {
+            if (videoShown) {
                 const subs = model.subtitleAt ? String(model.subtitleAt(model.elapsed) || '').split('\n') : [];
                 const fsz = Math.round(42 * s), flh = Math.round(54 * s);   // 0.1.50: 42 (was 34 in 0.1.46)
                 // 0.1.47: no background strip; each line centred across the picture
@@ -1316,7 +1184,7 @@ mgu.run({
                     subText(cv, t, Math.round((SW * s - cv.textWidth(t, fsz, LIT)) / 2), top + fsz + i * flh, fsz, LIT);
                 });
             }
-            if (!overlay() && !pod) {
+            if (!overlay()) {
                 cv.xf(); ovKeys().forEach((k) => tg(0, 0, SW, SH, wake, k, 0, k === 'ov:bar' ? turnSeek : undefined));
                 picArea.ctls = [];                         // (hidden: those keys only wake it, no control under a tap)
                 return;
@@ -1324,7 +1192,6 @@ mgu.run({
             cv.xf(s, 0, 0);
             const LX = HMI.left / s, act = model.active(), live = model.state === 'playing' || model.state === 'paused';
             const cx = SW / 2, cy = SH / 2 - 6, run = (fn) => () => { fn(); wake(); };
-            if (pod) { drawPodcast(cv, SW, SH, LX, tg, run, live); hmiIcons(cv); return; }
             // a round control: dark, white when the controller is on it (its glyph dark then)
             const ctl = (key, x, y, r, fn, glyph, hold) => {
                 const f = focusKey === key;
@@ -1377,7 +1244,6 @@ mgu.run({
                 mid = message('Up next in {seconds} s: {title}', { seconds: Math.max(1, Math.ceil((nextAt - Date.now()) / 1000)), title: up.title || up.id });
                 ctl('ov:play', cx, cy, 58, () => { nextAt = 1; }, (c) => tri(cv, cx + 5, cy, 46, c));
             } else if (!act && model.state !== 'error') mid = model.state === 'ended' ? translate('Finished') : translate('Pick a video on Home or Search');
-            else if (noVideo()) mid = translate('Video stops while driving - the sound plays on');
             else if (!gpu()) mid = translate('The picture needs the GPU renderer (mgu-render) - the sound plays');
             else if (live && model.videoFailed) mid = translate('Error: ') + translate('the picture failed - sound only');
             else if (live && model.buffering) mid = translate('Loading...');   // 0.1.24: the sound is not there yet
@@ -1494,18 +1360,18 @@ mgu.run({
             cv.xf();
         }
         // the controller (in use) on a key this frame lacks - the page changed under it (a tile played, a question page
-        // came up, the player went to podcast mode): onto the page's own place. Never onto I agree or Send: a push there acts
-        const SAFE = { risk: 'risk:cancel', logs: 'logs:cancel', clock: 'clock:ok', player: 'ov:play' };
+        // came up): onto the page's own place. Never onto I agree or Send: a push there acts
+        const SAFE = { logs: 'logs:cancel', clock: 'clock:ok', player: 'ov:play' };
         // A question page just come up takes it onto its safe answer, even from the rail
         let focusMode = null;
         function keepFocus(cv) {
             const fresh = mode !== focusMode;
             focusMode = mode;
             if (!focusKey || !cv.own || !ctx.focus) return;
-            const ks = cv.targets.map((x) => x.key), ask = fresh && /^(risk|logs|clock)$/.test(mode) && ks.indexOf(SAFE[mode]) >= 0;
+            const ks = cv.targets.map((x) => x.key), ask = fresh && /^(logs|clock)$/.test(mode) && ks.indexOf(SAFE[mode]) >= 0;
             if (!ks.length || (ks.indexOf(focusKey) >= 0 && !ask)) return;
             const k = [SAFE[mode], backKey[mode]].find((x) => x && ks.indexOf(x) >= 0)
-                || ks.find((x) => !/^rail:|:[<>]$|^risk:ok$|^logs:send$/.test(x)) || (ks.indexOf('rail:' + railSel()) >= 0 ? 'rail:' + railSel() : ks[0]);
+                || ks.find((x) => !/^rail:|:[<>]$|^logs:send$/.test(x)) || (ks.indexOf('rail:' + railSel()) >= 0 ? 'rail:' + railSel() : ks[0]);
             focusKey = k;
             setImmediate(() => ctx.focus(k));
         }
@@ -1514,7 +1380,7 @@ mgu.run({
             const now = Date.now();
             upNext = autoNext();
             // the wrong-clock warning, the first time a page (not the player or the logs) is drawn this app session
-            if (model.clock && !clockSeen && mode !== 'clock' && mode !== 'player' && mode !== 'logs' && mode !== 'risk') { clockFrom = mode; show('clock'); }
+            if (model.clock && !clockSeen && mode !== 'clock' && mode !== 'player' && mode !== 'logs') { clockFrom = mode; show('clock'); }
             else if (mode === 'clock' && !model.clock) goBack(clockFrom);   // set right meanwhile
             // redraw on a change (and 4 times a second); unchanged, the same frame again keeps the layer alive (>= 1 message/s)
             if (!last || dirty || model.rev !== lastRev || now - lastT > 250) {
@@ -1525,7 +1391,7 @@ mgu.run({
                 if (mode === 'player' && cv.own && cv.place && cv.place.full) drawFull(cv);
                 else {
                     if (browsing()) drawRail(cv);
-                    if (mode === 'player') drawPlayer(cv); else if (mode === 'logs') drawLogs(cv); else if (mode === 'clock') drawClock(cv); else if (mode === 'risk') drawRisk(cv); else if (PAGES[mode]) PAGES[mode](cv);
+                    if (mode === 'player') drawPlayer(cv); else if (mode === 'logs') drawLogs(cv); else if (mode === 'clock') drawClock(cv); else if (PAGES[mode]) PAGES[mode](cv);
                     if (browsing() && note && now < note.until) {
                         const nt = note.text, nw = cv.textWidth(nt, 26, LIT) + 60, ny = H + (cv.own ? cv.extra : 0) - 96;
                         cv.roundRect(MID - nw / 2, ny, nw, 64, 32, '#4a3a10');
@@ -1556,9 +1422,6 @@ mgu.run({
         }
         if (settings.onChange) settings.onChange((key) => {
             if (key === 'pcm_sound') { model.audio(settings.get('pcm_sound') === true); return; }   // the sound switch: the service
-            if (key !== 'video_driving') return;
-            if (settings.get('video_driving') !== true) { riskAgreed = false; if (mode === 'risk' && riskAsk) { riskAsk = false; goBack(riskFrom); } }
-            else if (!riskAgreed && mode !== 'risk') { riskFrom = mode; show('risk'); }
         });
         if (ctx.hmiLanguage) ctx.hmiLanguage(() => relang());   // the country follows the car in every mode
         log.info('RideAni app started');
