@@ -21,6 +21,25 @@ const SPEED_MIN_GAP_MS = 500;             // speed to the native part at most ev
 const LANE_TYPE_MIN = 0.4;                // the app's ADJ_TYPE_MIN (lane type probability, not a setting)
 const REPEAT_MS = 1000;                   // the gong request is sent again every second while it is on
 
+// 0.1.62: the head unit's power mode (de.bmw.infotainment.lifecycle.lifecycle.Lifecycle powerStateDetailed). The table and
+// powerState() are copied from idrive7-apps kit/runtime/condition.js (the same values, the same grouping).
+const POWER = { SLEEP_MODE_ALL_OFF: 0, POWERDOWN_MODE_USER_OFF: 7, FLASH_MODE_USER_OFF: 8, SLEEPDELAY_MODE_USER_OFF: 9,
+  RESET_MODE_USER_OFF: 15, SHUTDOWN_MODE_USER_OFF: 34, TEMPSHUTDOWN_USER_OFF: 47, COMMUNICATION_MODE_USER_OFF: 50,
+  ICONIC_EXPERIENCE_MODE: 60, FETRAWE_USER_OFF: 70, FOND_LOCK: 80, WELCOME_SCREEN: 90, GOODBYE_SCREEN: 92,
+  FULL_ON_USER_ON: 99, ENTERTAINMENT_MODE_USER_ON: 100 };
+const POWER_ON = [60, 80, 90, 92, 99, 100];
+const POWER_SLEEP = [POWER.SLEEPDELAY_MODE_USER_OFF, POWER.SLEEP_MODE_ALL_OFF, POWER.POWERDOWN_MODE_USER_OFF,
+  POWER.SHUTDOWN_MODE_USER_OFF, POWER.TEMPSHUTDOWN_USER_OFF];
+// a powerStateDetailed value -> 'on' (in use), 'sleep' (going to sleep), 'off' (other user-off modes), undefined (invalid)
+function powerState(v) {
+  const x = v && typeof v === 'object' ? (v.powerStateDetailed !== undefined ? v.powerStateDetailed : v.value) : v;
+  const n = typeof x === 'number' ? x : POWER[x];
+  if (typeof n !== 'number' || n === 255) return undefined;
+  if (POWER_ON.includes(n)) return 'on';
+  if (POWER_SLEEP.includes(n)) return 'sleep';
+  return Object.keys(POWER).some((k) => POWER[k] === n) ? 'off' : undefined;
+}
+
 const defaultClock = {
   now: () => Date.now(),
   setTimeout: (f, ms) => setTimeout(f, ms),
@@ -78,6 +97,10 @@ class LaneControl {
     this.rule = new GongRule({ gateOn: opts.gateOn, speedThreshold: opts.speedThreshold, warnSound: opts.warnSound, gongType: opts.gongSound });
     this.gongP = null;
     this.car = { info: 0, fused: 0, lanes: 0, lanesDet: 0, bound: 0, power: null, gongStatus: 0, lastGongStatus: '' };
+    this.onPower = opts.onPower || (() => {});   // 0.1.62: called with 'sleep' or 'on' (the daemon stops or starts the core)
+    this.subs = null;        // 0.1.63: the handles of the car signals (all but the power mode), while subscribed
+    this.subGen = 0;         // 0.1.63: counts the sleeps: a subscription that is still being made when one comes is released
+    this.unreleased = [];    // 0.1.63: handles whose release did not finish; tried again at the next subscribe
     this.gongStats = { sent: 0, ok: 0, fail: 0, last: '', lastAt: 0, lastResult: '', lastMs: -1, reason: '' };
     this.sidecar = null;   // the native part's status (its JSON object), as it reports it
     this.camera = { status: 'na', error: '' };   // the AVI link (camera) status for the UI: na, err, wait, ok, lost
@@ -92,27 +115,85 @@ class LaneControl {
   }
 
   async start() {
+    await this.subscribeCar(true);
+  }
+
+  // 0.1.63: the car signals (all but the power mode) are subscribed at the start and at each wake, and released at each sleep.
+  // A release that did not finish is kept in this.unreleased and tried again here, before the new subscriptions.
+  async subscribeCar(first) {
+    const gen = ++this.subGen;
+    const retry = this.unreleased;
+    this.unreleased = [];
+    for (const h of retry) await this.releaseHandle(h);
+    if (this.subs) return;
     // 0.1.11: a car signal is used only while active (off during a sleep)
     const g = (fn) => (v) => { if (this.active) fn(v); };
+    const subs = [];
+    // a sleep during this subscribe: what was made so far is released, nothing more is made
+    const stale = async () => {
+      if (gen === this.subGen) return false;
+      for (const h of subs) await this.releaseHandle(h);
+      return true;
+    };
     // 0.1.42: pollMs 2000: a car that holds its speed sends no change, so the speed is read again every 2 s (as kit/runtime/parked.js does)
-    await this.signals.watch(SIG_VEH, INST, { statusCarSpeed2: g((v) => this.onSpeed(v)) }, { pollMs: 2000 });
-    await this.signals.watch(SIG_LIGHT, INST, { IndicatorSteeringColumn: g((v) => this.onStalk(v)) });
-    await this.signals.watch(SIG_LIFECYCLE, 'Front', { powerStateDetailed: g((v) => { this.car.power = JSON.stringify(v); this.publish(); }) });
+    subs.push(await this.signals.watch(SIG_VEH, INST, { statusCarSpeed2: g((v) => this.onSpeed(v)) }, { pollMs: 2000 }));
+    if (await stale()) return;
+    subs.push(await this.signals.watch(SIG_LIGHT, INST, { IndicatorSteeringColumn: g((v) => this.onStalk(v)) }));
+    if (await stale()) return;
+    // 0.1.62: the power mode is subscribed once, at the start, and never released: while asleep its 'on' value must still
+    // get through (the wake). Not in subs, so a sleep does not release it.
+    if (first) await this.signals.watch(SIG_LIFECYCLE, 'Front', { powerStateDetailed: (v) => { this.car.power = JSON.stringify(v); this.publish(); this.onPowerState(v); } });
     const lci = await this.signals.proxy(SIG_LCI, INST);
-    await this.signals.on(lci, 'laneChange', g(() => this.carHit('info')));
+    subs.push(lci);
+    subs.push(await this.signals.on(lci, 'laneChange', g(() => this.carHit('info'))));
+    if (await stale()) return;
     const road = await this.signals.proxy(SIG_ROAD, INST);
-    await this.signals.on(road, 'LaneChangeFused', g(() => this.carHit('fused')));
+    subs.push(road);
+    subs.push(await this.signals.on(road, 'LaneChangeFused', g(() => this.carHit('fused'))));
+    if (await stale()) return;
     const lp = await this.signals.proxy(SIG_LANES, INST);
-    await this.signals.on(lp, 'LaneChange', g(() => this.carHit('lanes')));
-    await this.signals.on(lp, 'LanesDetection', g((v) => { this.carHit('lanesDet'); this.onLanes(v); }));
+    subs.push(lp);
+    subs.push(await this.signals.on(lp, 'LaneChange', g(() => this.carHit('lanes'))));
+    subs.push(await this.signals.on(lp, 'LanesDetection', g((v) => { this.carHit('lanesDet'); this.onLanes(v); })));
+    if (await stale()) return;
     const lb = await this.signals.proxy(SIG_LB, INST);
-    await this.signals.on(lb, 'LaneChange', g(() => this.carHit('bound')));
+    subs.push(lb);
+    subs.push(await this.signals.on(lb, 'LaneChange', g(() => this.carHit('bound'))));
+    if (await stale()) return;
     this.gongP = await this.signals.proxy(SIG_GONG, INST);
-    await this.signals.on(this.gongP, EV_GONG, g((v) => {
+    subs.push(this.gongP);
+    if (await stale()) return;
+    subs.push(await this.signals.on(this.gongP, EV_GONG, g((v) => {
       this.car.gongStatus++;
       this.car.lastGongStatus = JSON.stringify(v).slice(0, 100);
       this.publish();
-    }));
+    })));
+    if (await stale()) return;
+    this.subs = subs;
+  }
+
+  // 0.1.63: the sleep: the car signals are released. The on-callbacks are cut at once (the bridge drops them), then the
+  // watches and proxies are shut down. Call it after deactivate(): the gong is stopped with the gong proxy, which goes here.
+  releaseCar() {
+    this.subGen++;   // a subscribe still in progress releases what it made
+    const retry = this.unreleased;   // a release kept from before is tried again here too
+    this.unreleased = [];
+    retry.forEach((h) => this.releaseHandle(h));
+    const subs = this.subs || [];
+    this.subs = null;
+    this.gongP = null;
+    const ons = subs.filter((h) => h && h.kind === 'on');
+    const others = subs.filter((h) => !(h && h.kind === 'on'));
+    ons.concat(others).forEach((h) => this.releaseHandle(h));
+  }
+
+  // one handle released; a release that did not finish is kept for the next subscribe
+  releaseHandle(h) {
+    if (!h || !this.signals || typeof this.signals.release !== 'function') return Promise.resolve(true);
+    let p;
+    try { p = Promise.resolve(this.signals.release(h)); } catch (e) { p = Promise.resolve(false); }
+    return p.then((ok) => { if (ok === false) this.unreleased.push(h); return ok; },
+        () => { this.unreleased.push(h); return false; });
   }
 
   // 0.1.11: the sleep (PrepareForSleep true): the timers stop, a gong that is on is stopped, the car signals are ignored
@@ -136,6 +217,13 @@ class LaneControl {
   }
 
   carHit(name) { this.car[name]++; this.publish(); }
+
+  // 0.1.62: 'sleep' (the ignition is off, the head unit goes to sleep) and 'on' (in use again) reach the daemon; the other
+  // user-off modes (8, 15, 50, 70) do not stop the core, since the car may still be on
+  onPowerState(v) {
+    const state = powerState(v);
+    if (state === 'sleep' || state === 'on') this.onPower(state);
+  }
 
   // the native part's status (sidecar fields: state, recv, analyse, phase, map, score, warn, camera, analysis, input, decoder, model)
   onNativeStatus(obj) {
@@ -312,6 +400,8 @@ class LaneControl {
     st.lastAt = at;
     st.lastResult = 'waiting for the car';
     st.lastMs = -1;
+    // 0.1.63: no gong proxy while asleep or before the subscribe: refused here, the bridge is not called with no proxy
+    if (!this.gongP) { st.fail++; st.lastResult = 'REFUSED'; st.lastMs = 0; st.reason = 'no gong proxy (asleep or not subscribed)'; this.publish(); return Promise.resolve(); }
     let p;
     try { p = Promise.resolve(this.signals.call(this.gongP, a.method, args, 5000)); } catch (e) { p = Promise.reject(e); }   // sent at once
     return p.then(() => { st.ok++; st.lastResult = 'accepted'; st.lastMs = this.clock.now() - at; st.reason = ''; this.publish(); },

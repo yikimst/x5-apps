@@ -19,6 +19,8 @@ console.log = toErr; console.info = toErr; console.warn = toErr; console.error =
 
 const lib = require(path.resolve(process.argv[2]));
 const handles = new Map();      // pid (the parent's id) -> proxy object
+const subs = new Map();         // 0.1.63: sid -> the library's watch result (its shutdown ends the subscription)
+let subSeq = 0;
 const logger = {
     warn: (m) => out({ ev: 'log', text: 'signals warn ' + m }),
     info: (m) => out({ ev: 'log', text: String(m) }),
@@ -28,7 +30,11 @@ const ops = {
     watch(m) {
         const fields = {};
         m.fields.forEach((name) => { fields[name] = (v) => out({ ev: 'cb', cid: m.cids[name], value: v }); });
-        return lib.watch(m.iface, m.inst, fields, logger, m.opts || undefined).then((res) => ({ error: (res && res.error) || null }));
+        return lib.watch(m.iface, m.inst, fields, logger, m.opts || undefined).then((res) => {
+            const sid = ++subSeq;
+            subs.set(sid, res);
+            return { error: (res && res.error) || null, sid: sid };
+        });
     },
     proxy(m) {
         return lib.proxy(m.iface, m.inst).then((p) => { handles.set(m.pid, p); return null; });
@@ -42,6 +48,28 @@ const ops = {
         const p = handles.get(m.pid);
         if (!p) throw new Error('no proxy ' + m.pid);
         return lib.call(p, m.method, m.args, m.timeout);
+    },
+    // 0.1.63: ends a subscription. A watch: the library's shutdown (its poll, its count, its proxy). A proxy: the binding's
+    // shutdown, which ends every event subscribed on it. Answers {released: true} or {released: false, error}; an entry that
+    // did not finish stays, so the daemon can try again.
+    release(m) {
+        if (m.kind === 'watch') {
+            const res = subs.get(m.id);
+            if (!res) return { released: true };
+            const noShutdown = !res.proxy || typeof res.proxy.shutdown !== 'function';
+            return Promise.resolve().then(() => res.shutdown()).then(() => {
+                if (noShutdown) return { released: false, error: 'binding has no shutdown' };
+                subs.delete(m.id);
+                return { released: true };
+            });
+        }
+        const p = handles.get(m.id);
+        if (!p) return { released: true };
+        if (typeof p.shutdown !== 'function') return { released: false, error: 'binding has no shutdown' };
+        return Promise.resolve().then(() => p.shutdown()).then(() => {
+            handles.delete(m.id);
+            return { released: true };
+        });
     },
 };
 

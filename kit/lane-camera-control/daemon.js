@@ -11,7 +11,7 @@ const store = require('./settings_store.js');
 const { readSettings, readChange, KEYS } = require('./settings.js');
 const { watchSleep } = require('./sleep_watch.js');
 const RING_MAX = 400;   // 0.1.28: the recent log lines kept for the developer log (the UI app sends them)
-const VERSION = '0.1.61';
+const VERSION = '0.1.63';
 
 // the one-shot settings: applied on each time they come as true, then stored as false
 const ONE_SHOT = ['clearModel', 'resetStatus'];
@@ -62,8 +62,10 @@ function createDaemon(opts) {
   function startWith(settings) {
     current = settings;
     const gen = opts.signals ? Promise.resolve() : makeSomeip(opts.signalsPath);
+    // 0.1.62: the head unit's power mode: 'sleep' (ignition off) does what PrepareForSleep does, 'on' the wake
+    const onPower = (state) => (state === 'sleep' ? onSleep() : onWake());
     starting = gen.then(() => start({ native: opts.native, signals: opts.signals, signalsPath: opts.signalsPath, addonPath: opts.addonPath,
-      modelRoot: opts.modelRoot, settings, emit, log: logLine }))
+      modelRoot: opts.modelRoot, settings, emit, log: logLine, onPower }))
       .then((c) => { ctl = c; return true; })
       .catch((e) => { logLine('start failed: ' + e.message); starting = null; current = null; return false; });
     return starting;

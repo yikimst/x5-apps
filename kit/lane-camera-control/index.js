@@ -39,6 +39,7 @@ function start(opts) {
     gongSound: s.gongSound,
     gateOn: s.gateLane,
     speedThreshold: s.speedThreshold,
+    onPower: (state) => { if (opts.onPower) opts.onPower(state); },   // 0.1.62
     log,
   });
   let asleep = false;
@@ -81,6 +82,7 @@ function start(opts) {
       if (asleep) return;
       asleep = true;
       lc.deactivate();
+      lc.releaseCar();   // 0.1.63: the car signals are released (after deactivate: the gong is stopped with its proxy)
       try { native.stop(); } catch (e) { log('sleep: native stop failed: ' + e.message); }   // 0.1.51: never ends the daemon
       coreUp = false;
     },
@@ -100,7 +102,9 @@ function start(opts) {
       lc.applySetting('gateLane', settings.gateLane);
       lc.applySetting('warnSound', settings.warnSound);
       lc.applySetting('gongSound', settings.gongSound);
-      lc.activate();
+      // 0.1.63: the car signals are subscribed again, then the car side is active (not if a sleep came meanwhile)
+      lc.subscribeCar().then(() => { if (!asleep) lc.activate(); },
+          (e) => log('wake: car signals not started: ' + e.message));
     },
     stop: () => native.stop(),
   };

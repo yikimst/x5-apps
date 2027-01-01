@@ -109,7 +109,7 @@ const states = (c) => c.got.filter((m) => m.t === 'state');
   check('wake starts the core again (init with the model dir and the camera config)', nat.started === true && nat.calls.some((c) => c[0] === 'init' && c[1] === '/tmp/car/models/yolo11n_320x160_int8roi160_ov' && c[2] === true), J(nat.calls.slice(n0)));
   check('wake sets the warning and status callbacks again', nat.warnFn !== null && nat.statusFn !== null);
   check('wake sets the saved options (sampling 2 fps)', nat.calls.some((c) => c[0] === 'setOptions' && c[1] === 2), J(nat.calls.slice(n0)));
-  check('wake does not subscribe to the car signals again', watchCount === w0, watchCount + ' vs ' + w0);
+  check('wake subscribes the car signals again (speed and lights; the power mode is kept)', watchCount === w0 + 2, watchCount + ' vs ' + w0);
   await sleep(50);
   const st = states(ui);
   check('the UI gets a state after the wake', st.length > 0, J(st.slice(-1)));
@@ -126,7 +126,8 @@ const states = (c) => c.got.filter((m) => m.t === 'state');
 
   // 6. a second sleep and wake (no duplicate init or subscription)
   sleepH.onSleep(); sleepH.onWake();
-  check('a second sleep and wake start the core once more', nat.started === true && watchCount === w0);
+  await sleep(200);
+  check('a second sleep and wake start the core once more, with the car signals subscribed again', nat.started === true && watchCount === w0 + 4, watchCount + ' vs ' + w0);
   sleepH.onWake();
   check('a wake without a sleep does nothing', nat.started === true);
 

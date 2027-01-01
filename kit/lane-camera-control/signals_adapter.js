@@ -12,6 +12,7 @@ function createSignalsAdapter(lib, log) {
     proxy: (iface, inst) => lib.proxy(iface, inst),
     on: (p, ev, fn) => lib.on(p, ev, fn, { warn: (m) => L('signals warn ' + m), info: (m) => L(m) }),
     call: (p, method, args, timeoutMs) => lib.call(p, method, args, timeoutMs),
+    release: (h) => (lib.release ? lib.release(h) : Promise.resolve(true)),   // 0.1.63
   };
 }
 

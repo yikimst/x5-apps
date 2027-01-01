@@ -126,7 +126,7 @@ const initCalls = () => nat.calls.filter((c) => c[0] === 'init');
   }
   check('C4 five sleep and wake cycles do not throw', threw4 === '', threw4);
   check('C4 five cycles leave the core running once', nat.started === true && initCalls().length === 6, 'inits ' + initCalls().length);
-  check('C4 five cycles do not subscribe to the car signals again', watchCount === w0, watchCount + ' vs ' + w0);
+  check('C4 five cycles subscribe the car signals once per wake (speed and lights: +2 each)', watchCount === w0 + 10, watchCount + ' vs ' + w0);
   s.d.close();
 
   // C5: a wake without a sleep does nothing; a sleep twice in a row stops once

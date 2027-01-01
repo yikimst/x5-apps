@@ -47,14 +47,14 @@ function createBridge(opts) {
         regs.slice().reduce((chain, r) => chain.then(() => sendReg(r)), Promise.resolve());
     }
 
-    // a subscription: sent now if the child is up, else at its start or restart (replay)
+    // a subscription: sent now if the child is up, else at its start or restart (replay). shape(answer, reg) gives the handle
     function subscribe(m, shape) {
         const r = { m: m, answered: false, done: null, timer: null };
         regs.push(r);
         return new Promise((resolve) => {
-            r.done = (v) => resolve(shape(v));
+            r.done = (v) => resolve(shape(v, r));
             r.timer = setTimeout(() => {
-                if (r.done) { r.done = null; log('signal child: ' + m.op + ' not answered in ' + waitMs + ' ms'); resolve(shape({ error: 'not answered' })); }
+                if (r.done) { r.done = null; log('signal child: ' + m.op + ' not answered in ' + waitMs + ' ms'); resolve(shape({ error: 'not answered' }, r)); }
             }, waitMs);
             if (ready) sendReg(r);
         });
@@ -105,25 +105,49 @@ function createBridge(opts) {
     spawnChild();
 
     return {
-        // fields: {name: fn(value)}; resolves {error}, never rejects
+        // fields: {name: fn(value)}; resolves a handle {kind, id, cids, error}, never rejects. Pass the handle to release().
         watch(iface, inst, fields, opts) {
             const names = Object.keys(fields || {});
             const cids = {};
             names.forEach((n) => { const cid = ++seq; cids[n] = cid; cbs.set(cid, fields[n]); });
+            const cidList = names.map((n) => cids[n]);
             const m = { op: 'watch', iface: iface, inst: String(inst), fields: names, cids: cids, opts: opts || null };
-            return subscribe(m, (v) => ({ error: (v && v.error) || null }));
+            return subscribe(m, (v, r) => ({ kind: 'watch', id: v && v.sid, cids: cidList, error: (v && v.error) || null, reg: r, released: false }));
         },
-        // resolves {pid}; the proxy is made at the start or the restart
+        // resolves a handle {kind: 'proxy', id: pid, pid}; the proxy is made at the start or the restart
         proxy(iface, inst) {
             const pid = ++seq;
             const m = { op: 'proxy', pid: pid, iface: iface, inst: String(inst) };
-            return subscribe(m, () => ({ pid: pid }));
+            return subscribe(m, (v, r) => ({ kind: 'proxy', id: pid, pid: pid, reg: r, released: false }));
         },
+        // resolves a handle {kind: 'on', cid, pid}
         on(p, name, fn) {
             const cid = ++seq;
             cbs.set(cid, fn);
             const m = { op: 'on', pid: p.pid, name: name, cid: cid };
-            return subscribe(m, () => null);
+            return subscribe(m, (v, r) => ({ kind: 'on', cid: cid, pid: p.pid, reg: r, released: false }));
+        },
+        // 0.1.63: ends one subscription (a handle from watch, proxy or on). The callbacks stop at once; a watch or a proxy is
+        // shut down in the child. Resolves true when it is done (or the child is down: then nothing is left to end), false
+        // when the child did not finish it: the handle is kept by the caller, and a second call tries again.
+        release(h) {
+            if (!h || h.released) return Promise.resolve(true);
+            if (h.reg) {
+                const i = regs.indexOf(h.reg);
+                if (i >= 0) regs.splice(i, 1);
+                clearTimeout(h.reg.timer);
+                const d = h.reg.done;
+                h.reg.done = null;
+                if (d) d({ error: 'released' });
+            }
+            if (h.cids) h.cids.forEach((cid) => cbs.delete(cid));
+            if (h.kind === 'on') { cbs.delete(h.cid); h.released = true; return Promise.resolve(true); }
+            if (!ready || !child || h.id === undefined) { h.released = true; return Promise.resolve(true); }
+            return send({ op: 'release', kind: h.kind, id: h.id }).then((v) => {
+                if (v && v.released) { h.released = true; return true; }
+                log('signal release ' + h.kind + ' not done: ' + ((v && v.error) || '?'));
+                return false;
+            }, (e) => { log('signal release ' + h.kind + ' failed: ' + e.message); return false; });
         },
         // a call is not kept: while the child is down it fails
         call(p, method, args, timeoutMs) {
