@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Traffic ETA (traffic_guidance) 0.6.88
+ * Traffic ETA (traffic_guidance) 0.6.111
  *
  * 0.6.88: the car clock (AutoTime current) is a change subscription, not read every 60 s (pollMs removed).
  * 0.6.87: the ETA is also pushed to the cluster app (cluster_eta) over the socket /dev/shm/traffic_guidance/eta.sock: each
@@ -194,7 +194,11 @@ function etaServe() {
 }
 etaServe();
 
+// the app's master setting (Enable Traffic Guidance), set in start(): off = nothing goes to the cluster (no file, no socket)
+let trafficOn = () => true;
+let offNotice = false;   // 0.6.111: true only for the one inactive line sent when the setting goes off
 function publishEta(ttFn) {
+    if (!trafficOn() && !offNotice) return;
     try {
         const now = Date.now();
         // only the TomTom route's numbers go to the cluster: without them (no TomTom route, or the request
@@ -459,7 +463,9 @@ mgu.run({
 
         const imperial = () => settings.get('distUnit') !== 'km';
         // the TomTom route on the car's map (and the ETA label): off = no TomTom calls, no KML, no position
-        const tomtomOn = () => settings.get('tomtomRoute') !== 'off';
+        trafficOn = () => settings.get('trafficEnabled') !== 'off';
+        // off (Enable Traffic Guidance): no TomTom call, no position, no ETA to the cluster, whatever BMW navigation does
+        const tomtomOn = () => trafficOn() && settings.get('tomtomRoute') !== 'off';
 
         // page tabs in the car's header (G.frame; only the HMI header takes them, so the emulator shows none)
         function tabs(cv, t) {
@@ -1023,6 +1029,11 @@ mgu.run({
                 httpsCheck();
             }
             if (key === 'tomtomRoute') syncMode();
+            if (key === 'trafficEnabled') {
+                note('Enable Traffic Guidance: ' + settings.get('trafficEnabled'));
+                if (!trafficOn()) { offNotice = true; try { publishEta(() => null); } finally { offNotice = false; } }   // the cluster's box hides at once
+                syncMode();
+            }
             if (key === 'focusMode') { note('map focus mode ' + settings.get('focusMode') + ': applied at the next route share'); controller.redraw(); }
             if (key === 'kmlLayer') { note('KML render layer ' + settings.get('kmlLayer') + ': applied at the next route share'); controller.redraw(); }
             render();
